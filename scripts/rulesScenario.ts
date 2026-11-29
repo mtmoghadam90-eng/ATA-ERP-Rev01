@@ -199,8 +199,8 @@ import {
   selectionsFromSpecText, specLinesFrom,
 } from "../src/utils/productConfig";
 import {
-  RICH_COLOURS, TABLE_SKELETON, insertBlock, renderRichText, stripRichMarks,
-  tableCells, tableFromPastedText, toggleMark,
+  LTR_ISOLATE, RICH_COLOURS, TABLE_SKELETON, insertBlock, renderRichText, stripRichMarks,
+  setLineDirection, tableCells, tableFromPastedText, toggleMark,
 } from "../src/utils/richText";
 import {
   MAX_ACTIVITY_ATTACHMENTS, attachmentColumns, normalizeAttachments, parseAttachments,
@@ -4901,6 +4901,35 @@ head("Rich text: markers in, safe HTML out");
 
   eq("stripping gives the words back",
     stripRichMarks("متریال: **WCB** و ==فوری=="), "متریال: WCB و فوری");
+
+  const persian = "متریال: **SS316 (AISI)**";
+  const english = "Model: X-123 (مرحله دوم)";
+  const mixed = `${persian}\n${english}`;
+  const aligned = setLineDirection(mixed, persian.length + 2, persian.length + 2, "rtl");
+  eq("setting the caret's line direction leaves other lines intact",
+    aligned.text, `${persian}\n\u200f${english}`);
+  const left = setLineDirection(aligned.text, 0, aligned.text.length, "ltr");
+  eq("a selection changes each line and replaces the old marks",
+    left.text, `\u200e${persian}\n\u200e${english}`);
+  eq("automatic direction removes the marks without changing the text",
+    setLineDirection(left.text, 0, left.text.length, "auto").text, mixed);
+  eq("reading a formatted specification as plain text ignores the direction marks",
+    stripRichMarks(left.text), "متریال: SS316 (AISI)\nModel: X-123 (مرحله دوم)");
+  ok("print isolates both paragraphs while keeping inline formatting and direction",
+    renderRichText(aligned.text, { lineDirections: true }) ===
+    `<div dir="auto" style="text-align: start;">متریال: <strong>SS316 (AISI)</strong></div><div dir="auto" style="text-align: start;">\u200f${english}</div>`);
+  ok("an aligned pipe row still renders as a table in the existing column order",
+    renderRichText("Model | Range\n\u200f| X-123 | 4–20 mA |", { lineDirections: true })
+      .includes('unicode-bidi: isolate;">X-123</td>'));
+
+  const output = "خروجی: 4–20 mA";
+  const rangeStart = output.indexOf("4");
+  const isolated = toggleMark(output, rangeStart, output.length, ...LTR_ISOLATE);
+  eq("a range is isolated without changing the surrounding Persian text",
+    isolated.text, "خروجی: \u20664–20 mA\u2069");
+  eq("the same action can remove the isolate",
+    toggleMark(isolated.text, isolated.selectionStart, isolated.selectionEnd, ...LTR_ISOLATE).text, output);
+  eq("plain-text readers see the units in their original order", stripRichMarks(isolated.text), output);
 
   /* The toolbar wraps, unwraps, and puts the caret back. */
   const wrapped = toggleMark("size 2 inch", 0, 4, "**");
@@ -24656,7 +24685,7 @@ head("A packing line carries the product's specification, read from the won prof
   ok("picking a won line seeds the add form's specification", /setTempItemSpecs\(remainingLines\.find\(l => l\.key === key\)\?\.techSpecs \?\? ''\);/.test(view));
   ok("a manual row can be given one", /techSpecs: tempItemSpecs\.trim\(\) \|\| undefined,/.test(view));
   ok("every row's specification is editable on the form", /<PackingSpecEditor\s+compact\s+value=\{item\.techSpecs\}/.test(view));
-  ok("the printout renders it escaped, under the name", /renderRichText\(item\.techSpecs\.trim\(\)\)/.test(view) && /\$\{brandStr\}\$\{specStr\}/.test(view));
+  ok("the printout renders it escaped, under the name", /renderRichText\(item\.techSpecs\.trim\(\), \{ lineDirections: true \}\)/.test(view) && /\$\{brandStr\}\$\{specStr\}/.test(view));
   ok("the tag is its own column in the printout, escaped, in Latin", /<th[^>]*>Tag<\/th>/.test(view)
     && /escapeHtml\(item\.tagNumber\.trim\(\)\)/.test(view) && /data-packing-tag style="[^"]*direction: ltr/.test(view));
   ok("and on the screen", /data-packing-tag-view>\{item\.tagNumber\?\.trim\(\) \|\| '-'\}/.test(view));

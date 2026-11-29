@@ -618,7 +618,7 @@ export default function PackagingDeliveryView({
         // The specification under the name, rendered as the quotation renders
         // it (escaped first, marks applied after), one line per line.
         const specStr = item.techSpecs?.trim()
-          ? `<div style="font-weight: normal; color: #475569; font-size: 10px; margin-top: 3px; white-space: pre-line; line-height: 1.6;">${renderRichText(item.techSpecs.trim())}</div>`
+          ? `<div style="font-weight: normal; color: #475569; font-size: 10px; margin-top: 3px; white-space: pre-line; line-height: 1.6; direction: ltr;">${renderRichText(item.techSpecs.trim(), { lineDirections: true })}</div>`
           : '';
         const displayedName = `${item.itemOrDocName}${brandStr}${specStr}`;
         return `
@@ -2374,8 +2374,9 @@ ${sheets}
                                 {item.techSpecs?.trim() && (
                                   <div
                                     className="mt-1 text-[10px] font-normal text-slate-600 whitespace-pre-line leading-relaxed"
+                                    dir="ltr"
                                     data-packing-spec-view
-                                    dangerouslySetInnerHTML={{ __html: renderRichText(item.techSpecs.trim()) }}
+                                    dangerouslySetInnerHTML={{ __html: renderRichText(item.techSpecs.trim(), { lineDirections: true }) }}
                                   />
                                 )}
                               </div>

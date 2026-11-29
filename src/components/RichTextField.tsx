@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Bold, ChevronDown, ChevronLeft, Highlighter, Italic, Palette, Table, Underline,
+  AlignLeft, AlignRight, Bold, ChevronDown, ChevronLeft, Highlighter, Italic, Palette, Table, Underline,
 } from 'lucide-react';
 import {
-  RICH_COLOURS, RICH_MARKS, TABLE_SKELETON, insertBlock, renderRichText,
-  tableFromPastedText, toggleMark,
+  LTR_ISOLATE, RICH_COLOURS, RICH_MARKS, TABLE_SKELETON, insertBlock, renderRichText,
+  lineDirectionPrefixLength, setLineDirection, tableFromPastedText, toggleMark, type LineDirection,
 } from '../utils/richText';
 
 /**
@@ -52,6 +52,7 @@ interface Props {
    * component is exactly how that quietly stops happening.
    */
   required?: boolean;
+  lineDirections?: boolean;
   /**
    * Whether the print preview folds, and starts folded.
    *
@@ -72,9 +73,10 @@ interface Props {
 
 export default function RichTextField({
   value, onChange, rows = 2, maxRows = 40, placeholder, className = '',
-  dir = 'ltr', required = false, collapsiblePreview = false,
+  dir = 'ltr', required = false, collapsiblePreview = false, lineDirections = false,
 }: Props) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
+  const text = lineDirections ? (value ?? '').replace(/\r\n?/g, '\n') : value ?? '';
   /*
    * Null until somebody presses it, so the *prop* decides until then.
    *
@@ -157,6 +159,14 @@ export default function RichTextField({
     });
   };
 
+  // Leave a line's direction mark outside inline formatting, including when
+  // the selection starts before the mark (for example after Select All).
+  const inlineSelection = (el: HTMLTextAreaElement) => {
+    const offset = lineDirections ? lineDirectionPrefixLength(text.slice(el.selectionStart)) : 0;
+    const start = el.selectionStart + offset;
+    return { start, end: Math.max(start, el.selectionEnd) };
+  };
+
   /**
    * A colour is a form, not a pair, so it cannot go through `toggleMark`.
    *
@@ -167,8 +177,7 @@ export default function RichTextField({
   const applyColour = (name: string) => {
     const el = ref.current;
     if (!el) return;
-    const text = value ?? '';
-    const { selectionStart: start, selectionEnd: end } = el;
+    const { start, end } = inlineSelection(el);
     const selected = text.slice(start, end);
     const open = `{{${name}:`;
     const next = `${text.slice(0, start)}${open}${selected}}}${text.slice(end)}`;
@@ -181,7 +190,7 @@ export default function RichTextField({
   const applyTable = () => {
     const el = ref.current;
     if (!el) return;
-    const next = insertBlock(value ?? '', el.selectionStart, el.selectionEnd, TABLE_SKELETON);
+    const next = insertBlock(text, el.selectionStart, el.selectionEnd, TABLE_SKELETON);
     onChange(next.text);
     restoreCaret(el, next.selectionStart, next.selectionEnd);
   };
@@ -202,28 +211,39 @@ export default function RichTextField({
     const asTable = tableFromPastedText(e.clipboardData?.getData('text/plain'));
     if (!asTable) return;
     e.preventDefault();
-    const next = insertBlock(value ?? '', el.selectionStart, el.selectionEnd, asTable);
+    const next = insertBlock(text, el.selectionStart, el.selectionEnd, asTable);
     onChange(next.text);
     restoreCaret(el, next.selectionEnd, next.selectionEnd);
   };
 
-  const apply = (token: string) => {
+  const apply = (token: string, close?: string) => {
     const el = ref.current;
     if (!el) return;
-    const next = toggleMark(value ?? '', el.selectionStart, el.selectionEnd, token);
+    const { start, end } = inlineSelection(el);
+    if (close && text.slice(start, end).includes("\n")) return;
+    const next = toggleMark(text, start, end, token, close);
     onChange(next.text);
     restoreCaret(el, next.selectionStart, next.selectionEnd);
   };
 
-  const preview = renderRichText(value);
+  const alignLines = (direction: LineDirection) => {
+    const el = ref.current;
+    if (!el) return;
+    const next = setLineDirection(text, el.selectionStart, el.selectionEnd, direction);
+    onChange(next.text);
+    restoreCaret(el, next.selectionStart, next.selectionEnd);
+  };
+
+  const preview = renderRichText(text, { lineDirections });
   // `table` belongs here: a specification that is *only* a pasted table
   // would otherwise draw no preview at all, which reads as the paste having
   // done nothing.
-  const formatted = preview !== renderRichText('') && /<(strong|em|span|table)/.test(preview);
+  const formatted = /<(strong|em|span|table)\b/.test(preview)
+    || (lineDirections && /[\u200e\u200f\u2066]/.test(text));
 
   return (
     <div className="space-y-1">
-      <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1">
         {RICH_MARKS.map((mark) => {
           const Icon = ICONS[mark.key];
           return (
@@ -285,6 +305,36 @@ export default function RichTextField({
         >
           <Table size={12} />
         </button>
+        {lineDirections && (
+          <div className="flex items-center gap-1" role="group" aria-label="جهت سطر">
+            {([
+              { direction: 'rtl', label: 'راست‌چین سطر', Icon: AlignRight },
+              { direction: 'ltr', label: 'چپ‌چین سطر', Icon: AlignLeft },
+              { direction: 'auto', label: 'جهت خودکار سطر', Icon: null },
+            ] as const).map(({ direction, label, Icon }) => (
+              <button
+                key={direction}
+                type="button"
+                title={label}
+                aria-label={label}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => alignLines(direction)}
+                className="p-1 rounded border border-slate-200 bg-white text-slate-500 hover:text-sky-600 hover:border-sky-300 transition"
+              >
+                {Icon ? <Icon size={12} /> : <span className="block text-[9px] leading-3">خودکار</span>}
+              </button>
+            ))}
+            <button
+              type="button"
+              title="چپ‌به‌راست کردن عبارت انتخاب‌شده (مثل کد یا بازهٔ عددی)"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => apply(...LTR_ISOLATE)}
+              className="p-1 rounded border border-slate-200 bg-white text-slate-500 hover:text-sky-600 hover:border-sky-300 transition"
+            >
+              <span dir="ltr" className="block text-[9px] leading-3">ABC →</span>
+            </button>
+          </div>
+        )}
         <span className="text-[9px] text-slate-400 mr-1">
           جدول را می‌توانید از اکسل کپی و اینجا پیست کنید
         </span>
@@ -293,7 +343,9 @@ export default function RichTextField({
       <textarea
         ref={ref}
         rows={rows}
-        value={value ?? ''}
+        value={text}
+        dir={lineDirections ? dir : undefined}
+        style={lineDirections ? { unicodeBidi: 'plaintext', textAlign: 'start' } : undefined}
         onChange={(e) => onChange(e.target.value)}
         onPaste={handlePaste}
         placeholder={placeholder}

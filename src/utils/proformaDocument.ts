@@ -272,7 +272,7 @@ export function renderProformaDocument(input: ProformaDocumentInput): string {
         <!-- On one line on purpose: 'white-space: pre-line' keeps newlines, so
              a line break between the tag and the value printed a blank line
              above every specification and left the name floating. -->
-        <div style="font-size: 11px; color: #475569; white-space: pre-line; line-height: 1.5; text-align: left; direction: ltr;">${item.techSpecs ? renderRichText(item.techSpecs) : "-"}</div>
+        <div style="font-size: 11px; color: #475569; white-space: pre-line; line-height: 1.5; text-align: left; direction: ltr;">${item.techSpecs ? renderRichText(item.techSpecs, { lineDirections: true }) : "-"}</div>
       </td>
       <td style="padding: 10px 3px; text-align: center; font-family: monospace; vertical-align: middle;">${item.quantity}</td>
       <td style="padding: 10px 3px; text-align: center; vertical-align: middle;">${item.unit || prod?.unit || "عدد"}</td>
