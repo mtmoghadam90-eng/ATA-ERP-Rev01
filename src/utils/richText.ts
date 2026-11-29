@@ -79,6 +79,36 @@ function stripColours(text: string): string {
     RICH_COLOURS[String(name).trim()] ? body : whole);
 }
 
+export type LineDirection = "ltr" | "rtl" | "auto";
+
+// A leading bidi mark sets the paragraph's base direction with unicode-bidi:
+// plaintext, including inside a textarea. Unmarked lines use the first strong
+// character, so old specifications also display in their natural direction.
+const DIRECTION_MARKS = { ltr: "\u200e", rtl: "\u200f", auto: "" } as const;
+const LEADING_DIRECTION_MARKS = /^[\u200e\u200f]+/;
+/** Isolate a model code, range or unit inside the surrounding paragraph. */
+export const LTR_ISOLATE = ["\u2066", "\u2069"] as const;
+
+export function lineDirectionPrefixLength(line: string): number {
+  return line.match(LEADING_DIRECTION_MARKS)?.[0].length ?? 0;
+}
+
+export function setLineDirection(text: string, start: number, end: number, direction: LineDirection) {
+  const from = text.slice(0, start).lastIndexOf("\n") + 1;
+  const nextBreak = text.indexOf("\n", end > start ? end - 1 : end);
+  const to = nextBreak === -1 ? text.length : nextBreak;
+  const block = text.slice(from, to);
+  const mark = DIRECTION_MARKS[direction];
+  const updated = block.split("\n").map((line) => mark + line.replace(LEADING_DIRECTION_MARKS, "")).join("\n");
+  const oldMarkLength = lineDirectionPrefixLength(block);
+  const selectionStart = Math.max(from + mark.length, start + mark.length - oldMarkLength);
+  return {
+    text: text.slice(0, from) + updated + text.slice(to),
+    selectionStart,
+    selectionEnd: Math.max(selectionStart, end + updated.length - block.length),
+  };
+}
+
 /* ---------------------------------- tables --------------------------------- */
 
 /**
@@ -95,7 +125,7 @@ function stripColours(text: string): string {
  * second is what anybody who has written a table before types.
  */
 export function tableCells(line: string): string[] | null {
-  const trimmed = String(line ?? "").trim();
+  const trimmed = String(line ?? "").replace(LEADING_DIRECTION_MARKS, "").trim();
   if (!trimmed.includes("|")) return null;
   // One leading and one trailing pipe are the Markdown frame, not empty cells.
   const inner = trimmed.replace(/^\|/, "").replace(/\|$/, "");
@@ -149,26 +179,30 @@ const HEAD_STYLE = `${CELL_STYLE} background-color: #f1f5f9; font-weight: bold;`
  * The styles are inline because the printed page is a standalone document with
  * no stylesheet of its own, exactly as the highlight mark is.
  */
-function applyTables(html: string): string {
+function applyTables(html: string, lineDirections: boolean): string {
   const lines = html.split("\n");
   const out: string[] = [];
   let i = 0;
   while (i < lines.length) {
-    const run: string[][] = [];
+    const run: { cells: string[]; direction: "ltr" | "rtl" | null }[] = [];
     let j = i;
     while (j < lines.length) {
       const cells = tableCells(lines[j]);
       if (!cells) break;
-      run.push(cells);
+      const lead = lines[j][0];
+      const direction = lead === DIRECTION_MARKS.rtl ? "rtl" : lead === DIRECTION_MARKS.ltr ? "ltr" : null;
+      run.push({ cells, direction });
       j += 1;
     }
     if (run.length >= 2) {
-      const rows = run.filter((cells) => !isRuleRow(cells));
-      const [head, ...body] = rows;
-      const th = (head ?? []).map((c) => `<th style="${HEAD_STYLE}">${c}</th>`).join("");
-      const tb = body
-        .map((cells) => `<tr>${cells.map((c) => `<td style="${CELL_STYLE}">${c}</td>`).join("")}</tr>`)
-        .join("");
+      const [head, ...body] = run.filter(({ cells }) => !isRuleRow(cells));
+      const renderCells = ({ cells, direction }: typeof run[number], tag: "th" | "td") => {
+        const base = tag === "th" ? HEAD_STYLE : CELL_STYLE;
+        const style = direction ? `${base} direction: ${direction}; text-align: start; unicode-bidi: isolate;` : base;
+        return cells.map((cell) => `<${tag} style="${style}">${cell}</${tag}>`).join("");
+      };
+      const th = head ? renderCells(head, "th") : "";
+      const tb = body.map((row) => `<tr>${renderCells(row, "td")}</tr>`).join("");
       out.push(
         '<table style="border-collapse: collapse; width: 100%; margin: 4px 0;'
         + ' font-size: inherit; direction: ltr; text-align: left;">'
@@ -177,7 +211,7 @@ function applyTables(html: string): string {
       i = j;
       continue;
     }
-    out.push(lines[i]);
+    out.push(lineDirections ? `<div dir="auto" style="text-align: start;">${lines[i] || "<br>"}</div>` : lines[i]);
     i += 1;
   }
   /*
@@ -186,6 +220,7 @@ function applyTables(html: string): string {
    * would draw a blank line above and below the table. The element supplies its
    * own margin instead.
    */
+  if (lineDirections) return out.join("");
   return out.join("\n").replace(/\n?(<table[\s\S]*?<\/table>)\n?/g, "$1");
 }
 
@@ -263,11 +298,12 @@ const TAGS: Record<RichMark["key"], [string, string]> = {
 /**
  * The text as HTML, safe to put in a document.
  *
- * Newlines are left alone: every place this is used already sets
- * `white-space: pre-line`, which is what keeps the specification lines apart.
+ * Specifications can isolate each line so punctuation is laid out within
+ * that line. Other fields keep their newlines and use `white-space: pre-line`.
  */
-export function renderRichText(text: string | null | undefined): string {
-  let html = escapeHtml(String(text ?? ""));
+export function renderRichText(text: string | null | undefined, { lineDirections = false } = {}): string {
+  const source = String(text ?? "");
+  let html = escapeHtml(lineDirections ? source.replace(/\r\n?/g, "\n") : source);
   for (const mark of RICH_MARKS) {
     const token = escapeRe(mark.token);
     const [open, close] = TAGS[mark.key];
@@ -285,7 +321,7 @@ export function renderRichText(text: string | null | undefined): string {
    * which the inline passes can produce, so it cannot cut a tag in half.
    */
   html = applyColours(html);
-  html = applyTables(html);
+  html = applyTables(html, lineDirections);
   return html;
 }
 
@@ -302,7 +338,7 @@ export function stripRichMarks(text: string | null | undefined): string {
    * export or a plain-text copy of the specification, and stripping the
    * separators would run every row of it into one line.
    */
-  return stripColours(out);
+  return stripColours(out).replace(/^[\u200e\u200f]+/gm, "").replace(/[\u2066\u2069]/g, "");
 }
 
 /**
@@ -356,20 +392,21 @@ export function toggleMark(
   start: number,
   end: number,
   token: string,
+  close = token,
 ): { text: string; selectionStart: number; selectionEnd: number } {
   const value = String(text ?? "");
   const selected = value.slice(start, end);
 
   // Nothing selected: drop an empty pair in and put the caret between them.
   if (!selected) {
-    const next = `${value.slice(0, start)}${token}${token}${value.slice(start)}`;
+    const next = `${value.slice(0, start)}${token}${close}${value.slice(start)}`;
     return { text: next, selectionStart: start + token.length, selectionEnd: start + token.length };
   }
 
-  const wrappedInside = selected.startsWith(token) && selected.endsWith(token)
-    && selected.length > token.length * 2;
+  const wrappedInside = selected.startsWith(token) && selected.endsWith(close)
+    && selected.length > token.length + close.length;
   if (wrappedInside) {
-    const bare = selected.slice(token.length, selected.length - token.length);
+    const bare = selected.slice(token.length, selected.length - close.length);
     return {
       text: `${value.slice(0, start)}${bare}${value.slice(end)}`,
       selectionStart: start,
@@ -380,18 +417,18 @@ export function toggleMark(
   // The markers may sit just outside the selection, which is what happens when
   // somebody double-clicks the word they formatted a moment ago.
   const before = value.slice(Math.max(0, start - token.length), start);
-  const after = value.slice(end, end + token.length);
-  if (before === token && after === token) {
+  const after = value.slice(end, end + close.length);
+  if (before === token && after === close) {
     const from = start - token.length;
     return {
-      text: `${value.slice(0, from)}${selected}${value.slice(end + token.length)}`,
+      text: `${value.slice(0, from)}${selected}${value.slice(end + close.length)}`,
       selectionStart: from,
       selectionEnd: from + selected.length,
     };
   }
 
   return {
-    text: `${value.slice(0, start)}${token}${selected}${token}${value.slice(end)}`,
+    text: `${value.slice(0, start)}${token}${selected}${close}${value.slice(end)}`,
     selectionStart: start + token.length,
     selectionEnd: end + token.length,
   };

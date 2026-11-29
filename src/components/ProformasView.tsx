@@ -115,7 +115,7 @@ import {
 } from "../utils/deliveryNotes";
 import { copiedProformaDates } from "../utils/proformaCopy";
 import {
-  attributesFromSelections, describeProductSpec, mergeSpecText, specLinesFrom,
+  attributesFromSelections, describeProductSpec, mergeSpecText, selectionsFromSpecText, specLinesFrom,
 } from "../utils/productConfig";
 import { ensureVariantForAttributes, updateProductById as applyProductChange } from "../api/productVariants";
 import { priceInWarehouseCurrency } from "../utils/finance";
@@ -5399,15 +5399,7 @@ export default function ProformasView({
                                                     if (val) initialSelections[feature.id] = [val];
                                                   }
                                                 } else if (item.techSpecs) {
-                                                    const lines = item.techSpecs.split('\n');
-                                                    for (const feature of prod.features) {
-                                                        const prefix = `${feature.name}: `;
-                                                        const line = lines.find(l => l.trim().startsWith(prefix));
-                                                        if (line) {
-                                                            const valStr = line.trim().substring(prefix.length);
-                                                            initialSelections[feature.id] = valStr.split('،').map(s => s.trim());
-                                                        }
-                                                    }
+                                                  Object.assign(initialSelections, selectionsFromSpecText(prod.features, item.techSpecs));
                                                 }
                                                 setConfigSelections(initialSelections);
                                               }}
@@ -5881,12 +5873,13 @@ export default function ProformasView({
                             either; this is the floor.
                           */
                           rows={12}
+                          lineDirections
                           value={item.techSpecs || ""}
                           onChange={(next) =>
                             handleItemFieldChange(idx, "techSpecs", next)
                           }
                           placeholder="مثال: سایز: ۲ اینچ، کلاس فشاری: PN16، متریال بدنه: WCB، خروجی: 4-20mA..."
-                          className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs focus:ring-1 focus:ring-sky-500 focus:border-sky-500 outline-none text-left [direction:ltr] bg-white leading-relaxed"
+                          className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs focus:ring-1 focus:ring-sky-500 focus:border-sky-500 outline-none bg-white leading-relaxed"
                         />
                         {/* Deviation from the customer's request — printed on
                             the Technical Deviation List when ticked. */}
