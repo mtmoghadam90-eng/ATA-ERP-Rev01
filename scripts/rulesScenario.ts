@@ -10098,9 +10098,8 @@ head("Follow-up: a result that ends a sale, and the outcome it offers to write")
   ok("one filter bar decides which of them are shown",
     /referralPassesTaskFilters\(/.test(view));
 
-  ok("the list's tick opens the completion form for a follow-up",
-    /task\.taskKind === 'SALES_FOLLOW_UP' && task\.status !== 'انجام شده'/.test(view)
-    && /void openFollowUp\(task\.id\)/.test(view));
+  ok("the list's tick selects a row for bulk actions",
+    /data-list-card-select=/.test(view) && /onChange=\{\(\) => toggleListCard\(card\)\}/.test(view));
   /*
    * A card pressed anywhere opens the same one, through `cardPressTarget` —
    * the branch used to be written out here as well, and one reading of «what
@@ -10468,11 +10467,6 @@ head("Follow-up: a result that ends a sale, and the outcome it offers to write")
     !/completionNote/.test(
       api.slice(api.indexOf("export function taskToWriteInput")),
     ));
-  // Reopening says the work is not done, which is not something to describe.
-  ok("reopening a finished task asks nothing",
-    /if \(task\.status === 'انجام شده'\) \{\s*updateTask\(\{ \.\.\.task, status: 'در حال انجام' \}\);\s*return;/
-      .test(tasksView));
-
   /* -- the card prints both, full width -- */
   const view = strip(readFileSync("src/components/TasksView.tsx", "utf8"));
   ok("the card draws the next action's description", /\{task\.description\}/.test(view));
@@ -15981,20 +15975,17 @@ head("Both task headlines open the work conversation, never edit or reopen it");
     /onOpen=\{\(card\) => \{ void openCard\(card, 'complete'\); \}\}/.test(view));
 
   /*
-   * The list keeps its own answer, because it draws a tick beside every card:
-   * a headline that completed there would leave no way to open the record at
-   * all, which is the fault this change is fixing wearing the other hat.
+   * The list headline opens the work record, while the square selects it.
    */
   const listPresses = view.match(/void openCard\(card\);/g) ?? [];
   ok("the list's two headlines still open the record", listPresses.length === 2,
     String(listPresses.length));
 
   /*
-   * `setCompletingTask` and never `handleToggleComplete`: that is the tick,
-   * and the tick reopens a card that is already done.
+   * The headline opens the work form without changing the task status.
    */
   const open = view.slice(view.indexOf("const openCard"), view.indexOf("return (", view.indexOf("const openCard")));
-  ok("the completion fills in the same state the tick does",
+  ok("opening the work form reads and displays the task",
     /setCompletingTask\(/.test(open) && !/handleToggleComplete\(/.test(open));
 
   /*

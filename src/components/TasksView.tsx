@@ -14,7 +14,6 @@ import {
   User, 
   Calendar,
   X,
-  CheckCircle2,
   ListTodo,
   PhoneCall,
   Maximize2,
@@ -22,9 +21,7 @@ import {
   Eye,
   EyeOff,
   UserPlus,
-  Phone,
   LayoutGrid,
-  Inbox
 } from 'lucide-react';
 import { Task, Customer, Project, ERPSettings } from '../types';
 import type { User as AppUser } from '../types';
@@ -32,10 +29,11 @@ import { getTodayShamsi } from '../dateUtils';
 import { describeReminder } from '../utils/reminderRepeat';
 import { isFieldRequired, renderFieldLabelWithAsterisk, getFieldAsterisk } from '../utils/requiredFields';
 import ShamsiDatePicker from './ShamsiDatePicker';
-import WorkBoard, { BoardCard } from './WorkBoard';
+import WorkBoard, { BoardCard, cardKey } from './WorkBoard';
 import CardProjectLink from './CardProjectLink';
 import CustomerInfoButton from './CustomerInfoButton';
 import { DETAIL_LABELS } from '../utils/cardSummary';
+import TaskListActions from './TaskListActions';
 import ConfirmModal from './ConfirmModal';
 import ReferralsView from './ReferralsView';
 import ReferralThread from './ReferralThread';
@@ -403,6 +401,11 @@ export default function TasksView({
   const [completingSaving, setCompletingSaving] = useState(false);
   const [selectedCards, setSelectedCards] = useState<Set<string>>(new Set());
   const [movingCards, setMovingCards] = useState(false);
+  const [listSelection, setListSelection] = useState<Set<string>>(new Set());
+  const [applyingListAction, setApplyingListAction] = useState(false);
+  const selectionScope = JSON.stringify([mainTab, currentUser?.id, list.filters, list.page, search]);
+
+  useEffect(() => { setListSelection(new Set()); }, [selectionScope]);
 
   /*
    * Today, held once for the whole screen.
@@ -811,31 +814,6 @@ export default function TasksView({
   };
 
   /*
-   * Ticking a task, except when ticking is not what finishes it.
-   *
-   * A sales follow-up is closed by recording what the customer said — the
-   * server refuses the bare tick, and used to point at «پیگیری فروش» in the
-   * proformas module, which meant leaving this screen to press a second button.
-   * The form opens here instead. Everything else ticks as it always did.
-   */
-  const handleToggleComplete = (task: Task) => {
-    if (task.taskKind === 'SALES_FOLLOW_UP' && task.status !== 'انجام شده') {
-      void openFollowUp(task.id);
-      return;
-    }
-    /*
-     * Reopening asks nothing: moving a card back says the work is *not* done,
-     * and the note already on it is left alone — it is still a record of what
-     * was done, and re-completing seeds the box with it so it can be added to.
-     */
-    if (task.status === 'انجام شده') {
-      updateTask({ ...task, status: 'در حال انجام' });
-      return;
-    }
-    setCompletingTask(task);
-  };
-
-  /*
    * The tick's own write: the status and the note, and nothing else.
    *
    * A partial write rather than `taskToWriteInput`, deliberately — posting the
@@ -994,6 +972,27 @@ export default function TasksView({
   const taskById = React.useMemo(
     () => new Map(tasks.map((t) => [t.id, t])),
     [tasks],
+  );
+
+  const selectedListCards = boardCards.filter((card) => listSelection.has(cardKey(card)));
+  const toggleListCard = (card: BoardCard) => setListSelection((current) => {
+    const next = new Set(current);
+    const key = cardKey(card);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
+  const listCheckbox = (card: BoardCard) => (
+    <label className="inline-flex items-center justify-center shrink-0 w-8 h-8 cursor-pointer">
+      <input
+        type="checkbox"
+        aria-label={`انتخاب ${card.title}`}
+        data-list-card-select={cardKey(card)}
+        checked={listSelection.has(cardKey(card))}
+        disabled={applyingListAction || list.loading}
+        onChange={() => toggleListCard(card)}
+        className="size-5 accent-sky-600 cursor-pointer"
+      />
+    </label>
   );
 
   const toggleCard = (key: string) => setSelectedCards((current) => {
@@ -1404,8 +1403,25 @@ export default function TasksView({
         />
       )}
 
-      {/* List */}
-      <div className={`grid grid-cols-1 gap-4 ${mainTab === 'board' ? 'hidden' : ''}`}>
+      {mainTab === 'list' && <div className="grid grid-cols-1 gap-4">
+        <TaskListActions
+          key={selectionScope}
+          selected={selectedListCards}
+          visibleCount={boardCards.length}
+          priorities={settings.dropdownItems?.taskPriorities ?? []}
+          canDelete={(id) => canDeleteTask(taskById.get(id) ?? {}, currentUser)}
+          selectVisible={() => setListSelection(new Set(boardCards.map(cardKey)))}
+          clearSelection={() => setListSelection(new Set())}
+          release={(keys) => setListSelection((current) => new Set([...current].filter((key) => !keys.has(key))))}
+          busy={applyingListAction}
+          setBusy={setApplyingListAction}
+          loading={list.loading}
+          onChanged={(result) => {
+            if (result) setLoad(result);
+            else void topUpBoard();
+            refreshBoard.current();
+          }}
+        />
         {/*
           One order over both kinds of row.
 
@@ -1423,18 +1439,12 @@ export default function TasksView({
             return (
 
             <div
-              key={card.id}
+              key={cardKey(card)}
               id={`referral-row-${card.id}`}
               className="bg-white rounded-2xl border border-indigo-100 p-4 sm:p-5 flex flex-col gap-3 hover:shadow-sm transition"
             >
               <div className="flex items-start gap-3.5 w-full">
-                <button
-                  onClick={() => setOpenReferral(referrals.find((r) => r.id === card.id) ?? null)}
-                  title="باز کردن گفتگوی ارجاع"
-                  className="mt-1 w-5 h-5 rounded-md flex items-center justify-center border border-indigo-300 text-indigo-600 hover:bg-indigo-50 transition flex-shrink-0"
-                >
-                  <Inbox size={11} />
-                </button>
+                {listCheckbox(card)}
                 <div className="space-y-1 flex-1 min-w-0">
                   {/*
                     The title opens the record, exactly as on the board.
@@ -1501,39 +1511,14 @@ export default function TasksView({
             of the card and the badges sit in one wrapped row beneath.
           */
           <div 
-            key={task.id} 
+            key={cardKey(card)}
             className={`bg-white rounded-2xl border p-4 sm:p-5 flex flex-col gap-3 hover:shadow-sm transition ${
               task.status === 'انجام شده' ? 'border-emerald-100 bg-emerald-50/10' : 'border-slate-100'
             }`}
           >
             <div className="flex items-start gap-3.5 w-full">
-              {/*
-                The tick — except on a sales follow-up, where it opens the form
-                that records what the customer said. A plain tick is refused for
-                those by the server, and used to send the reader off to
-                «پیگیری فروش» in the proformas module to press a second button.
-                The title says which one this is before it is pressed.
-              */}
-              <button
-                onClick={() => handleToggleComplete(task)}
-                title={task.taskKind === 'SALES_FOLLOW_UP' && task.status !== 'انجام شده'
-                  ? 'ثبت نتیجه پیگیری'
-                  : task.status === 'انجام شده' ? 'بازگرداندن به در حال انجام' : 'انجام شد'}
-                id={`task-complete-${task.id}`}
-                className={`mt-1 rounded-md flex items-center justify-center border transition flex-shrink-0 ${
-                  task.status === 'انجام شده' 
-                    ? 'bg-emerald-500 border-emerald-500 text-white' 
-                    : task.taskKind === 'SALES_FOLLOW_UP'
-                      ? 'border-sky-400 text-sky-600 hover:bg-sky-50 w-5 h-5'
-                      : 'border-slate-300 hover:border-sky-500 w-5 h-5'
-                }`}
-              >
-                {task.status === 'انجام شده' && <CheckCircle2 size={14} />}
-                {task.status !== 'انجام شده' && task.taskKind === 'SALES_FOLLOW_UP' && (
-                  <Phone size={11} />
-                )}
-              </button>
-              
+              {listCheckbox(card)}
+
               <div className="space-y-1 flex-1 min-w-0">
                 {/* Same gesture as the board: the title opens the record. */}
                 <button
@@ -1792,7 +1777,7 @@ export default function TasksView({
             </div>
           </div>
         )}
-      </div>
+      </div>}
 
       </>)}
 
