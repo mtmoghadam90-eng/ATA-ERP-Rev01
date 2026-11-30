@@ -5865,6 +5865,115 @@ head("A saved supplier inquiry can move to another project");
   }
 }
 
+head("Task list squares select mixed rows and leave board selection independent");
+{
+  const { default: TasksView } = await import("../src/components/TasksView");
+  const original = g.fetch;
+  const user = { id: "bulk-owner", username: "owner", fullName: "همکار", role: "user" as const, permissions: defaultPermissions("user") };
+  const base = { status: "برای انجام", priority: "متوسط", createdAt: "2026-11-20T08:00:00Z" };
+  let tasks = [
+    { ...base, id: "bulk-task", title: "وظیفه نمونه", taskKind: "GENERAL", createdByUserId: user.id },
+    { ...base, id: "bulk-sales", title: "پیگیری نمونه", taskKind: "SALES_FOLLOW_UP", createdByUserId: "other" },
+  ];
+  const referral = { id: "bulk-referral", status: "در انتظار اقدام", createdAt: base.createdAt, activity: { text: "ارجاع نمونه" } };
+  const writes: { path: string; method: string; body: Record<string, unknown> }[] = [];
+  g.fetch = async (url: string, init?: RequestInit) => {
+    const path = String(url).split("?")[0];
+    const method = init?.method ?? "GET";
+    let payload: Record<string, unknown> = {
+      success: true, rows: [], total: 0, page: 1, totalPages: 1, users: [],
+      topUp: { promoted: 0, active: 0, min: 0, max: null },
+    };
+    if (path === "/api/tasks") payload = { ...payload, rows: tasks, total: tasks.length };
+    else if (path === "/api/referrals") payload = { ...payload, rows: [referral], total: 1 };
+    else if (path === "/api/tasks/bulk-task" && method === "PUT") {
+      const body = JSON.parse(String(init?.body));
+      tasks = tasks.map((row) => row.id === "bulk-task" ? { ...row, ...body } : row);
+      writes.push({ path, method, body });
+      payload.task = tasks[0];
+    } else if (path === "/api/referrals/bulk-referral/status" && method === "PUT") {
+      const body = JSON.parse(String(init?.body));
+      referral.status = body.status;
+      writes.push({ path, method, body });
+    } else if (method === "DELETE") {
+      writes.push({ path, method, body: {} });
+      tasks = tasks.filter((row) => path !== `/api/tasks/${row.id}`);
+    } else if (path === "/api/tasks/board/move") {
+      writes.push({ path, method, body: JSON.parse(String(init?.body)) });
+      payload = { ...payload, moved: 2, refused: 1, reasons: ["یک پیگیری در ستون مقصد مجاز نیست."] };
+    }
+    return { ok: true, status: 200, json: async () => payload };
+  };
+
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const click = async (element?: HTMLElement | null) => {
+    await act(async () => element?.click());
+  };
+  const button = (text: string) => Array.from(host.querySelectorAll("button")).find((item) => item.textContent?.trim() === text);
+  const chooseAction = (value: string) => {
+    const select = host.querySelector<HTMLSelectElement>('[aria-label="اقدام گروهی"]');
+    if (select) act(() => { select.value = value; handlers(select).onChange?.({ target: select }); });
+  };
+  const checkbox = (key: string) => host.querySelector<HTMLInputElement>(`[data-list-card-select="${key}"]`);
+  try {
+    await act(async () => root.render(React.createElement(TasksView, {
+      settings: DEFAULT_SETTINGS, currentUser: user, initialTab: "list",
+    })));
+    await click(checkbox("task:bulk-task"));
+    await click(checkbox("referral:bulk-referral"));
+    ok("clicking either square selects the row without writing or opening a form",
+      checkbox("task:bulk-task")?.checked === true && checkbox("referral:bulk-referral")?.checked === true &&
+      writes.length === 0 && !host.querySelector('[role="dialog"]'));
+    await click(button("انتخاب همهٔ موارد نمایش‌داده‌شده"));
+    ok("select all includes the current sales follow-up", checkbox("task:bulk-sales")?.checked === true);
+    chooseAction("DONE");
+    await click(button("اعمال"));
+    ok("bulk completion sends task and referral through their own endpoints, and skips sales follow-ups",
+      writes.length === 2 && writes[0]?.path === "/api/tasks/bulk-task" &&
+      writes[0]?.body.status === "انجام شده" && writes[1]?.path === "/api/referrals/bulk-referral/status" &&
+      writes[1]?.body.status === "انجام شده" && host.textContent!.includes("نتیجه را در فرم همان پیگیری ثبت کنید"));
+    ok("a completed task can still be selected again", checkbox("task:bulk-task")?.checked === false);
+
+    await click(button("انتخاب همهٔ موارد نمایش‌داده‌شده"));
+    chooseAction("DOING");
+    await click(button("اعمال"));
+    const move = writes.at(-1);
+    ok("bulk reopening uses the board's capacity rules and reports partial refusals",
+      move?.path === "/api/tasks/board/move" && move.body.lane === "DOING" &&
+      JSON.stringify(move.body.referralIds) === '["bulk-referral"]' &&
+      host.textContent!.includes("یک پیگیری در ستون مقصد مجاز نیست."));
+    await click(checkbox("task:bulk-task"));
+    await click(checkbox("referral:bulk-referral"));
+    chooseAction("priority:بالا");
+    await click(button("اعمال"));
+    ok("bulk priority updates selected tasks but skips the referral",
+      writes.at(-1)?.path === "/api/tasks/bulk-task" && writes.at(-1)?.body.priority === "بالا" &&
+      host.textContent!.includes("تغییر اولویت برای وظیفه‌ها در دسترس است."));
+
+    await click(button("انتخاب همهٔ موارد نمایش‌داده‌شده"));
+    await click(button("حذف وظیفه‌ها (1)"));
+    ok("bulk deletion asks for confirmation before sending any deletes", !!button("بله، حذف شود") && !writes.some((w) => w.method === "DELETE"));
+    await click(button("بله، حذف شود"));
+    const deletes = writes.filter((write) => write.method === "DELETE");
+    ok("deletion sends only tasks authorized for this user",
+      deletes.length === 1 && deletes[0]?.path === "/api/tasks/bulk-task");
+
+    await click(host.querySelector<HTMLElement>("#task-main-tab-board"));
+    const boardBox = host.querySelector<HTMLInputElement>('[id="work-board-select-referral:bulk-referral"]');
+    ok("list selection does not carry over to the workboard", !!boardBox && !boardBox.checked && !host.querySelector("[data-task-list-actions]"));
+    await click(boardBox);
+    await click(host.querySelector<HTMLElement>("#task-main-tab-list"));
+    ok("entry into the list starts a fresh selection", checkbox("referral:bulk-referral")?.checked === false);
+    await click(host.querySelector<HTMLElement>("#task-main-tab-board"));
+    ok("the workboard keeps its own selection", host.querySelector<HTMLInputElement>('[id="work-board-select-referral:bulk-referral"]')?.checked === true);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    g.fetch = original;
+  }
+}
+
 console.log(`\n${"─".repeat(56)}\n${pass} checks passed, ${fails.length} failed`);
 
 if (fails.length) {
