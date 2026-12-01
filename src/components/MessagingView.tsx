@@ -1526,7 +1526,9 @@ function MessengerLinkPanel(
                 {spec.failureLabels[status.failureKind]}
               </p>
               <p className="text-[10px] text-rose-700 leading-5">
-                {spec.failureAdvice[status.failureKind]}
+                {spec.id === 'whatsapp' && status.relay && status.failureKind === 'NETWORK'
+                  ? 'دسترسی سامانه به رله و اتصال خروجی رله به واتس‌اپ را بررسی کنید.'
+                  : spec.failureAdvice[status.failureKind]}
               </p>
             </>
           )}
