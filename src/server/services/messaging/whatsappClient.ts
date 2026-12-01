@@ -293,6 +293,23 @@ export async function connectWhatsapp(opts: { force?: boolean } = {}): Promise<W
   return whatsappReport();
 }
 
+type WhatsappWebVersion = [number, number, number];
+
+export async function currentWhatsappWebVersion(
+  fetchVersion: (options: RequestInit) => Promise<{ version?: unknown; isLatest?: boolean }>,
+): Promise<WhatsappWebVersion | undefined> {
+  try {
+    const { version, isLatest } = await fetchVersion({ signal: AbortSignal.timeout(5_000) });
+    if (isLatest && Array.isArray(version) && version.length === 3
+      && version.every((part) => Number.isSafeInteger(part) && part >= 0)) {
+      return [version[0], version[1], version[2]];
+    }
+  } catch {
+    // The bundled version still allows a connection when the lookup is unavailable.
+  }
+  return undefined;
+}
+
 async function openSocket(): Promise<void> {
   clearRetry();
   setState(whatsappIsLinked() ? WHATSAPP_STATES.CONNECTING : WHATSAPP_STATES.AWAITING_SCAN);
@@ -309,26 +326,16 @@ async function openSocket(): Promise<void> {
    */
   const baileys = await loadBaileys();
   const {
-    makeWASocket, useMultiFileAuthState, fetchLatestBaileysVersion, DisconnectReason, Browsers,
+    makeWASocket, useMultiFileAuthState, fetchLatestWaWebVersion, DisconnectReason, Browsers,
+    DEFAULT_CONNECTION_CONFIG,
   } = baileys;
 
   fs.mkdirSync(WHATSAPP_SESSION_DIR, { recursive: true });
   const { state: auth, saveCreds } = await useMultiFileAuthState(WHATSAPP_SESSION_DIR);
 
-  /*
-   * The WhatsApp Web build to claim to be.
-   *
-   * Asked of the library rather than pinned here: WhatsApp refuses a client
-   * claiming a version it has retired, and a hardcoded one would work until the
-   * morning it silently stopped. A failure to reach it is not fatal — the
-   * library's own bundled default is the fallback.
-   */
-  let version: unknown;
-  try {
-    version = (await fetchLatestBaileysVersion())?.version;
-  } catch {
-    version = undefined;
-  }
+  // Baileys' GitHub defaults can lag behind the Web build WhatsApp accepts.
+  // Query WhatsApp Web directly, keeping the package default as a fallback.
+  const version = await currentWhatsappWebVersion(fetchLatestWaWebVersion);
 
   const socket = makeWASocket({
     auth,
@@ -405,7 +412,9 @@ async function openSocket(): Promise<void> {
         return;
       }
 
-      const reason = describe(lastDisconnect?.error ?? "اتصال بسته شد.");
+      const message = describe(lastDisconnect?.error ?? "اتصال بسته شد.");
+      const hasCode = Number.isInteger(code) && code >= 100 && code <= 999;
+      const reason = hasCode ? `${message} (WhatsApp ${code})` : message;
 
       /*
        * «باید دوباره وصل شوی» is not a failure — it is the second half of the
@@ -450,6 +459,14 @@ async function openSocket(): Promise<void> {
        * the next attempt is a person pressing the button — which is the only
        * thing that can succeed anyway, since somebody has to scan the code.
        */
+      // Keep the protocol code and version available on the relay without
+      // logging WhatsApp's payload, pairing data or account details.
+      console.warn("[whatsapp] socket closed", {
+        code: hasCode ? code : null,
+        version: version ?? DEFAULT_CONNECTION_CONFIG?.version ?? null,
+        versionSource: version ? "whatsapp-web" : "bundled",
+      });
+
       if (!paired()) {
         failures = 0;
         clearRetry();

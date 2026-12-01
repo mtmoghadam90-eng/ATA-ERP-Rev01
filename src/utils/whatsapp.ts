@@ -308,6 +308,8 @@ export const WHATSAPP_FAILURE_KINDS = {
   ACCOUNT: "ACCOUNT",
   /** This application: the relay is half-configured. */
   CONFIG: "CONFIG",
+  /** WhatsApp rejected the connection during its handshake. */
+  HANDSHAKE: "HANDSHAKE",
   /** Something this build has not seen. */
   UNKNOWN: "UNKNOWN",
 } as const;
@@ -319,6 +321,7 @@ export const WHATSAPP_FAILURE_LABELS: Record<WhatsappFailureKind, string> = {
   NETWORK: "مشکل مسیر شبکه",
   ACCOUNT: "مشکل حساب واتس‌اپ",
   CONFIG: "مشکل تنظیمات",
+  HANDSHAKE: "اتصال از طرف واتس‌اپ پذیرفته نشد",
   UNKNOWN: "خطای نامشخص",
 };
 
@@ -329,6 +332,8 @@ export const WHATSAPP_FAILURE_ADVICE: Record<WhatsappFailureKind, string> = {
     "دستگاه از حساب واتس‌اپ حذف شده یا اعتبارش باطل است. یک‌بار «قطع اتصال» و سپس اتصال دوباره با اسکن کد.",
   CONFIG:
     "تنظیمات رله کامل نیست. آدرس و توکن رله را در متغیرهای محیطی سرور بررسی کنید.",
+  HANDSHAKE:
+    "اگر خطا تکرار شد، نسخهٔ اتصال واتس‌اپ را روی میزبان اتصال بررسی کنید و کد خطا را به پشتیبانی بدهید.",
   UNKNOWN: "متن خطا را به پشتیبانی بدهید.",
 };
 
@@ -343,7 +348,7 @@ export const WHATSAPP_FAILURE_ADVICE: Record<WhatsappFailureKind, string> = {
 const NETWORK_TOKENS = [
   "econnreset", "econnrefused", "etimedout", "enotfound", "eai_again", "ehostunreach",
   "enetunreach", "epipe", "socket hang up", "network", "timeout", "aborted",
-  "fetch failed", "certificate", "tls",
+  "fetch failed", "certificate", "tls", "websocket error", "whatsapp 408",
 ];
 
 const ACCOUNT_TOKENS = [
@@ -377,6 +382,7 @@ export function whatsappFailureKind(
   // one that needs a person, while a network fault retries itself.
   if (ACCOUNT_TOKENS.some((t) => text.includes(t))) return WHATSAPP_FAILURE_KINDS.ACCOUNT;
   if (NETWORK_TOKENS.some((t) => text.includes(t))) return WHATSAPP_FAILURE_KINDS.NETWORK;
+  if (text.includes("connection failure")) return WHATSAPP_FAILURE_KINDS.HANDSHAKE;
   if (text.includes("رله")) return WHATSAPP_FAILURE_KINDS.CONFIG;
   return WHATSAPP_FAILURE_KINDS.UNKNOWN;
 }

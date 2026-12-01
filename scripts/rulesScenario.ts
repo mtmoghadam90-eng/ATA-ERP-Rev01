@@ -19021,6 +19021,22 @@ head("Competitors: who we lose to, and by how much");
     whatsappFailureKind("The operation was aborted due to timeout"), "NETWORK");
   eq("an unreachable relay is the route",
     whatsappFailureKind("ارتباط با رله واتس‌اپ برقرار نشد: fetch failed"), "NETWORK");
+  eq("a connection rejection stays distinct from network and account errors",
+    whatsappFailureKind("Connection Failure (WhatsApp 405)"), "HANDSHAKE");
+  eq("an opaque WebSocket failure with a timeout code is a network error",
+    whatsappFailureKind("WebSocket Error () (WhatsApp 408)"), "NETWORK");
+  const { currentWhatsappWebVersion } = await import("../src/server/services/messaging/whatsappClient");
+  const latest = await currentWhatsappWebVersion(async ({ signal }) => {
+    ok("the Web version lookup has a timeout signal", !!signal);
+    return { version: [2, 3000, 1056658690], isLatest: true };
+  });
+  eq("the Web version is used when the lookup succeeds", latest?.join("."), "2.3000.1056658690");
+  eq("an unavailable Web build uses the library default",
+    await currentWhatsappWebVersion(async () => ({ version: [2, 3000, 1043857760], isLatest: false })), undefined);
+  eq("a malformed Web revision also falls back",
+    await currentWhatsappWebVersion(async () => ({ version: [2, 3000, NaN], isLatest: true })), undefined);
+  eq("a failed lookup does not prevent the socket opening",
+    await currentWhatsappWebVersion(async () => { throw new Error("offline"); }), undefined);
   eq("being logged out is the account",
     whatsappFailureKind("Connection Failure (loggedOut)"), "ACCOUNT");
   eq("a 401 is the account", whatsappFailureKind("رله واتس‌اپ پاسخ 401 داد."), "ACCOUNT");
