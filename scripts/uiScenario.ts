@@ -144,7 +144,7 @@ ok("the calculator rendered with an empty price", !!priceInput, inputs.length);
 
 if (priceInput) {
   act(() => { handlers(priceInput).onChange?.({ target: { value: "1234" } }); });
-  ok("the typed figure is held", priceInput.value === "1234", priceInput.value);
+  ok("the calculator groups the typed figure", priceInput.value === "1,234", priceInput.value);
 
   // The screen behind carries on living: rates arrive, a picker debounces, the
   // list revalidates. None of it is the user's doing and none of it may touch
@@ -152,7 +152,7 @@ if (priceInput) {
   for (let i = 0; i < 5; i++) act(() => { rerenderParent(); });
 
   ok("and survives the screen behind it re-rendering",
-    priceInput.value === "1234", priceInput.value);
+    priceInput.value === "1,234", priceInput.value);
 }
 
 act(() => { root.unmount(); });
@@ -182,7 +182,7 @@ act(() => { root.unmount(); });
   }
   ok("...and a rate box once another currency is chosen", !!hostS.querySelector("#calc-shipping-rate"));
   ok("...filled in from today's stored rate for that currency, still editable",
-    (hostS.querySelector("#calc-shipping-rate") as HTMLInputElement | null)?.value === "245000"
+    (hostS.querySelector("#calc-shipping-rate") as HTMLInputElement | null)?.value === "245,000"
       && !(hostS.querySelector("#calc-shipping-rate") as HTMLInputElement | null)?.disabled,
     (hostS.querySelector("#calc-shipping-rate") as HTMLInputElement | null)?.value);
   act(() => { rootS.unmount(); });
@@ -217,12 +217,12 @@ act(() => { root.unmount(); });
     act(() => { currencySelect.value = "یوان"; handlers(currencySelect).onChange?.({ target: currencySelect }); });
   }
   const priceBox = ([...hostY.querySelectorAll("input")] as HTMLInputElement[]).find((i) => i.value === "0");
-  if (priceBox) act(() => { handlers(priceBox).onChange?.({ target: { value: "700" } }); });
+  if (priceBox) act(() => { handlers(priceBox).onChange?.({ target: { value: "۱٬۷۰۰٫۲۵" } }); });
   const applyButton = [...hostY.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("اعمال"));
   act(() => { applyButton?.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
   const got = applied as { details: Record<string, unknown>; currency: string } | null;
   ok("applying reports the yuan working, currency included",
-    got?.currency === "یوان" && got.details.calcCurrency === "یوان" && got.details.calcPriceForeign === 700,
+    got?.currency === "یوان" && got.details.calcCurrency === "یوان" && got.details.calcPriceForeign === 1700.25,
     JSON.stringify(got));
   act(() => { rootY.unmount(); });
 
@@ -239,7 +239,7 @@ act(() => { root.unmount(); });
     .find((sel) => [...sel.options].some((o) => o.value === "یوان")) as HTMLSelectElement | undefined;
   ok("reopened, the calculator is in yuan rather than the line's dollar", reopenedSelect?.value === "یوان", reopenedSelect?.value);
   ok("and the yuan purchase price is back in its box",
-    ([...hostR.querySelectorAll("input")] as HTMLInputElement[]).some((i) => i.value === "700"));
+    ([...hostR.querySelectorAll("input")] as HTMLInputElement[]).some((i) => i.value === "1,700.25"));
   act(() => { rootR.unmount(); });
 }
 
@@ -990,6 +990,38 @@ head("Number field: a decimal can be typed one keystroke at a time");
 
   act(() => { root5.unmount(); });
   host5.remove();
+}
+
+head("Grouped money inputs preserve digits, decimals, and position");
+{
+  let saved: number | null = 1234;
+  const Screen = () => {
+    const [value, setValue] = useState<number | null>(1234);
+    return React.createElement(NumberField, {
+      grouped: true, value, onChange: (next) => { saved = next; setValue(next); },
+      onClear: () => { saved = null; setValue(null); },
+    });
+  };
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  act(() => root.render(React.createElement(Screen)));
+  const input = host.querySelector("input")!;
+  const type = (text: string, cursor = text.length) => act(() => {
+    input.value = text;
+    input.setSelectionRange(cursor, cursor);
+    handlers(input).onChange?.({ target: input });
+  });
+  ok("a stored monetary value is grouped when the form opens", input.value === "1,234");
+  type("1,9234", 3);
+  ok("editing in the middle keeps the cursor among the digits", input.value === "19,234" && input.selectionStart === 2 && saved === 19234);
+  type("19,234.");
+  ok("typing the decimal point preserves the draft and last numeric amount", input.value === "19,234." && saved === 19234);
+  type("۱۲۳٬۴۵۶٫۷۵");
+  ok("grouped Persian input reaches the caller as a number", input.value === "123,456.75" && saved === 123456.75);
+  type("");
+  ok("an optional grouped amount can be cleared", input.value === "" && saved === null);
+  act(() => root.unmount());
+  host.remove();
 }
 
 /*

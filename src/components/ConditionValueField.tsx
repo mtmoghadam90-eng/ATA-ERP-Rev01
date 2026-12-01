@@ -1,3 +1,4 @@
+import GroupedNumberInput from "./GroupedNumberInput";
 import { conditionValueList } from '../utils/workflowConditions';
 
 /**
@@ -21,10 +22,8 @@ import { conditionValueList } from '../utils/workflowConditions';
  * either — the fold is one copy so the two cannot disagree.
  */
 
-/** Fields whose value is a figure, so the box is a number. */
-const NUMERIC_FIELDS = [
-  'stockLevel', 'minStockLevel', 'proformaAmount', 'totalAmount', 'price', 'amountRIYAL',
-];
+const MONETARY_FIELDS = ['proformaAmount', 'totalAmount', 'price', 'amountRIYAL', 'buyingPrice', 'sellingPrice'];
+const STOCK_FIELDS = ['stockLevel', 'minStockLevel'];
 
 export interface ConditionValueFieldProps {
   /** The condition's field id — only its being numeric matters here. */
@@ -39,7 +38,8 @@ export interface ConditionValueFieldProps {
 export function ConditionValueField({
   field, operator, value, options, onChange,
 }: ConditionValueFieldProps) {
-  const numeric = NUMERIC_FIELDS.includes(field);
+  const monetary = MONETARY_FIELDS.includes(field);
+  const numeric = monetary || STOCK_FIELDS.includes(field);
 
   if (operator === 'in' && options.length > 0) {
     const picked = conditionValueList(value);
@@ -76,18 +76,23 @@ export function ConditionValueField({
    * A typed box: for a figure, for a field with no closed list, and for an `in`
    * on such a field — where the separator is the person's own comma.
    */
+  const inputClass = "border border-slate-200 rounded-lg p-2 bg-white focus:outline-none focus:border-sky-500 font-mono text-left";
+  if (monetary && operator !== 'in') {
+    return <GroupedNumberInput value={value} onChange={onChange} placeholder="مقدار مورد نظر" className={inputClass} />;
+  }
+
   if (numeric || options.length === 0 || operator === 'in') {
     return (
       <input
-        type={numeric ? 'number' : 'text'}
+        type={numeric && operator !== 'in' ? 'number' : 'text'}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={
           operator === 'in' ? 'مقدارها را با «،» جدا کنید'
-            : ['stockLevel', 'minStockLevel'].includes(field) ? 'تعداد'
+            : STOCK_FIELDS.includes(field) ? 'تعداد'
               : 'مقدار مورد نظر'
         }
-        className="border border-slate-200 rounded-lg p-2 bg-white focus:outline-none focus:border-sky-500 font-mono text-left"
+        className={inputClass}
       />
     );
   }

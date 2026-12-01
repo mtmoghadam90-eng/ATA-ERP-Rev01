@@ -2157,12 +2157,11 @@ function InquiryFormInner({
                   </td>
                   <td className="p-2">
                     <span className="md:hidden block text-[10px] font-bold text-slate-500 mb-0.5">مبلغ ارزی واحد</span>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
+                    <NumberField grouped
+                      min={0}
                       value={item.priceForeign}
-                      onChange={(e) => handleItemFieldChange(index, 'priceForeign', e.target.value)}
+                      onClear={() => handleItemFieldChange(index, 'priceForeign', '')}
+                      onChange={(value) => handleItemFieldChange(index, 'priceForeign', value)}
                       required
                       placeholder="0"
                       className="w-full px-2 py-1.5 border border-slate-200 rounded-lg font-mono focus:outline-none bg-white"
@@ -2170,12 +2169,11 @@ function InquiryFormInner({
                   </td>
                   <td className="p-2">
                     <span className="md:hidden block text-[10px] font-bold text-slate-500 mb-0.5">معادل ریالی پیشنهادی</span>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
+                    <NumberField grouped
+                      min={0}
                       value={item.priceRiyal}
-                      onChange={(e) => handleItemFieldChange(index, 'priceRiyal', e.target.value)}
+                      onClear={() => handleItemFieldChange(index, 'priceRiyal', '')}
+                      onChange={(value) => handleItemFieldChange(index, 'priceRiyal', value)}
                       required
                       placeholder="0"
                       className="w-full px-2 py-1.5 border border-slate-200 rounded-lg font-bold text-sky-600 font-mono focus:outline-none bg-white"
@@ -2284,7 +2282,7 @@ function InquiryFormInner({
                   تخفیف مبلغی ({unit})
                 </label>
                 <NumberField
-                  min={0} value={discountAmount}
+                  grouped min={0} value={discountAmount}
                   onChange={setDiscountAmount}
                   className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:border-sky-500 bg-white text-sm font-bold"
                   placeholder="۰"

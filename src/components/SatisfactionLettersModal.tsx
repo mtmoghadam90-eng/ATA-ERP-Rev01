@@ -1,3 +1,4 @@
+import GroupedNumberInput from "./GroupedNumberInput";
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   X, Upload, Loader2, AlertCircle, CheckCircle2, Award, Search,
@@ -445,17 +446,15 @@ export default function SatisfactionLettersModal({
                   </span>
                 </label>
                 <div className="flex gap-2">
-                  <input
-                    type="number" min={0} placeholder="از"
+                  <GroupedNumberInput min={0} placeholder="از"
                     value={draft.minAmount}
-                    onChange={(e) => setDraft({ ...draft, minAmount: e.target.value })}
+                    onChange={(raw) => setDraft({ ...draft, minAmount: raw })}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono text-left focus:outline-none focus:border-sky-500"
                     dir="ltr"
                   />
-                  <input
-                    type="number" min={0} placeholder="تا"
+                  <GroupedNumberInput min={0} placeholder="تا"
                     value={draft.maxAmount}
-                    onChange={(e) => setDraft({ ...draft, maxAmount: e.target.value })}
+                    onChange={(raw) => setDraft({ ...draft, maxAmount: raw })}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono text-left focus:outline-none focus:border-sky-500"
                     dir="ltr"
                   />

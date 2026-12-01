@@ -278,7 +278,7 @@ function TermsModal({ referrer, onClose, onSaved }: { referrer: ReferrerRow; onC
         {basis && (
           <label className="block text-sm">
             <span className="text-slate-600">{basis === 'FIXED' ? 'مبلغ برای هر پروژهٔ برنده (ریال)' : 'درصد'}</span>
-            <NumberField value={rate} onChange={setRate} className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm" />
+            <NumberField grouped={basis === 'FIXED'} value={rate} onChange={setRate} className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm" />
           </label>
         )}
         {error && <div className="text-xs text-rose-700">{error}</div>}
@@ -362,7 +362,7 @@ function PayoutsModal({ project, onClose, onChanged }: { project: ReferredProjec
           </div>
           <label className="block text-xs">
             <span className="text-slate-600">{kind === 'GIFT' ? 'ارزش هدیه (ریال)' : 'مبلغ (ریال)'}</span>
-            <NumberField value={amount} onChange={setAmount} className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm" />
+            <NumberField grouped value={amount} onClear={() => setAmount(0)} onChange={setAmount} className="mt-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-sm" />
           </label>
           <ShamsiDatePicker label="تاریخ" value={date} onChange={setDate} />
           <input value={description} onChange={(e) => setDescription(e.target.value)}

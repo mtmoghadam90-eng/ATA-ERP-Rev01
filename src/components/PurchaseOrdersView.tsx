@@ -1,3 +1,4 @@
+import NumberField from "./NumberField";
 import { purchaseOrderLandedCost, resolveShippingTerms, RIAL, shippingRateRefusal } from '../utils/purchaseOrderCost';
 import React, { useEffect, useRef, useState } from 'react';
 import { useExchangeRates } from '../api/exchangeRates';
@@ -1914,11 +1915,11 @@ export default function PurchaseOrdersView({
                 {/* Exchange rate lock */}
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-slate-500">{renderFieldLabelWithAsterisk(settings, 'purchaseOrders', 'exchangeRateInput', 'نرخ حواله صرافی (ریال به ارز)')}</label>
-                  <input
-                    type="number"
+                  <NumberField grouped
                     required={isFieldRequired(settings, 'purchaseOrders', 'exchangeRateInput')}
                     value={exchangeRateInput}
-                    onChange={(e) => setExchangeRateInput(Number(e.target.value))}
+                    onClear={() => setExchangeRateInput(0)}
+                    onChange={(value) => setExchangeRateInput(value)}
                     disabled={currency === 'ریال'}
                     className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 outline-none text-left font-mono"
                   />
@@ -2197,11 +2198,11 @@ export default function PurchaseOrdersView({
 
                       {/* Foreign Price */}
                       <div className="col-span-3">
-                        <input
-                          type="number"
+                        <NumberField grouped
                           required
                           value={item.unitPriceForeignCurrency}
-                          onChange={(e) => handleItemFieldChange(idx, 'unitPriceForeignCurrency', Number(e.target.value))}
+                          onClear={() => handleItemFieldChange(idx, 'unitPriceForeignCurrency', 0)}
+                          onChange={(value) => handleItemFieldChange(idx, 'unitPriceForeignCurrency', value)}
                           placeholder={`بهای ارزی (${currency})`}
                           className="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-mono text-left bg-white"
                         />
@@ -2235,10 +2236,10 @@ export default function PurchaseOrdersView({
                     {/* Remittance cost */}
                     <div className="space-y-1.5">
                       <label className="text-[10px] font-bold text-slate-500">کارمزد حواله صرافی ({currency})</label>
-                      <input
-                        type="number"
-                        value={remittanceFeeForeign || ''}
-                        onChange={(e) => setRemittanceFeeForeign(Number(e.target.value))}
+                      <NumberField grouped
+                        value={remittanceFeeForeign || null}
+                        onClear={() => setRemittanceFeeForeign(0)}
+                        onChange={(value) => setRemittanceFeeForeign(value)}
                         placeholder="0"
                         className="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-mono text-left bg-white"
                       />
@@ -2247,10 +2248,10 @@ export default function PurchaseOrdersView({
                     {/* Shipping — its own currency and its own rate */}
                     <div className="space-y-1.5">
                       <label className="text-[10px] font-bold text-slate-500">هزینه ترابری/حمل ({shippingTerms.currency})</label>
-                      <input
-                        type="number"
-                        value={shippingCostForeign || ''}
-                        onChange={(e) => setShippingCostForeign(Number(e.target.value))}
+                      <NumberField grouped
+                        value={shippingCostForeign || null}
+                        onClear={() => setShippingCostForeign(0)}
+                        onChange={(value) => setShippingCostForeign(value)}
                         placeholder="0"
                         className="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-mono text-left bg-white"
                         id="po-shipping-cost"
@@ -2260,10 +2261,10 @@ export default function PurchaseOrdersView({
                     {/* Customs */}
                     <div className="space-y-1.5">
                       <label className="text-[10px] font-bold text-slate-500">هزینه ترخیص گمرک (ریال)</label>
-                      <input
-                        type="number"
-                        value={customsDutyRIYAL || ''}
-                        onChange={(e) => setCustomsDutyRIYAL(Number(e.target.value))}
+                      <NumberField grouped
+                        value={customsDutyRIYAL || null}
+                        onClear={() => setCustomsDutyRIYAL(0)}
+                        onChange={(value) => setCustomsDutyRIYAL(value)}
                         placeholder="0"
                         className="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-mono text-left bg-white"
                       />
@@ -2296,10 +2297,10 @@ export default function PurchaseOrdersView({
                     {shippingTerms.currency !== RIAL && (
                       <div className="space-y-1.5 md:col-span-2">
                         <label className="text-[10px] font-bold text-slate-500">نرخ تسعیر حمل (ریال به {shippingTerms.currency})</label>
-                        <input
-                          type="number"
-                          value={shippingExchangeRate || ''}
-                          onChange={(e) => setShippingExchangeRate(Number(e.target.value))}
+                        <NumberField grouped
+                          value={shippingExchangeRate || null}
+                          onClear={() => setShippingExchangeRate(0)}
+                          onChange={(value) => setShippingExchangeRate(value)}
                           placeholder={shippingTerms.currency === currency && exchangeRateInput > 0
                             ? `خالی = نرخ حواله (${exchangeRateInput.toLocaleString()})`
                             : 'نرخ را وارد کنید'}

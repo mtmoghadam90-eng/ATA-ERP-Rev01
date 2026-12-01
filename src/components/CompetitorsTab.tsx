@@ -308,7 +308,9 @@ export function CompetitorFields({
           Blank is «not recorded»; there is no zero here that means «free».
         */}
         <NumberField
+          grouped
           value={competitorAmount ?? undefined}
+          onClear={() => onChange({ competitorAmount: null })}
           onChange={(v) => onChange({ competitorAmount: v ?? null })}
           id="outcome-competitor-amount"
           className="w-full text-xs border border-slate-200 rounded-xl p-2.5 bg-white focus:outline-none focus:border-sky-500"

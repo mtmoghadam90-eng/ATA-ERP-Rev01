@@ -4556,6 +4556,8 @@ export default function ProjectsView({
                         </select>
                         {commissionBasis && (
                           <NumberField
+                            grouped={commissionBasis === 'FIXED'}
+                            onClear={() => setCommissionRate('')}
                             value={commissionRate === '' ? null : Number(commissionRate)}
                             onChange={(v) => setCommissionRate(v === null ? '' : String(v))}
                             placeholder={commissionBasis === 'FIXED' ? 'مبلغ (ریال)' : 'درصد'}

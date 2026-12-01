@@ -1,3 +1,4 @@
+import GroupedNumberInput from "./GroupedNumberInput";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3, Download, Edit3, Megaphone, Plus, Table2, Trash2, Upload, X,
@@ -470,7 +471,7 @@ function Field({ label, hint, wide, children }: { label: string; hint?: string; 
 function NumBox({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
   return (
     <Field label={label}>
-      <input inputMode="decimal" value={value} onChange={(e) => onChange(e.target.value)} dir="ltr"
+      <GroupedNumberInput value={value} onChange={onChange}
         placeholder="—" className="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-mono text-left" />
     </Field>
   );

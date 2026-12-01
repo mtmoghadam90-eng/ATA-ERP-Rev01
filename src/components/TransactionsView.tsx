@@ -1676,13 +1676,13 @@ export default function TransactionsView({
                         <td className="p-3 text-left font-mono text-slate-700">{formatMoney(pf.finalAmount)}</td>
                         <td className="p-3">
                           <div className="flex items-center gap-2 justify-center">
-                            <input
-                              type="number"
-                              value={rateVal}
+                            <NumberField grouped
+                              value={rateVal === '' ? null : Number(rateVal)}
                               placeholder="نرخ ریالی، مثلاً ۶۰۰,۰۰۰"
-                              onChange={(e) => setEditingHistoricalRates({
+                              onClear={() => setEditingHistoricalRates((current) => ({ ...current, [pf.id]: 0 }))}
+                              onChange={(value) => setEditingHistoricalRates({
                                 ...editingHistoricalRates,
-                                [pf.id]: Number(e.target.value)
+                                [pf.id]: value
                               })}
                               className="w-40 border border-slate-200 rounded px-2.5 py-1 text-center font-mono text-xs focus:ring-1 focus:ring-sky-500 focus:outline-none"
                             />
@@ -1753,13 +1753,13 @@ export default function TransactionsView({
                         <td className="p-3 text-left font-mono text-slate-700">{formatMoney(t.amountRIYAL)}</td>
                         <td className="p-3">
                           <div className="flex items-center gap-2 justify-center">
-                            <input
-                              type="number"
-                              value={rateVal}
+                            <NumberField grouped
+                              value={rateVal === '' ? null : Number(rateVal)}
                               placeholder="نرخ تسویه، مثلاً ۶۱۰,۰۰۰"
-                              onChange={(e) => setEditingSettlementRates({
+                              onClear={() => setEditingSettlementRates((current) => ({ ...current, [t.id]: 0 }))}
+                              onChange={(value) => setEditingSettlementRates({
                                 ...editingSettlementRates,
-                                [t.id]: Number(e.target.value)
+                                [t.id]: value
                               })}
                               className="w-40 border border-slate-200 rounded px-2.5 py-1 text-center font-mono text-xs focus:ring-1 focus:ring-sky-500 focus:outline-none"
                             />
@@ -2028,6 +2028,7 @@ export default function TransactionsView({
                     <label className="text-xs font-semibold text-slate-500">{renderFieldLabelWithAsterisk(settings, 'transactions', 'amountRIYAL', 'مبلغ ریالی (یا معادل ریالی)')}</label>
                     {/* Money, so NumberField: see src/utils/numberInput.ts. */}
                     <NumberField
+                      grouped
                       min={0}
                       value={amountRIYAL}
                       onChange={setAmountRIYAL}
@@ -2038,6 +2039,7 @@ export default function TransactionsView({
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold text-slate-500">مبلغ ارزی (در صورت وجود)</label>
                     <NumberField
+                      grouped
                       min={0}
                       value={amountForeign}
                       onChange={(val) => {
@@ -2067,6 +2069,7 @@ export default function TransactionsView({
                           نرخ تسویه (نرخ ارز در روز پرداخت) *
                         </label>
                         <NumberField
+                          grouped
                           min={0}
                           value={exchangeRate}
                           onChange={(val) => {

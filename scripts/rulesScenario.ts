@@ -3785,8 +3785,8 @@ head("The price calculator on a proforma line reads the real product");
    */
   ok("the unit price column is wider than its neighbours",
     form.includes('<div className="col-span-3 text-left">'));
-  ok("and the price box is a text field, so no spinner eats its width",
-    /NumberField[\s\S]{0,200}?handleItemFieldChange\(idx, "unitPriceRIYAL", value\)/.test(form));
+  ok("and the price box groups digits without a number spinner",
+    /NumberField\s+grouped[\s\S]{0,270}?handleItemFieldChange\(idx, "unitPriceRIYAL", value\)/.test(form));
 }
 
 head("Bulk product import: the features column is not decoration");

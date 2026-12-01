@@ -4193,21 +4193,13 @@ export default function ProformasView({
                             const noCost = item.costSource === COST_SOURCES.NONE;
                             return (
                               <div className="space-y-1">
-                                <input
-                                  type="number"
-                                  value={noCost ? "" : (item.unitCost ?? "")}
+                                <NumberField grouped
+                                  min={0}
+                                  value={noCost ? null : item.unitCost}
                                   disabled={noCost}
                                   placeholder="وارد کنید"
-                                  onChange={(e) =>
-                                    setEditingItemCost(idx, {
-                                      unitCost: e.target.value === ""
-                                        ? null
-                                        : Math.max(0, Number(e.target.value)),
-                                      costSource: e.target.value === ""
-                                        ? null
-                                        : COST_SOURCES.MANUAL,
-                                    })
-                                  }
+                                  onClear={() => setEditingItemCost(idx, { unitCost: null, costSource: null })}
+                                  onChange={(unitCost) => setEditingItemCost(idx, { unitCost, costSource: COST_SOURCES.MANUAL })}
                                   className={`w-full rounded px-2 py-1 text-xs font-mono text-left bg-white border disabled:bg-slate-100 ${
                                     lineNeedsCost(item)
                                       ? "border-amber-300 bg-amber-50/60"
@@ -4930,12 +4922,10 @@ export default function ProformasView({
                       نرخ فروش تاریخی (به ریال) *
                     </label>
 
-                    <input
-                      type="number"
-                      value={historicalExchangeRate || ""}
-                      onChange={(e) =>
-                        setHistoricalExchangeRate(Number(e.target.value))
-                      }
+                    <NumberField grouped
+                      value={historicalExchangeRate || null}
+                      onClear={() => setHistoricalExchangeRate(0)}
+                      onChange={setHistoricalExchangeRate}
                       disabled={(() => {
                         if (!editingProforma) return false;
                         return (
@@ -5645,6 +5635,7 @@ export default function ProformasView({
                                   `src/utils/numberInput.ts`.
                                 */}
                                 <NumberField
+                                  grouped
                                   min={0}
                                   value={item.unitPriceRIYAL}
                                   onChange={(value) =>
@@ -5789,21 +5780,13 @@ export default function ProformasView({
                               بهای تمام‌شده واحد ({currency})
                               <span className="text-rose-500"> *</span>
                             </label>
-                            <input
-                              type="number"
-                              value={noCost ? "" : (item.unitCost ?? "")}
+                            <NumberField grouped
+                              min={0}
+                              value={noCost ? null : item.unitCost}
                               disabled={noCost}
                               placeholder={noCost ? "—" : "وارد کنید"}
-                              onChange={(e) =>
-                                setItemCost(idx, {
-                                  unitCost: e.target.value === ""
-                                    ? null
-                                    : Math.max(0, Number(e.target.value)),
-                                  costSource: e.target.value === ""
-                                    ? null
-                                    : COST_SOURCES.MANUAL,
-                                })
-                              }
+                              onClear={() => setItemCost(idx, { unitCost: null, costSource: null })}
+                              onChange={(unitCost) => setItemCost(idx, { unitCost, costSource: COST_SOURCES.MANUAL })}
                               className="w-32 border border-slate-200 rounded-lg px-2 py-1 text-xs font-mono text-left bg-white disabled:bg-slate-100 disabled:text-slate-400"
                             />
 
