@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import GroupedNumberInput from './GroupedNumberInput';
 import { clampNumber, isPartialNumber, parseDecimalInput, toLatinDigits } from '../utils/numberInput';
 
 /**
@@ -16,8 +17,11 @@ import { clampNumber, isPartialNumber, parseDecimalInput, toLatinDigits } from '
  */
 
 interface Props {
-  value: number;
+  value: number | null | undefined;
   onChange: (value: number) => void;
+  onClear?: () => void;
+  grouped?: boolean;
+  required?: boolean;
   min?: number;
   max?: number;
   /** Whole numbers only — a decimal point is simply not accepted. */
@@ -29,7 +33,7 @@ interface Props {
 }
 
 export default function NumberField({
-  value, onChange, min, max, integer, placeholder, className, disabled, id,
+  value, onChange, onClear, grouped, required, min, max, integer, placeholder, className, disabled, id,
 }: Props) {
   const [draft, setDraft] = useState(() => String(value ?? ''));
   const focused = useRef(false);
@@ -59,35 +63,27 @@ export default function NumberField({
     const parsed = parseDecimalInput(cleaned);
     // null means "not a number yet" — «0.», «-», «». Keep the text, write
     // nothing: the alternative is reading half a number as a decision.
-    if (parsed === null) return;
+    if (parsed === null) {
+      if (cleaned === '') onClear?.();
+      return;
+    }
     onChange(clampNumber(integer ? Math.trunc(parsed) : parsed, min, max));
   };
 
-  return (
-    <input
-      id={id}
-      type="text"
-      inputMode={integer ? 'numeric' : 'decimal'}
-      value={draft}
-      disabled={disabled}
-      placeholder={placeholder}
-      className={className}
-      onFocus={() => { focused.current = true; }}
-      onChange={(e) => handle(e.target.value)}
-      onBlur={() => {
-        focused.current = false;
-        /*
-         * Whatever is left in the box is put back to what was stored. That
-         * repairs a half-typed «0.» and shows a clamped figure in the same
-         * move: type 500 into a field that caps at 30 and the box reads 30 once
-         * you leave it. Nothing is written here — every complete number the
-         * user typed was written as they typed it.
-         */
-        const parsed = parseDecimalInput(draft);
-        setDraft(String(clampNumber(
-          parsed === null ? value : (integer ? Math.trunc(parsed) : parsed), min, max,
-        )));
-      }}
-    />
-  );
+  const leave = () => {
+    focused.current = false;
+    // Restore the stored figure or show the clamped result of the draft.
+    const parsed = parseDecimalInput(draft);
+    const result = parsed === null ? value : (integer ? Math.trunc(parsed) : parsed);
+    setDraft(result == null ? '' : String(clampNumber(result, min, max)));
+  };
+  const inputProps = {
+    id, value: draft, disabled, placeholder, className, required,
+    onFocus: () => { focused.current = true; },
+    onBlur: leave,
+  };
+
+  return grouped
+    ? <GroupedNumberInput {...inputProps} integer={integer} onChange={handle} />
+    : <input {...inputProps} type="text" inputMode={integer ? 'numeric' : 'decimal'} onChange={(e) => handle(e.target.value)} />;
 }

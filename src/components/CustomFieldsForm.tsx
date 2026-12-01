@@ -1,8 +1,8 @@
 import React from 'react';
 import { Paperclip, Upload, X } from 'lucide-react';
 import ShamsiDatePicker from './ShamsiDatePicker';
+import GroupedNumberInput from './GroupedNumberInput';
 import { CustomField } from '../types';
-import { formatMoney } from '../numUtils';
 
 interface CustomFieldsFormProps {
   /**
@@ -17,14 +17,7 @@ interface CustomFieldsFormProps {
   onChange: (values: Record<string, any>) => void;
 }
 
-// Helper to format thousands separator
-function formatSeparator(val: any): string {
-  if (val === undefined || val === null || val === '') return '';
-  const num = String(val).replace(/[^0-9.-]/g, '');
-  if (!num || isNaN(Number(num))) return '';
-  // A custom field with a thousands separator is a figure, not prose.
-  return formatMoney(Number(num));
-}
+const NUMBER_INPUT_CLASS = "w-full border border-slate-200 bg-white rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-sky-500/10 focus:border-sky-500 outline-none text-left font-mono font-semibold";
 
 export default function CustomFieldsForm({
   module,
@@ -107,24 +100,22 @@ export default function CustomFieldsForm({
               )}
 
               {/* Number Input */}
-              {field.type === 'number' && (
-                <div className="space-y-1">
-                  <div className="relative">
-                    <input
-                      type="number"
-                      required={field.required}
-                      value={value}
-                      onChange={(e) => handleValueChange(field.id, e.target.value)}
-                      className="w-full border border-slate-200 bg-white rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-sky-500/10 focus:border-sky-500 outline-none text-left font-mono font-semibold"
-                    />
-                  </div>
-                  {field.useSeparator && value !== '' && (
-                    <div className="text-[10px] text-sky-600 font-bold bg-sky-50 px-2 py-0.5 rounded inline-block">
-                      مبلغ فرمت شده: {formatSeparator(value)}
-                    </div>
-                  )}
-                </div>
-              )}
+              {field.type === 'number' && (field.useSeparator ? (
+                <GroupedNumberInput
+                  required={field.required}
+                  value={value}
+                  onChange={(raw) => handleValueChange(field.id, raw)}
+                  className={NUMBER_INPUT_CLASS}
+                />
+              ) : (
+                <input
+                  type="number"
+                  required={field.required}
+                  value={value}
+                  onChange={(e) => handleValueChange(field.id, e.target.value)}
+                  className={NUMBER_INPUT_CLASS}
+                />
+              ))}
 
               {/* Shamsi Date */}
               {field.type === 'date' && (

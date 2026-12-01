@@ -1,3 +1,5 @@
+import NumberField from "./NumberField";
+import GroupedNumberInput from "./GroupedNumberInput";
 import { useExchangeRates } from '../api/exchangeRates';
 import React, { useState } from 'react';
 import { 
@@ -389,6 +391,27 @@ export default function ProductsView({
     const storeRate = mappedEng ? exchangeRates.find(r => r.currency === mappedEng)?.rateToRIYAL : null;
     const rate = storeRate || 700000;
     return Math.round(priceForeign * rate);
+  };
+
+  const setFeatureOptionPrice = (featureIndex: number, optionIndex: number, price: number) => {
+    setFeatures((current) => current.map((feature, index) => index !== featureIndex ? feature : {
+      ...feature,
+      options: feature.options.map((option, i) => i === optionIndex
+        ? { ...option, price, currency: simpleCurrencyForeign }
+        : option),
+    }));
+  };
+
+  const setVariantForeignPrice = (index: number, priceForeign?: number) => {
+    setVariants((current) => current.map((variant, i) => i !== index ? variant : {
+      ...variant, priceForeign,
+      priceRIYAL: priceForeign === undefined ? undefined : convertForeignToRialSimple(priceForeign, simpleCurrencyForeign),
+      ...(priceForeign === undefined ? {} : { currencyForeign: simpleCurrencyForeign }),
+    }));
+  };
+
+  const setVariantRialPrice = (index: number, priceRIYAL?: number) => {
+    setVariants((current) => current.map((variant, i) => i !== index ? variant : { ...variant, priceRIYAL }));
   };
 
   const getCombinedVariantFOBPrice = (attributes: Record<string, string>, targetCurrency: string) => {
@@ -1548,15 +1571,12 @@ export default function ProductsView({
                       <div className="md:col-span-5 space-y-1.5 w-full">
                         <label className="text-xs font-semibold text-slate-500">قیمت ارزی</label>
                         <div className="relative flex items-center">
-                          <input
-                            type="number"
-                            min="0"
-                            step="any"
+                          <GroupedNumberInput
+                            min={0}
                             value={simplePriceForeign}
-                            onChange={(e) => {
-                              const val = e.target.value;
+                            onChange={(val) => {
                               setSimplePriceForeign(val);
-                              if (val !== "") {
+                              if (val !== "" && Number.isFinite(Number(val))) {
                                 const calculatedRial = convertForeignToRialSimple(Number(val), simpleCurrencyForeign);
                                 setSimplePriceRIYAL(String(calculatedRial));
                               } else {
@@ -1610,15 +1630,11 @@ export default function ProductsView({
                       <div className="md:col-span-5 space-y-1.5 w-full">
                         <label className="text-xs font-semibold text-slate-500">قیمت فروش (ریال)</label>
                         <div className="relative">
-                          <input
-                            type="text"
-                            value={simplePriceRIYAL ? formatMoney(simplePriceRIYAL) : ''}
-                            onChange={(e) => {
-                              const rawVal = e.target.value
-                                .replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
-                                .replace(/[^\d]/g, '');
-                              setSimplePriceRIYAL(rawVal);
-                            }}
+                          <GroupedNumberInput
+                            integer
+                            min={0}
+                            value={simplePriceRIYAL}
+                            onChange={setSimplePriceRIYAL}
                             placeholder="۰"
                             className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 outline-none text-center font-mono font-bold text-slate-800 bg-white"
                           />
@@ -1952,19 +1968,11 @@ export default function ProductsView({
                                   />
                                 </div>
                                 <div className="col-span-3 flex justify-center items-center gap-1.5">
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    step="any"
-                                    value={opt.price === undefined ? "" : opt.price}
-                                    onChange={(e) => {
-                                      const val = e.target.value === "" ? 0 : Number(e.target.value);
-                                      const newF = [...features];
-                                      const updatedOptions = [...newF[fIndex].options];
-                                      updatedOptions[oIndex] = { ...updatedOptions[oIndex], price: val, currency: simpleCurrencyForeign };
-                                      newF[fIndex] = { ...newF[fIndex], options: updatedOptions };
-                                      setFeatures(newF);
-                                    }}
+                                  <NumberField grouped
+                                    min={0}
+                                    value={opt.price}
+                                    onChange={(value) => setFeatureOptionPrice(fIndex, oIndex, value)}
+                                    onClear={() => setFeatureOptionPrice(fIndex, oIndex, 0)}
                                     placeholder="0"
                                     className="w-full max-w-[100px] text-center font-mono border border-slate-200 rounded px-2 py-0.5 text-xs outline-none focus:border-sky-500 bg-white"
                                   />
@@ -2710,15 +2718,12 @@ export default function ProductsView({
                                 <div className="grid grid-cols-1 sm:grid-cols-3 md:grid-cols-4 gap-3 items-end">
                                   <div className="space-y-1">
                                     <label className="text-[11px] text-slate-500 font-medium block">قیمت تمام‌شده ارزی یکسان</label>
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      step="any"
+                                    <GroupedNumberInput
+                                      min={0}
                                       value={bulkPriceForeign}
-                                      onChange={(e) => {
-                                        const val = e.target.value;
+                                      onChange={(val) => {
                                         setBulkPriceForeign(val);
-                                        if (val !== "") {
+                                        if (val !== "" && Number.isFinite(Number(val))) {
                                           const converted = convertForeignToRialSimple(Number(val), simpleCurrencyForeign);
                                           setBulkPriceRIYAL(String(converted));
                                         } else {
@@ -2739,15 +2744,11 @@ export default function ProductsView({
 
                                   <div className="space-y-1">
                                     <label className="text-[11px] text-slate-500 font-medium block">قیمت تمام‌شده یکسان (ریال)</label>
-                                    <input
-                                      type="text"
-                                      value={bulkPriceRIYAL !== "" ? formatMoney(bulkPriceRIYAL) : ""}
-                                      onChange={(e) => {
-                                        const rawVal = e.target.value
-                                          .replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
-                                          .replace(/[^\d]/g, '');
-                                        setBulkPriceRIYAL(rawVal);
-                                      }}
+                                    <GroupedNumberInput
+                                      integer
+                                      min={0}
+                                      value={bulkPriceRIYAL}
+                                      onChange={setBulkPriceRIYAL}
                                       placeholder="مثلا ۷۰,۰۰۰,۰۰۰"
                                       className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-emerald-500 bg-white text-center font-mono font-bold"
                                     />
@@ -2771,6 +2772,12 @@ export default function ProductsView({
                                         setBulkSuccessMsg('');
                                         if (bulkPriceForeign === "" && bulkPriceRIYAL === "") {
                                           setBulkErrorMsg("لطفاً قیمت ارزی یا ریالی را جهت اعمال گروهی وارد نمایید.");
+                                          return;
+                                        }
+                                        if ([bulkPriceForeign, bulkPriceRIYAL].some((raw) =>
+                                          raw !== "" && (!Number.isFinite(Number(raw)) || Number(raw) < 0)
+                                        )) {
+                                          setBulkErrorMsg("مبلغ معتبر وارد کنید.");
                                           return;
                                         }
                                         const currentFiltered = variants.filter(v => {
@@ -2951,24 +2958,11 @@ export default function ProductsView({
                                                 <div className="flex flex-col gap-1">
                                                   <div className="flex items-center gap-1.5">
                                                     <div className="relative flex items-center">
-                                                      <input
-                                                        type="number"
-                                                        min="0"
-                                                        step="any"
-                                                        value={variant.priceForeign !== undefined ? variant.priceForeign : ""}
-                                                        onChange={(e) => {
-                                                          const newV = [...variants];
-                                                          const val = e.target.value === "" ? undefined : Number(e.target.value);
-                                                          newV[originalIdx] = val !== undefined
-                                                            ? {
-                                                                ...newV[originalIdx],
-                                                                priceForeign: val,
-                                                                priceRIYAL: convertForeignToRialSimple(val, simpleCurrencyForeign),
-                                                                currencyForeign: simpleCurrencyForeign,
-                                                              }
-                                                            : { ...newV[originalIdx], priceForeign: undefined, priceRIYAL: undefined };
-                                                          setVariants(newV);
-                                                        }}
+                                                      <NumberField grouped
+                                                        min={0}
+                                                        value={variant.priceForeign}
+                                                        onClear={() => setVariantForeignPrice(originalIdx, undefined)}
+                                                        onChange={(value) => setVariantForeignPrice(originalIdx, value)}
                                                         placeholder="0"
                                                         className="w-24 border border-slate-200 rounded-r pl-2 pr-2 py-1 text-xs outline-none focus:border-sky-500 font-mono text-center"
                                                       />
@@ -2993,17 +2987,12 @@ export default function ProductsView({
                                                 </div>
                                               </td>
                                               <td className="py-2 px-3">
-                                                <input
-                                                  type="text"
-                                                  value={variant.priceRIYAL !== undefined ? formatMoney(variant.priceRIYAL) : ""}
-                                                  onChange={(e) => {
-                                                    const rawVal = e.target.value
-                                                      .replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
-                                                      .replace(/[^\d]/g, '');
-                                                    const newV = [...variants];
-                                                    newV[originalIdx] = { ...newV[originalIdx], priceRIYAL: rawVal === "" ? undefined : Number(rawVal) };
-                                                    setVariants(newV);
-                                                  }}
+                                                <NumberField grouped
+                                                  integer
+                                                  min={0}
+                                                  value={variant.priceRIYAL}
+                                                  onClear={() => setVariantRialPrice(originalIdx, undefined)}
+                                                  onChange={(value) => setVariantRialPrice(originalIdx, value)}
                                                   placeholder="۰"
                                                   className="w-28 border border-slate-200 rounded px-2 py-1 text-xs outline-none focus:border-sky-500 font-mono text-center font-bold text-slate-800"
                                                 />

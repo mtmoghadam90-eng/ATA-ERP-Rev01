@@ -1,3 +1,4 @@
+import GroupedNumberInput from "./GroupedNumberInput";
 import { useEffect, useRef, useState } from "react";
 import {
   Calculator,
@@ -430,10 +431,9 @@ export default function PriceCalculatorModal({
                   <label className="text-[10px] font-bold text-slate-500">
                     بهای تمام‌شده هر واحد ({calcCurrency})
                   </label>
-                  <input
-                    type="number"
+                  <GroupedNumberInput
                     value={manualLanded}
-                    onChange={(e) => setManualLanded(e.target.value)}
+                    onChange={setManualLanded}
                     className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-mono text-center outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 bg-white"
                   />
                 </div>
@@ -441,10 +441,9 @@ export default function PriceCalculatorModal({
                   <label className="text-[10px] font-bold text-slate-500">
                     قیمت فروش هر واحد ({calcCurrency})
                   </label>
-                  <input
-                    type="number"
+                  <GroupedNumberInput
                     value={manualSelling}
-                    onChange={(e) => setManualSelling(e.target.value)}
+                    onChange={setManualSelling}
                     className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-mono text-center outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 bg-white"
                   />
                 </div>
@@ -454,10 +453,9 @@ export default function PriceCalculatorModal({
                 <label className="text-[10px] font-bold text-slate-500">
                   نرخ تسعیر (ریال به ازای هر {calcCurrency})
                 </label>
-                <input
-                  type="number"
+                <GroupedNumberInput
                   value={calcExchangeRate}
-                  onChange={(e) => setCalcExchangeRate(e.target.value)}
+                  onChange={setCalcExchangeRate}
                   className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-mono text-center outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 bg-white"
                 />
               </div>
@@ -484,10 +482,9 @@ export default function PriceCalculatorModal({
                   <label className="text-[10px] font-bold text-slate-500">
                     قیمت خرید در مبدا
                   </label>
-                  <input
-                    type="number"
+                  <GroupedNumberInput
                     value={calcPriceForeign}
-                    onChange={(e) => setCalcPriceForeign(e.target.value)}
+                    onChange={setCalcPriceForeign}
                     className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-mono text-center outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 bg-white"
                   />
                 </div>
@@ -540,10 +537,9 @@ export default function PriceCalculatorModal({
                   <label className="text-[10px] font-bold text-slate-500">
                     کارمزد ثابت حواله ({calcCurrency})
                   </label>
-                  <input
-                    type="number"
+                  <GroupedNumberInput
                     value={calcRemittanceFee}
-                    onChange={(e) => setCalcRemittanceFee(e.target.value)}
+                    onChange={setCalcRemittanceFee}
                     className="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-mono text-center outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 bg-white"
                   />
                 </div>
@@ -554,10 +550,9 @@ export default function PriceCalculatorModal({
                   <label className="text-[10px] font-bold text-slate-500">
                     هزینه حمل ({freightCurrency})
                   </label>
-                  <input
-                    type="number"
+                  <GroupedNumberInput
                     value={calcShippingCost}
-                    onChange={(e) => setCalcShippingCost(e.target.value)}
+                    onChange={setCalcShippingCost}
                     className="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-mono text-center outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 bg-white"
                   />
                 </div>
@@ -588,10 +583,9 @@ export default function PriceCalculatorModal({
                     <label className="text-[10px] font-bold text-slate-500">
                       نرخ تسعیر حمل (ریال به {calcShippingCurrency})
                     </label>
-                    <input
-                      type="number"
+                    <GroupedNumberInput
                       value={calcShippingRate}
-                      onChange={(e) => setCalcShippingRate(e.target.value)}
+                      onChange={setCalcShippingRate}
                       placeholder="نرخ را وارد کنید"
                       className={`w-full border rounded-lg px-2 py-1.5 text-xs font-mono text-center outline-none bg-white ${freightRefusal ? "border-rose-300" : "border-slate-200"}`}
                       id="calc-shipping-rate"
@@ -603,10 +597,9 @@ export default function PriceCalculatorModal({
                   <label className="text-[10px] font-bold text-slate-500">
                     سایر هزینه‌های ارزی ({calcCurrency})
                   </label>
-                  <input
-                    type="number"
+                  <GroupedNumberInput
                     value={calcOtherCostsForeign}
-                    onChange={(e) => setCalcOtherCostsForeign(e.target.value)}
+                    onChange={setCalcOtherCostsForeign}
                     className="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-mono text-center outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 bg-white"
                   />
                 </div>
@@ -624,10 +617,9 @@ export default function PriceCalculatorModal({
                 <label className="text-[10px] font-bold text-slate-500">
                   نرخ تسعیر ارز (ریال)
                 </label>
-                <input
-                  type="number"
+                <GroupedNumberInput
                   value={calcExchangeRate}
-                  onChange={(e) => setCalcExchangeRate(e.target.value)}
+                  onChange={setCalcExchangeRate}
                   className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-mono text-center outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 bg-white"
                 />
               </div>
@@ -637,10 +629,9 @@ export default function PriceCalculatorModal({
                   <label className="text-[10px] font-bold text-slate-500">
                     ترخیص و گمرک (ریال)
                   </label>
-                  <input
-                    type="number"
+                  <GroupedNumberInput
                     value={calcCustomsDutyRIYAL}
-                    onChange={(e) => setCalcCustomsDutyRIYAL(e.target.value)}
+                    onChange={setCalcCustomsDutyRIYAL}
                     className="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-mono text-center outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 bg-white"
                   />
                 </div>
@@ -648,10 +639,9 @@ export default function PriceCalculatorModal({
                   <label className="text-[10px] font-bold text-slate-500">
                     سایر مخارج ریالی (ریال)
                   </label>
-                  <input
-                    type="number"
+                  <GroupedNumberInput
                     value={calcOtherCostsRIYAL}
-                    onChange={(e) => setCalcOtherCostsRIYAL(e.target.value)}
+                    onChange={setCalcOtherCostsRIYAL}
                     className="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-mono text-center outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 bg-white"
                   />
                 </div>
@@ -709,10 +699,9 @@ export default function PriceCalculatorModal({
                     <label className="text-[9px] font-bold text-slate-400">
                       مبلغ سود ثابت (ریال)
                     </label>
-                    <input
-                      type="number"
+                    <GroupedNumberInput
                       value={calcProfitRIYAL}
-                      onChange={(e) => setCalcProfitRIYAL(e.target.value)}
+                      onChange={setCalcProfitRIYAL}
                       className="w-full border border-slate-200 rounded-lg px-2 py-1 text-xs font-mono text-center outline-none focus:ring-1 focus:ring-sky-500"
                     />
                   </div>

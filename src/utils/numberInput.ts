@@ -68,3 +68,28 @@ export function clampNumber(value: number, min?: number, max?: number): number {
   if (typeof max === "number" && out > max) out = max;
   return out;
 }
+
+/** Read past grouping marks when typing or pasting a monetary value. */
+export function ungroupNumericInput(text: string): string {
+  return toLatinDigits(text).replace(/[, \u00a0\u202f]/g, "");
+}
+
+/** Group the integer digits without rounding or changing the decimal draft. */
+export function groupNumericInput(text: string): string {
+  const raw = ungroupNumericInput(text);
+  if (!/^-?\d*\.?\d*$/.test(raw)) return text;
+  const dot = raw.indexOf(".");
+  const whole = dot === -1 ? raw : raw.slice(0, dot);
+  const fractional = dot === -1 ? "" : raw.slice(dot);
+  return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + fractional;
+}
+
+/** Maps a caret in the ungrouped text to the same place among the digits. */
+export function groupedCaret(text: string, rawOffset: number): number {
+  let seen = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (seen === rawOffset) return i;
+    if (text[i] !== ",") seen++;
+  }
+  return text.length;
+}
