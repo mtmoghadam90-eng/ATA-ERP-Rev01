@@ -6006,6 +6006,63 @@ head("Task list squares select mixed rows and leave board selection independent"
   }
 }
 
+head("Proforma issue date sort spans projects and pages");
+{
+  const { default: ProformasView } = await import("../src/components/ProformasView");
+  const original = g.fetch;
+  const projectA = { id: "sort-a", name: "پروژه الف", code: "111", status: "جدید" };
+  const projectB = { id: "sort-b", name: "پروژه ب", code: "222", status: "جدید" };
+  const rows = [
+    { id: "date-1", proformaNumber: "PF-OLD", issueDateJalali: "1405/07/01", projectId: projectA.id, project: projectA },
+    { id: "date-2", proformaNumber: "PF-MIDDLE", issueDateJalali: "1405/08/01", projectId: projectB.id, project: projectB },
+    { id: "date-3", proformaNumber: "PF-NEW", issueDateJalali: "1405/09/01", projectId: projectA.id, project: projectA },
+    { id: "date-4", proformaNumber: "PF-LATEST", issueDateJalali: "1405/10/01", projectId: null, project: null },
+  ].map((row) => ({ status: "پیش‌نویس", outcomeStatus: "پیش‌نویس", currency: "ریال", items: [], ...row }));
+  const reads: { sort: string | null; order: string | null; page: number }[] = [];
+  g.fetch = async (input: string) => {
+    const url = new URL(input, "http://localhost");
+    let payload: Record<string, unknown> = { success: true, rows: [], total: 0, page: 1, totalPages: 1, rates: [] };
+    if (url.pathname === "/api/proformas") {
+      const sort = url.searchParams.get("sort");
+      const order = url.searchParams.get("order");
+      const page = Number(url.searchParams.get("page") || 1);
+      reads.push({ sort, order, page });
+      const ordered = order === "asc" ? rows : [...rows].reverse();
+      payload = { ...payload, rows: ordered.slice((page - 1) * 2, page * 2), total: 4, page, totalPages: 2 };
+    }
+    return { ok: true, status: 200, json: async () => payload };
+  };
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const sort = async (value: string) => {
+    const select = host.querySelector<HTMLSelectElement>('[aria-label="ترتیب پیش‌فاکتورها"]');
+    if (select) await act(async () => { select.value = value; handlers(select).onChange?.({ target: select }); });
+  };
+  const numbers = () => Array.from(host.querySelectorAll("tbody tr"))
+    .map((row) => row.querySelector("td > span")?.textContent?.trim()).join(",");
+  try {
+    await act(async () => { root.render(React.createElement(ProformasView, { settings: DEFAULT_SETTINGS })); });
+    ok("the project grouping is available on entry", host.textContent!.includes("باز کردن همه") && !numbers());
+    await sort("desc");
+    ok("newest first displays a single ordered list including quotes without a project",
+      reads.at(-1)?.sort === "issueDate" && numbers() === "PF-LATEST,PF-NEW");
+    const next = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.trim() === "بعدی");
+    await act(async () => next?.click());
+    ok("continuing to page two preserves the selected issue date order",
+      reads.at(-1)?.page === 2 && reads.at(-1)?.order === "desc" && numbers() === "PF-MIDDLE,PF-OLD");
+    await sort("asc");
+    ok("changing direction requests the first page sorted by the issue date",
+      reads.at(-1)?.page === 1 && reads.at(-1)?.order === "asc" &&
+      reads.at(-1)?.sort === "issueDate" && numbers() === "PF-OLD,PF-MIDDLE");
+    await sort("project");
+    ok("selecting project grouping restores the accordions", host.textContent!.includes("باز کردن همه") && !numbers());
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    g.fetch = original;
+  }
+}
+
 console.log(`\n${"─".repeat(56)}\n${pass} checks passed, ${fails.length} failed`);
 
 if (fails.length) {
