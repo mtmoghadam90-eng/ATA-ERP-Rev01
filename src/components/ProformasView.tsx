@@ -3323,7 +3323,8 @@ export default function ProformasView({
           if (pfs.length === 0) return null;
           const isNoProject = pId === "no-project";
           const project = pId && !isNoProject ? getProjectDetails(pId) : null;
-          const isExpanded = pId === null || isProjectExpanded(pId);
+          const isDateList = pId === null;
+          const isExpanded = isDateList || isProjectExpanded(pId);
           return (
             <div
               key={pId ?? "issue-date-list"}
@@ -3426,22 +3427,37 @@ export default function ProformasView({
               </div>}
               {isExpanded && (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-right border-collapse">
+                  <table className={`w-full text-right border-collapse ${isDateList
+                    ? "table-fixed min-w-[880px] [overflow-wrap:anywhere] [&_th]:px-3 [&_td]:px-3"
+                    : ""}`}>
+                    {isDateList && (
+                      // The date list mixes projects. Keep long values on their
+                      // own line and reserve room for dates and row actions.
+                      <colgroup>
+                        <col className="w-[140px]" />
+                        <col className="w-[120px]" />
+                        <col />
+                        <col className="w-[118px]" />
+                        <col className="w-[110px]" />
+                        <col className="w-[90px]" />
+                        <col className="w-[148px]" />
+                      </colgroup>
+                    )}
                     <thead>
                       <tr className="bg-slate-50/80 border-b border-slate-100 text-slate-500 text-xs font-bold">
                         {/* The document number is the column people scan the
                             grid by and it was the narrowest one, so a number
                             like ATA-05-26-C1 wrapped or was cut; the goods
                             column had 300px it did not need. */}
-                        <th className="p-4 w-44">شماره نسخه/سند</th>
-                        <th className="p-4 w-44" aria-sort={groupByProject || list.order === "desc" ? "descending" : "ascending"}>تاریخ صدور / انقضا</th>
-                        <th className="p-4 min-w-[200px]">مشتری/اقلام</th>
-                        <th className="p-4 text-left w-52">مبلغ کل نهایی</th>
-                        <th className="p-4 text-center w-36">وضعیت ارسال</th>
-                        <th className="p-4 text-center w-32">
+                        <th className={isDateList ? "p-4" : "p-4 w-44"}>شماره نسخه/سند</th>
+                        <th className={isDateList ? "p-4" : "p-4 w-44"} aria-sort={groupByProject || list.order === "desc" ? "descending" : "ascending"}>تاریخ صدور / انقضا</th>
+                        <th className={isDateList ? "p-4" : "p-4 min-w-[200px]"}>مشتری/اقلام</th>
+                        <th className={`p-4 text-left ${isDateList ? "" : "w-52"}`}>مبلغ کل نهایی</th>
+                        <th className={`p-4 text-center ${isDateList ? "" : "w-36"}`}>وضعیت ارسال</th>
+                        <th className={`p-4 text-center ${isDateList ? "" : "w-32"}`}>
                           وضعیت پیش‌فاکتور
                         </th>
-                        <th className="p-4 text-center w-60">عملیات مدیریت</th>
+                        <th className={`p-4 text-center ${isDateList ? "" : "w-60"}`}>عملیات مدیریت</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-slate-700 text-xs">
@@ -3452,7 +3468,10 @@ export default function ProformasView({
                         >
                           {/* Number */}
                           <td className="p-4">
-                            <span className="font-mono font-extrabold text-slate-900 text-sm block whitespace-nowrap">
+                            <span
+                              className={`font-mono font-extrabold text-slate-900 text-sm block ${isDateList ? "truncate" : "whitespace-nowrap"}`}
+                              title={isDateList ? pf.proformaNumber : undefined}
+                            >
                               {pf.proformaNumber}
                             </span>
                             {/*
@@ -3727,7 +3746,7 @@ export default function ProformasView({
                                     </button>
                                   </div>
                                   {/* Row 2: Text action buttons */}
-                                  <div className="flex items-center justify-center gap-1">
+                                  <div className={`flex items-center justify-center gap-1 ${isDateList ? "flex-wrap" : ""}`}>
                                     <button
                                       onClick={() => handleOpenStatusChange(pf.id, pf.status)}
                                       className="px-2 py-1 bg-sky-500 hover:bg-sky-600 text-white rounded-md text-[10px] font-bold transition flex items-center gap-1"
