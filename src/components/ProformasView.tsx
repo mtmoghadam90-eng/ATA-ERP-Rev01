@@ -179,6 +179,7 @@ export default function ProformasView({
   const { rates: exchangeRates } = useExchangeRates();
 
   const list = useProformaList();
+  const [groupByProject, setGroupByProject] = useState(true);
   // The project code this screen was opened with, applied to its search box.
   useProjectJump(projectJump, list.setSearch, onProjectJumpApplied);
   const search = list.search;
@@ -3083,6 +3084,11 @@ export default function ProformasView({
     if (!projB) return -1;
     return projB.code.localeCompare(projA.code);
   });
+  // The API already orders the full result before paging. In date view,
+  // render its rows directly so projects never break the chronology.
+  const documentGroups = groupByProject
+    ? projectIdsOrdered.map((projectId) => ({ projectId, rows: proformasByProject[projectId] }))
+    : [{ projectId: null, rows: filteredProformas }];
   return (
     <div className="space-y-6 animate-fade-in">
       <NextActionPrompt next={noteNextAction} kinds={settings.dropdownItems?.nextActionKinds} categories={settings.activityCategories} />
@@ -3271,6 +3277,20 @@ export default function ProformasView({
             <option value="باخته">باخته (عدم موافقت)</option>
           </select>
         </div>
+        <select
+          aria-label="ترتیب پیش‌فاکتورها"
+          value={groupByProject ? "project" : list.order}
+          onChange={(e) => {
+            const order = e.target.value;
+            setGroupByProject(order === "project");
+            list.setSortOrder("issueDate", order === "asc" ? "asc" : "desc");
+          }}
+          className="w-full md:w-auto border border-slate-200 rounded-lg text-sm py-2 px-3 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 bg-white"
+        >
+          <option value="project">گروه‌بندی بر اساس پروژه</option>
+          <option value="desc">تاریخ صدور: جدیدترین اول</option>
+          <option value="asc">تاریخ صدور: قدیمی‌ترین اول</option>
+        </select>
       </div>
       {/*
         Open and close everything at once.
@@ -3279,7 +3299,7 @@ export default function ProformasView({
         than on every proforma of every job — and somebody who does want the
         whole page should not have to click sixteen headers to get it.
       */}
-      {projectIdsOrdered.length > 0 && (
+      {groupByProject && projectIdsOrdered.length > 0 && (
         <div className="flex items-center gap-2 -mb-1">
           <button
             type="button"
@@ -3298,21 +3318,18 @@ export default function ProformasView({
         </div>
       )}
 
-      {/* Grouped by Project Accordions */}
-      <div className="space-y-4">
-        {projectIdsOrdered.map((pId) => {
-          const pfs = proformasByProject[pId];
-          if (!pfs || pfs.length === 0) return null;
+      <div className="space-y-4" aria-busy={list.loading}>
+        {documentGroups.map(({ projectId: pId, rows: pfs }) => {
+          if (pfs.length === 0) return null;
           const isNoProject = pId === "no-project";
-          const project = isNoProject ? null : getProjectDetails(pId);
-          const isExpanded = isProjectExpanded(pId);
+          const project = pId && !isNoProject ? getProjectDetails(pId) : null;
+          const isExpanded = pId === null || isProjectExpanded(pId);
           return (
             <div
-              key={pId}
+              key={pId ?? "issue-date-list"}
               className="bg-white rounded-2xl border border-slate-150 shadow-sm overflow-hidden transition-all duration-200"
             >
-              {/* Accordion Header */}
-              <div
+              {pId !== null && <div
                 onClick={() => toggleProjectExpand(pId)}
                 className={`p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 cursor-pointer select-none transition ${
                   isExpanded
@@ -3406,8 +3423,7 @@ export default function ProformasView({
                     ▼
                   </span>
                 </div>
-              </div>
-              {/* Accordion Content */}
+              </div>}
               {isExpanded && (
                 <div className="overflow-x-auto">
                   <table className="w-full text-right border-collapse">
@@ -3418,7 +3434,7 @@ export default function ProformasView({
                             like ATA-05-26-C1 wrapped or was cut; the goods
                             column had 300px it did not need. */}
                         <th className="p-4 w-44">شماره نسخه/سند</th>
-                        <th className="p-4 w-44">تاریخ صدور / انقضا</th>
+                        <th className="p-4 w-44" aria-sort={groupByProject || list.order === "desc" ? "descending" : "ascending"}>تاریخ صدور / انقضا</th>
                         <th className="p-4 min-w-[200px]">مشتری/اقلام</th>
                         <th className="p-4 text-left w-52">مبلغ کل نهایی</th>
                         <th className="p-4 text-center w-36">وضعیت ارسال</th>
@@ -3491,6 +3507,16 @@ export default function ProformasView({
                               <div className="font-semibold text-slate-800 line-clamp-1">
                                 {pf.customerName}
                               </div>
+                              {!groupByProject && pf.projectId && (
+                                <div className="flex items-center flex-wrap gap-1 text-[10px] text-slate-500">
+                                  <ProjectCodeLink
+                                    code={getProjectDetails(pf.projectId)?.code}
+                                    onOpen={onOpenProject}
+                                    className="font-mono text-sky-700"
+                                  />
+                                  <span>{pf.projectName}</span>
+                                </div>
+                              )}
                               <div className="text-[10px] text-slate-500 line-clamp-2 leading-relaxed">
                                 {pf.items && pf.items.length > 0
                                   ? pf.items
@@ -3759,7 +3785,7 @@ export default function ProformasView({
           </div>
         )}
 
-        {/* Pagination. The screen groups one page by project; these move between pages. */}
+        {/* Pagination uses the active server order. */}
         {list.totalPages > 1 && (
           <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl border border-slate-100 bg-white flex-wrap">
             <span className="text-[11px] text-slate-500 font-medium">

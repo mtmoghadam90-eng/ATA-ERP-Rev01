@@ -234,7 +234,11 @@ export async function listProformas(
 ): Promise<ListResult<Record<string, unknown>>> {
   const db = getDb();
   const where = buildProformaWhere(q, user, extra);
-  const orderBy = q.sort ? { [q.sort]: q.order } : { createdAt: "desc" as const };
+  // Several documents may share the same issue day. Their unique numbers
+  // give that day a stable order across pages.
+  const orderBy = q.sort === "issueDate"
+    ? [{ issueDate: q.order }, { proformaNumber: q.order }]
+    : q.sort ? { [q.sort]: q.order } : { createdAt: "desc" as const };
 
   const [rows, total] = await Promise.all([
     db.proforma.findMany({ where, orderBy, select: LIST_SELECT, ...paginationArgs(q) }),
