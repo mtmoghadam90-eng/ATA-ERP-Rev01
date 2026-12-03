@@ -3,6 +3,7 @@ import { getDb } from "../db";
 import { AuthUser } from "../auth";
 import { logAction } from "./auditService";
 import { findAuthUser, managedUserWhere } from "./userService";
+import { hasUsablePasswordHash } from "../passwordSecurity";
 import {
   TOKEN_BYTES, TOKEN_PREFIX, TokenScope, normalizeScope, tokenRefusalReason,
   visiblePrefix,
@@ -93,10 +94,13 @@ export async function createToken(
 
   const userId = String(input.userId ?? "").trim() || issuer.id;
   const owner = await db.user.findUnique({
-    where: managedUserWhere(userId, issuer), select: { id: true, fullName: true, isActive: true },
+    where: managedUserWhere(userId, issuer), select: { id: true, fullName: true, isActive: true, passwordHash: true },
   });
   if (!owner) return { error: "کاربر انتخاب‌شده پیدا نشد یا اجازهٔ صدور توکن برای او را ندارید." };
   if (!owner.isActive) return { error: "برای یک حساب غیرفعال نمی‌توان توکن صادر کرد." };
+  if (!await hasUsablePasswordHash(owner.passwordHash)) {
+    return { error: "پیش از صدور توکن، برای این حساب یک رمز عبور اختصاصی تعیین کنید." };
+  }
 
   const days = Number(input.expiresInDays);
   const expiresAt = Number.isFinite(days) && days > 0
@@ -252,14 +256,19 @@ export async function authenticateToken(
   );
   if (refusal || !user) return { error: refusal ?? "توکن معتبر نیست." };
 
+  const issuer = !row.createdByUserId ? null : row.createdByUserId === row.userId ? user
+    : await getDb().user.findUnique({
+      where: { id: row.createdByUserId }, select: { isSystemAdmin: true, isActive: true, passwordHash: true },
+    });
+  if (issuer && "passwordHash" in issuer && !await hasUsablePasswordHash(issuer.passwordHash)) {
+    return { error: "رمز عبور صادرکنندهٔ توکن باید بازنشانی شود." };
+  }
+
   // Also check older tokens and accounts promoted after a token was issued.
   if (user.isSystemAdmin || user.role === "admin") {
-    const issuerId = row.createdByUserId;
-    const issuer = issuerId && await getDb().user.findUnique({
-      where: { id: issuerId, isSystemAdmin: true, isActive: true },
-      select: { id: true },
-    });
-    if (!issuer) return { error: "توکن این حساب باید توسط مدیر سیستم فعال صادر شده باشد." };
+    if (!issuer?.isSystemAdmin || ("isActive" in issuer && !issuer.isActive)) {
+      return { error: "توکن این حساب باید توسط مدیر سیستم فعال صادر شده باشد." };
+    }
   }
 
   touch(row.id, row.lastUsedAt);

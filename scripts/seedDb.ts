@@ -2,8 +2,8 @@
  * Seeds the SQL Server database with the reference data the app cannot start
  * without: user accounts, the settings document, and exchange rates.
  *
- * Idempotent — every write is an upsert keyed on a natural key, so running it
- * twice changes nothing. It deliberately does NOT seed business data (customers,
+ * Idempotent — existing accounts and reference data keep their current values.
+ * It deliberately does NOT seed business data (customers,
  * projects, products): those are entered by users, and the previous JSON seeds
  * were demo rows nobody wants in a real database.
  *
@@ -14,22 +14,27 @@
 import "dotenv/config";
 import bcrypt from "bcryptjs";
 import { getDb, disconnectDb, isDbConfigured } from "../src/server/db";
+import { newPasswordRefusal, UNSET_PASSWORD_HASH } from "../src/server/passwordSecurity";
 import { SEED_USERS } from "../src/useERPStore";
 import { DEFAULT_SETTINGS, SEED_EXCHANGE_RATES } from "../src/seedData";
 
-const BCRYPT_HASH_RE = /^\$2[aby]\$\d{2}\$/;
-
-/** Hashes a seed password unless it is already a hash (bcryptjs emits $2a$). */
-function toHash(password: string | undefined): string {
-  const raw = password || "123";
-  return BCRYPT_HASH_RE.test(raw) ? raw : bcrypt.hashSync(raw, 10);
-}
-
 async function seedUsers(): Promise<number> {
   const db = getDb();
+  const activeAdmin = await db.user.findFirst({ where: { isSystemAdmin: true, isActive: true }, select: { id: true } });
   let written = 0;
 
   for (const u of SEED_USERS) {
+    const where = { username: u.username };
+    if (await db.user.findUnique({ where, select: { id: true } })) continue;
+
+    let passwordHash = UNSET_PASSWORD_HASH;
+    if (u.isSystemAdmin && !activeAdmin) {
+      const password = process.env.ERP_INITIAL_ADMIN_PASSWORD ?? "";
+      if (newPasswordRefusal(password, 12)) {
+        throw new Error("Set ERP_INITIAL_ADMIN_PASSWORD to a unique password of at least 12 characters and at most 72 UTF-8 bytes before seeding a new administrator.");
+      }
+      passwordHash = await bcrypt.hash(password, 10);
+    }
     const data = {
       username: u.username,
       fullName: u.fullName,
@@ -40,12 +45,11 @@ async function seedUsers(): Promise<number> {
       permissions: u.permissions ? JSON.stringify(u.permissions) : null,
     };
 
-    // Keyed on username, not id: a re-run must not create a second account for
-    // the same person, and it must never overwrite a password already changed.
+    // Keep an existing account intact even if it is created during this run.
     await db.user.upsert({
-      where: { username: u.username },
-      create: { id: u.id, ...data, passwordHash: toHash(u.password) },
-      update: data,
+      where,
+      create: { id: u.id, ...data, passwordHash },
+      update: {},
     });
     written++;
   }
@@ -93,7 +97,7 @@ async function main(): Promise<void> {
 
   console.log("Seeding reference data...");
   const users = await seedUsers();
-  console.log(`  users:          ${users} upserted`);
+  console.log(`  users:          ${users} created`);
 
   const settings = await seedSettings();
   console.log(`  settings:       ${settings ? "created" : "already present, left untouched"}`);
@@ -101,7 +105,7 @@ async function main(): Promise<void> {
   const rates = await seedRates();
   console.log(`  exchange rates: ${rates} created`);
 
-  console.log("Done. Seed accounts use password 123 and are forced to change it at first login.");
+  console.log("Done. Assign individual passwords in User Management before signing in to staff seed accounts.");
 }
 
 main()

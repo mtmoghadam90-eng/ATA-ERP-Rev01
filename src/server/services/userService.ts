@@ -7,6 +7,7 @@ import { toJsonColumn, toNullableString } from "../childSync";
 import { normalizeLimit, workLimitRefusalReason } from "../../utils/workLimits";
 import { toLatinDigits } from "../../utils/numberInput";
 import { effectivePermissions } from "../../utils/permissions";
+import { hasUsablePasswordHash, isRetiredPassword, newPasswordRefusal } from "../passwordSecurity";
 
 /**
  * User account data access.
@@ -185,6 +186,8 @@ export async function createUser(
 ): Promise<"forbidden" | { refusal: string } | { user: unknown }> {
   if (!canManage(user)) return "forbidden";
   if (!user.isSystemAdmin && requestsAdminRole(input)) return "forbidden";
+  const refusal = newPasswordRefusal(password);
+  if (refusal) return { refusal };
 
   const badLimits = workLimitRefusalReason({
     min: normalizeLimit(input.minActiveTasks),
@@ -344,9 +347,11 @@ export async function setPassword(
   newPassword: string,
   user: AuthUser,
   currentPassword?: string,
-): Promise<"forbidden" | "not-found" | "wrong-password" | { epoch: number }> {
+): Promise<"forbidden" | "not-found" | "wrong-password" | { epoch: number } | { refusal: string }> {
   const isSelf = user.id === id;
   if (!isSelf && !canManage(user)) return "forbidden";
+  const refusal = newPasswordRefusal(newPassword);
+  if (refusal) return { refusal };
   const db = getDb();
   const where = isSelf ? { id } : managedUserWhere(id, user);
 
@@ -361,14 +366,21 @@ export async function setPassword(
     }
   }
 
-  // Every session issued for this account ends here — that is the point of
-  // changing a password. The browser doing the changing is handed a new cookie
-  // by the route, so the person who just proved they know the old password is
-  // not the one signed out.
-  const updated = await db.user.update({
-    where,
-    data: { passwordHash: bcrypt.hashSync(newPassword, 10), sessionEpoch: { increment: 1 } },
-    select: { sessionEpoch: true },
+  const revokeTokens = !await hasUsablePasswordHash(target.passwordHash);
+  const passwordHash = await bcrypt.hash(newPassword, 10);
+  const updated = await db.$transaction(async (tx) => {
+    const updatedUser = await tx.user.update({
+      where: { ...where, passwordHash: target.passwordHash },
+      data: { passwordHash, sessionEpoch: { increment: 1 } },
+      select: { sessionEpoch: true },
+    });
+    if (revokeTokens) {
+      await tx.apiToken.updateMany({
+        where: { OR: [{ userId: id }, { createdByUserId: id }], isActive: true },
+        data: { isActive: false },
+      });
+    }
+    return updatedUser;
   });
   return { epoch: updated.sessionEpoch };
 }
@@ -458,14 +470,14 @@ export async function findAuthUser(
     where: { id },
     select: {
       id: true, username: true, fullName: true, position: true, role: true,
-      isSystemAdmin: true, isActive: true, permissions: true, sessionEpoch: true,
+      isSystemAdmin: true, isActive: true, permissions: true, sessionEpoch: true, passwordHash: true,
       // `/api/me` returns this object, so these have to be here as well as in
       // SAFE_SELECT: login carried them and the next page load did not, which
       // is how the sidebar's avatar came back as initials after a refresh.
       gender: true, avatarUrl: true,
     },
   });
-  if (!user || !user.isActive) return null;
+  if (!user?.isActive || !await hasUsablePasswordHash(user.passwordHash)) return null;
 
   let permissions: Record<string, boolean> | undefined;
   if (user.permissions) {
@@ -496,7 +508,7 @@ export async function findAuthUser(
    * than the stored JSON string, and `position` is `undefined` rather than
    * null so an absent one reads the same as an unselected one.
    */
-  const { isActive: _isActive, permissions: _storedPermissions, position, ...columns } = user;
+  const { isActive: _isActive, passwordHash: _hash, permissions: _storedPermissions, position, ...columns } = user;
   return { ...columns, position: position ?? undefined, permissions };
 }
 
@@ -505,9 +517,9 @@ export async function authenticateUser(
   password: string,
 ): Promise<{
   user: Record<string, unknown>;
-  isDefaultPassword: boolean;
   sessionEpoch: number;
 } | null> {
+  if (isRetiredPassword(password)) return null;
   const db = getDb();
 
   // Find user by username
@@ -525,22 +537,18 @@ export async function authenticateUser(
     },
   });
 
-  if (!user) return null;
-  if (!user.isActive) return null;
+  if (!user?.isActive || !await hasUsablePasswordHash(user.passwordHash)) return null;
 
   // Double-check username match (case-insensitive)
   if (user.username.toLowerCase() !== username.toLowerCase()) return null;
 
   // Verify password
-  const passwordMatch = bcrypt.compareSync(password, user.passwordHash);
+  const passwordMatch = await bcrypt.compare(password, user.passwordHash);
   if (!passwordMatch) return null;
-
-  // Check if using default password
-  const isDefaultPassword = bcrypt.compareSync("123", user.passwordHash);
 
   // Neither the hash nor the epoch belongs in the response body; the epoch is
   // returned alongside, for signing.
   const { passwordHash: _hash, sessionEpoch, ...safeUser } = user;
 
-  return { user: safeUser, isDefaultPassword, sessionEpoch };
+  return { user: safeUser, sessionEpoch };
 }

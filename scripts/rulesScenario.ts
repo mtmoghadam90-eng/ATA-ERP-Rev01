@@ -1000,6 +1000,30 @@ head("User management: explicit delegation and protected administrator accounts"
     await updateUser(delegated.id, { isSystemAdmin: true }, delegated), "forbidden");
 }
 
+head("Accounts with the retired initial password cannot authenticate");
+{
+  const { default: bcrypt } = await import("bcryptjs");
+  const { authenticateUser } = await import("../src/server/services/userService");
+  const { hasUsablePasswordHash, newPasswordRefusal, UNSET_PASSWORD_HASH } = await import("../src/server/passwordSecurity");
+  const retired = "123";
+  const retiredHash = await bcrypt.hash(retired, 4);
+  const replacementHash = await bcrypt.hash("Suite-Only-Unique-Password", 4);
+  eq("the former default cannot reach the database through password login",
+    await authenticateUser("fixture", retired), null);
+  eq("a stored hash of the former default is blocked for existing sessions and tokens",
+    await hasUsablePasswordHash(retiredHash), false);
+  eq("a seeded account awaiting its own password cannot sign in",
+    await hasUsablePasswordHash(UNSET_PASSWORD_HASH), false);
+  eq("an account that already has an individual password stays usable",
+    await hasUsablePasswordHash(replacementHash), true);
+  ok("the retired password is refused when provisioning a new credential", !!newPasswordRefusal(retired));
+  ok("bcrypt input beyond its byte limit is refused instead of being truncated", !!newPasswordRefusal("آ".repeat(37)));
+  const users = readFileSync("src/server/services/userService.ts", "utf8");
+  const lookup = users.slice(users.indexOf("export async function findAuthUser"), users.indexOf("export async function authenticateUser"));
+  ok("session resolution checks the current hash and strips it from the caller record",
+    lookup.includes("await hasUsablePasswordHash(user.passwordHash)") && /passwordHash: _hash/.test(lookup));
+}
+
 /*
  * The contacts of a company are found on the server, in either direction.
  *

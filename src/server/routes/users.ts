@@ -185,6 +185,10 @@ export function registerUserRoutes(app: express.Express, deps: RouteDeps): void 
         res.status(400).json({ success: false, error: "رمز عبور فعلی نادرست است." });
         return;
       }
+      if ("refusal" in outcome) {
+        res.status(400).json({ success: false, error: outcome.refusal });
+        return;
+      }
       // Changing your own password ends every session for the account. The
       // browser that did it gets a cookie at the new epoch rather than being
       // thrown out on the next request; an administrator resetting somebody

@@ -42,6 +42,7 @@ import { registerAdminRoutes } from "./src/server/routes/admin";
 import { registerUploadDownloads, registerUploadWrites } from "./src/server/routes/uploads";
 import { sendError } from "./src/server/routes/types";
 import { registerJsonIntake } from "./src/server/requestBodies";
+import { isRetiredPassword, newPasswordRefusal } from "./src/server/passwordSecurity";
 import { registerActivityRoutes } from "./src/server/routes/activities";
 import { registerNotificationRoutes } from "./src/server/routes/notifications";
 import { registerDashboardRoutes } from "./src/server/routes/dashboard";
@@ -512,6 +513,9 @@ registerCampaignRoutes(app, routeDeps);
     if (typeof username !== "string" || !username || typeof password !== "string" || !password) {
       return res.status(400).json({ success: false, message: "لطفا نام کاربری و رمز ورود را وارد کنید" });
     }
+    if (isRetiredPassword(password)) {
+      return res.status(401).json({ success: false, message: "رمز اولیه برای ورود غیرفعال است. برای بازنشانی رمز با مدیر سیستم تماس بگیرید." });
+    }
     const ip = req.ip || (req.headers['x-forwarded-for'] as string) || 'unknown';
     const now = Date.now();
 
@@ -562,7 +566,6 @@ registerCampaignRoutes(app, routeDeps);
         res.json({
           success: true,
           user: authResult.user,
-          mustChangePassword: authResult.isDefaultPassword
         });
 
         /*
@@ -626,13 +629,8 @@ registerCampaignRoutes(app, routeDeps);
       return res.status(400).json({ success: false, message: "اطلاعات ارسالی برای تغییر رمز عبور ناقص است" });
     }
 
-    if (newPassword.length < 4) {
-      return res.status(400).json({ success: false, message: "رمز عبور جدید باید حداقل ۴ کاراکتر باشد" });
-    }
-
-    if (newPassword === '123') {
-      return res.status(400).json({ success: false, message: "نمی‌توانید از رمز عبور ساده و پیش‌فرض استفاده کنید" });
-    }
+    const refusal = newPasswordRefusal(newPassword);
+    if (refusal) return res.status(400).json({ success: false, message: refusal });
 
     try {
       // First, authenticate to get the user
@@ -654,6 +652,8 @@ registerCampaignRoutes(app, routeDeps);
       if (outcome === "wrong-password") {
         return res.status(401).json({ success: false, message: "رمز عبور فعلی نادرست است" });
       }
+      if (outcome === "forbidden") return res.status(403).json({ success: false, message: "اجازهٔ تغییر رمز را ندارید." });
+      if ("refusal" in outcome) return res.status(400).json({ success: false, message: outcome.refusal });
 
       // Password changed successfully - re-authenticate to get fresh user data
       const freshAuth = await authenticateUser(username, newPassword);
