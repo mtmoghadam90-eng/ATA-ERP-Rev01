@@ -2,7 +2,7 @@ import { getDb } from "../../db";
 import { AuthUser, hasPermission } from "../../auth";
 import { ListQuery, ListResult, buildResult, paginationArgs, parseListQuery } from "../../listing";
 import { toShamsiStr } from "../../../dateUtils";
-import { renderTemplate, isChannel, Channel, MESSAGE_STATUS } from "../../../utils/messaging";
+import { renderTemplate, messageVariableRefusal, isChannel, Channel, MESSAGE_STATUS } from "../../../utils/messaging";
 import {
   CAMPAIGN_RECIPIENT_LIMIT, CAMPAIGN_STATUS, CampaignCounts, CampaignStatus,
   SKIP_REASONS, SegmentQuery, SkipReason,
@@ -575,7 +575,14 @@ export async function sendCampaign(
     }
 
     // Rendered for this customer, so `{addressee}` is theirs.
-    const variables = await messageVariables(customer.id, null);
+    const texts = [campaign.body, campaign.subject];
+    const variables = await messageVariables(customer.id, null, null, texts);
+    const refusal = messageVariableRefusal(texts, variables);
+    if (refusal) {
+      skipped.OTHER += 1;
+      if (!otherReasons.includes(refusal)) otherReasons.push(refusal);
+      continue;
+    }
     const body = renderTemplate(campaign.body, variables).trim();
     const subject = renderTemplate(campaign.subject ?? "", variables) || null;
 

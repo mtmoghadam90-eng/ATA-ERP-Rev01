@@ -129,6 +129,11 @@ export const APP_MODULES = [
   },
 ] as const satisfies readonly AppModule[];
 
+const NOT_ASSIGNABLE = new Set(["dashboard", "users", "settings"]);
+
+/** The same modules offered in the assignee and message template pickers. */
+export const RESPONSIBLE_MODULES = APP_MODULES.filter((module) => !NOT_ASSIGNABLE.has(module.id));
+
 /** The id of a module, as a union — what makes the icon map exhaustive. */
 export type AppModuleId = typeof APP_MODULES[number]["id"];
 

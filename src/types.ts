@@ -1290,6 +1290,7 @@ export interface User {
    * follow-up, never the category notices. See `src/utils/staffNotifications.ts`.
    */
   mobile?: string;
+  phoneExtension?: string;
   /**
    * An account that owns records is deactivated rather than deleted, so this is
    * how a former colleague's history stays readable while their access is gone.

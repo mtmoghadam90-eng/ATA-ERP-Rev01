@@ -35,7 +35,8 @@
  */
 
 import type { ERPSettings, WorkflowRule } from "../types";
-import { APP_MODULES } from "../appModules";
+import { RESPONSIBLE_MODULES } from "../appModules";
+export { RESPONSIBLE_MODULES } from "../appModules";
 import {
   AFTER_SALES_STATUSES, CUSTOMER_TYPES, DELIVERY_WORKFLOW_STATUSES,
   INQUIRY_WORKFLOW_STATUSES, PROFORMA_OUTCOMES, PROFORMA_STORED_STATUSES, PROJECT_STATUSES,
@@ -758,15 +759,10 @@ export function conditionValues(triggerType: string, field: string): readonly st
  * Three are excluded because they are not work anybody is handed: the front
  * page, the users screen and the settings screen.
  */
-const NOT_ASSIGNABLE = new Set(["dashboard", "users", "settings"]);
-
 export interface AssigneeToken {
   value: string;
   label: string;
 }
-
-/** The modules that carry a responsible, in the catalogue's own order. */
-export const RESPONSIBLE_MODULES = APP_MODULES.filter((m) => !NOT_ASSIGNABLE.has(m.id));
 
 /**
  * What the assignee box may hold, besides a person's own name.

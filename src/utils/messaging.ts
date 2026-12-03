@@ -1,3 +1,5 @@
+import { RESPONSIBLE_MODULES } from "../appModules";
+
 /**
  * The rules behind sending a customer a message.
  *
@@ -355,6 +357,7 @@ export interface MessageVariable {
   key: string;
   label: string;
   sample: string;
+  requiredWhenUsed?: boolean;
 }
 
 export const MESSAGE_VARIABLES: MessageVariable[] = [
@@ -381,12 +384,27 @@ export const MESSAGE_VARIABLES: MessageVariable[] = [
    */
   { key: "proformaNumber", label: "شماره پیش‌فاکتور", sample: "ATA-05-38-P1" },
   { key: "companyName", label: "نام شرکت ما", sample: "ابزار تامین آرشیا" },
+  { key: "contactFirstName", label: "نام کوچک مخاطب", sample: "محمد", requiredWhenUsed: true },
+  { key: "projectTrackingNumber", label: "شماره پیگیری پروژه (شماره درخواست)", sample: "3000065112", requiredWhenUsed: true },
+  { key: "projectExpertName", label: "نام کارشناس پروژه", sample: "امیرحسین شیخانی", requiredWhenUsed: true },
+  { key: "projectExpertExtension", label: "داخلی کارشناس پروژه", sample: "1423", requiredWhenUsed: true },
+  { key: "companyPhone", label: "تلفن شرکت", sample: "۰۲۱۹۱۰۰۷۱۱۷", requiredWhenUsed: true },
   { key: "today", label: "تاریخ امروز", sample: "1405/06/01" },
+];
+
+export const MODULE_MESSAGE_VARIABLES = RESPONSIBLE_MODULES.map((module) => ({
+  module,
+  name: { key: `moduleResponsible.${module.id}.name`, label: `نام مسئول ${module.name}`, sample: "امیرحسین شیخانی", requiredWhenUsed: true },
+  extension: { key: `moduleResponsible.${module.id}.extension`, label: `داخلی مسئول ${module.name}`, sample: "1423", requiredWhenUsed: true },
+}));
+
+export const ALL_MESSAGE_VARIABLES = [
+  ...MESSAGE_VARIABLES, ...MODULE_MESSAGE_VARIABLES.flatMap(({ name, extension }) => [name, extension]),
 ];
 
 /** The samples as `renderTemplate` wants them. */
 export const SAMPLE_VARIABLE_VALUES: Record<string, string> =
-  Object.fromEntries(MESSAGE_VARIABLES.map((v) => [v.key, v.sample]));
+  Object.fromEntries(ALL_MESSAGE_VARIABLES.map((v) => [v.key, v.sample]));
 
 /* ------------------------------- templates ------------------------------- */
 
@@ -428,6 +446,17 @@ export function templateVariables(template: string | null | undefined): string[]
   }
   return [...found];
 }
+
+export function messageVariableRefusal(
+  text: readonly (string | null | undefined)[],
+  values: Record<string, unknown>,
+): string | null {
+  const tokens = new Set(text.flatMap(templateVariables));
+  const missing = ALL_MESSAGE_VARIABLES.filter((variable) => variable.requiredWhenUsed
+    && tokens.has(variable.key) && String(values[variable.key] ?? "").trim() === "");
+  return missing.length ? `مقدار این متغیرهای قالب ثبت نشده است: ${missing.map((v) => v.label).join("، ")}.` : null;
+}
+
 
 /* ------------------------------ quiet hours ------------------------------ */
 

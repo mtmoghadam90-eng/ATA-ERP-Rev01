@@ -6063,6 +6063,34 @@ head("Proforma issue date sort spans projects and pages");
   }
 }
 
+head("The message template palette inserts the selected module's variables");
+{
+  const { TemplateVariablePalette, TemplatePreview } = await import("../src/components/MessageTemplateHelp");
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const Template = () => {
+    const [body, setBody] = useState("");
+    return React.createElement(React.Fragment, null,
+      React.createElement(TemplateVariablePalette, { onInsert: (key) => setBody((old) => old + " {" + key + "}") }),
+      React.createElement(TemplatePreview, { body }),
+    );
+  };
+  const click = (label: string) => {
+    const button = Array.from(host.querySelectorAll("button")).find((item) => item.textContent?.trim() === label);
+    act(() => button?.click());
+  };
+  act(() => root.render(React.createElement(Template)));
+  click("نام کارشناس پروژه");
+  const modulePicker = host.querySelector<HTMLSelectElement>('[aria-label="انتخاب ماژول برای درج مسئول"]');
+  if (modulePicker) act(() => handlers(modulePicker).onChange?.({ target: { value: "afterSalesServices" } }));
+  click("درج داخلی مسئول");
+  ok("both project and module placeholders are inserted and previewed",
+    !!host.textContent?.includes("projectExpertName") && host.textContent.includes("moduleResponsible.afterSalesServices.extension") &&
+    host.textContent.includes("امیرحسین شیخانی") && host.textContent.includes("1423"));
+  act(() => root.unmount());
+  host.remove();
+}
+
 console.log(`\n${"─".repeat(56)}\n${pass} checks passed, ${fails.length} failed`);
 
 if (fails.length) {

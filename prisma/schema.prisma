@@ -80,6 +80,9 @@ model User {
   /// is not something every account may enumerate.
   mobile String? @db.NVarChar(20)
 
+  /// Company phone extension used in customer messages.
+  phoneExtension String? @db.NVarChar(12)
+
   /// Module permissions, e.g. { "customers": true, "transactions": false }
   permissions String? @db.NVarChar(Max)
 

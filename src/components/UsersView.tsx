@@ -75,6 +75,7 @@ export default function UsersView({ settings, currentUser }: UsersViewProps) {
    * what every account has until somebody fills it in.
    */
   const [mobile, setMobile] = useState('');
+  const [phoneExtension, setPhoneExtension] = useState('');
   /*
    * «ظرفیت کار همزمان» — how much this person may hold in «در حال انجام».
    *
@@ -150,6 +151,7 @@ export default function UsersView({ settings, currentUser }: UsersViewProps) {
     setRole('user');
     setPosition('');
     setMobile('');
+    setPhoneExtension('');
     setMinActiveTasks(0);
     setMaxActiveTasks(0);
     setSignatureImage('');
@@ -219,6 +221,23 @@ export default function UsersView({ settings, currentUser }: UsersViewProps) {
     </div>
   );
 
+  const phoneExtensionField = (
+    <label className="space-y-1.5 md:col-span-2 block text-xs font-semibold text-slate-500">
+      <span>داخلی تلفن شرکت</span>
+      <input
+        type="text"
+        inputMode="numeric"
+        dir="ltr"
+        maxLength={12}
+        pattern="[0-9۰-۹٠-٩]{1,12}"
+        value={phoneExtension}
+        onChange={(e) => setPhoneExtension(e.target.value)}
+        placeholder="1423"
+        className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm text-left font-mono"
+      />
+    </label>
+  );
+
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!username || !password || !fullName) {
@@ -241,6 +260,7 @@ export default function UsersView({ settings, currentUser }: UsersViewProps) {
           permissions,
           isActive: true,
           mobile,
+          phoneExtension,
           minActiveTasks,
           maxActiveTasks,
         }),
@@ -265,6 +285,7 @@ export default function UsersView({ settings, currentUser }: UsersViewProps) {
     setRole(user.role);
     setPosition(user.position || '');
     setMobile(user.mobile || '');
+    setPhoneExtension(user.phoneExtension || '');
     setMinActiveTasks(user.minActiveTasks ?? 0);
     setMaxActiveTasks(user.maxActiveTasks ?? 0);
     setSignatureImage(user.signatureImage || '');
@@ -312,6 +333,7 @@ export default function UsersView({ settings, currentUser }: UsersViewProps) {
         permissions,
         isActive: selectedUser.isActive,
         mobile,
+        phoneExtension,
         minActiveTasks,
         maxActiveTasks,
       }));
@@ -638,6 +660,7 @@ export default function UsersView({ settings, currentUser }: UsersViewProps) {
                     اعلان‌های دسته فعالیت پیامک ندارند.
                   </p>
                 </div>
+                {phoneExtensionField}
                 <div className="space-y-1.5 md:col-span-2">
                   <label className="text-xs font-semibold text-slate-500">سطح دسترسی (نقش سیستمی) *</label>
                   <select
@@ -961,6 +984,7 @@ export default function UsersView({ settings, currentUser }: UsersViewProps) {
                     اعلان‌های دسته فعالیت پیامک ندارند.
                   </p>
                 </div>
+                {phoneExtensionField}
                 <div className="space-y-1.5 md:col-span-2">
                   <label className="text-xs font-semibold text-slate-500">سطح دسترسی (نقش سیستمی) *</label>
                   <select
