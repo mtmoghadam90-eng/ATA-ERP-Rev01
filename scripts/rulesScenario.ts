@@ -246,7 +246,7 @@ import { rowToTransaction } from "../src/api/transactions";
 import { detailToPurchaseOrder, purchaseOrderToWriteInput, rowToPurchaseOrder } from "../src/api/purchaseOrders";
 import { rowToTask } from "../src/api/tasks";
 import { scopeClause, visibilityClause as taskVisibility } from "../src/server/services/taskService";
-import { samePermissions } from "../src/server/services/userService";
+import { createUser, managedUserWhere, removeUser, samePermissions, setPassword, updateUser } from "../src/server/services/userService";
 import { buildCustomerWhere } from "../src/server/services/customerService";
 import { buildTransactionWhere } from "../src/server/services/transactionService";
 import { ACTIVITY_CATEGORY, canonicalCategoryName, sameCategory } from "../src/utils/activityCategories";
@@ -951,11 +951,11 @@ ok("but nothing stored against something is a change", !samePermissions(null, pe
  */
 ok("writing an absent module key out as granted is not a change",
   samePermissions(
-    JSON.stringify({ dashboard: true, customers: true, costs: true, users: true }),
+    JSON.stringify({ dashboard: true, customers: true, costs: true, projects: true }),
     permsStored));
 ok("...but writing it out as denied is",
   !samePermissions(
-    JSON.stringify({ dashboard: true, customers: true, costs: true, users: false }),
+    JSON.stringify({ dashboard: true, customers: true, costs: true, projects: false }),
     permsStored));
 ok("...and a field-level flag is the other way round: absent means denied",
   !samePermissions(
@@ -969,6 +969,36 @@ ok("a key no flag names decides nothing either way",
   samePermissions(
     JSON.stringify({ dashboard: true, customers: true, costs: true, referrals: false }),
     permsStored));
+
+head("User management: explicit delegation and protected administrator accounts");
+{
+  const legacy = { id: "legacy" };
+  const delegated = { id: "delegate", permissions: { users: true } };
+  const admin = { id: "administrator", isSystemAdmin: true };
+  eq("the server denies implicit user management", serverHasPermission(legacy, "users"), false);
+  eq("the sidebar denies implicit user management", screenPermitted(legacy as never, "users"), false);
+  eq("the server honors explicit delegation", serverHasPermission(delegated, "users"), true);
+  eq("the sidebar honors explicit delegation", screenPermitted(delegated as never, "users"), true);
+  eq("system administrators always manage users", serverHasPermission(admin, "users"), true);
+  ok("saving a legacy account without delegation does not revoke its sessions",
+    samePermissions({ users: false }, null));
+
+  const scoped = managedUserWhere("account", delegated);
+  eq("delegation excludes system administrators", scoped.isSystemAdmin, false);
+  eq("delegation excludes the admin role", JSON.stringify(scoped.role), JSON.stringify({ not: "admin" }));
+  eq("system administrators can manage accounts by ID", JSON.stringify(managedUserWhere("account", admin)),
+    JSON.stringify({ id: "account" }));
+
+  eq("legacy access cannot create accounts", await createUser({}, "test-password", legacy), "forbidden");
+  eq("legacy access cannot reset another password", await setPassword("account", "test-password", legacy), "forbidden");
+  eq("legacy access cannot remove accounts", await removeUser("account", legacy), "forbidden");
+  eq("delegation cannot create administrators",
+    await createUser({ isSystemAdmin: true }, "test-password", delegated), "forbidden");
+  eq("delegation cannot assign the admin role",
+    await updateUser("account", { role: "admin" }, delegated), "forbidden");
+  eq("delegation cannot grant system administration",
+    await updateUser(delegated.id, { isSystemAdmin: true }, delegated), "forbidden");
+}
 
 /*
  * The contacts of a company are found on the server, in either direction.
@@ -4801,6 +4831,8 @@ head("API tokens: one API, one permission model");
 
   /* A credential must not be able to mint, widen or revoke credentials. */
   eq("token management is closed to tokens", pathClosedToTokens("/api/api-tokens"), true);
+  eq("the token-management restriction follows Express's case-insensitive routing",
+    pathClosedToTokens("/api/API-Tokens"), true);
   eq("including one of them", pathClosedToTokens("/api/api-tokens/abc/revoke"), true);
   /*
    * And the assistant's confirm button exists to mean «a person looked at

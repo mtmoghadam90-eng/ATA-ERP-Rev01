@@ -112,7 +112,7 @@ export function scopeAllowsMethod(scope: TokenScope, method: string): boolean {
  * is the one thing it cannot mean.
  */
 const CLOSED_TO_TOKENS: RegExp[] = [
-  /^\/api\/api-tokens(\/|$)/,
+  /^\/api\/api-tokens(\/|$)/i,
   /^\/api\/assistant\/actions\/[^/]+\/confirm$/,
 ];
 

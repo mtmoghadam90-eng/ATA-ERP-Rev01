@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { getDb } from "../db";
 import { AuthUser } from "../auth";
 import { logAction } from "./auditService";
-import { findAuthUser } from "./userService";
+import { findAuthUser, managedUserWhere } from "./userService";
 import {
   TOKEN_BYTES, TOKEN_PREFIX, TokenScope, normalizeScope, tokenRefusalReason,
   visiblePrefix,
@@ -93,9 +93,9 @@ export async function createToken(
 
   const userId = String(input.userId ?? "").trim() || issuer.id;
   const owner = await db.user.findUnique({
-    where: { id: userId }, select: { id: true, fullName: true, isActive: true },
+    where: managedUserWhere(userId, issuer), select: { id: true, fullName: true, isActive: true },
   });
-  if (!owner) return { error: "کاربر انتخاب‌شده پیدا نشد." };
+  if (!owner) return { error: "کاربر انتخاب‌شده پیدا نشد یا اجازهٔ صدور توکن برای او را ندارید." };
   if (!owner.isActive) return { error: "برای یک حساب غیرفعال نمی‌توان توکن صادر کرد." };
 
   const days = Number(input.expiresInDays);
@@ -251,6 +251,16 @@ export async function authenticateToken(
     Date.now(),
   );
   if (refusal || !user) return { error: refusal ?? "توکن معتبر نیست." };
+
+  // Also check older tokens and accounts promoted after a token was issued.
+  if (user.isSystemAdmin || user.role === "admin") {
+    const issuerId = row.createdByUserId;
+    const issuer = issuerId && await getDb().user.findUnique({
+      where: { id: issuerId, isSystemAdmin: true, isActive: true },
+      select: { id: true },
+    });
+    if (!issuer) return { error: "توکن این حساب باید توسط مدیر سیستم فعال صادر شده باشد." };
+  }
 
   touch(row.id, row.lastUsedAt);
 

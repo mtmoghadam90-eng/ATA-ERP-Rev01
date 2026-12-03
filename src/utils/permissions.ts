@@ -41,7 +41,7 @@ export function canSeeCosts(user: User | null | undefined): boolean {
  * let in. The server's `hasPermission`, the sidebar, the route guard and the
  * users screen all read this one set.
  */
-export const STRICT_MODULES: ReadonlySet<string> = new Set(['adEffectiveness', 'referrerCommissions']);
+export const STRICT_MODULES: ReadonlySet<string> = new Set(['users', 'adEffectiveness', 'referrerCommissions']);
 
 export function hasModulePermission(
   user: User | null | undefined,

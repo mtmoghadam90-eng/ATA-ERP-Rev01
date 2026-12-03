@@ -702,9 +702,7 @@ registerCampaignRoutes(app, routeDeps);
       // Now use the userService to change password
       const { setPassword } = await import("./src/server/services/userService");
 
-      // setPassword expects an AuthUser, so we construct a minimal one
-      const authUser = { id: userId, isSystemAdmin: true } as AuthUser;
-      const outcome = await setPassword(userId, newPassword, authUser, oldPassword);
+      const outcome = await setPassword(userId, newPassword, { id: userId }, oldPassword);
 
       if (outcome === "not-found") {
         return res.status(404).json({ success: false, message: "کاربر یافت نشد" });
