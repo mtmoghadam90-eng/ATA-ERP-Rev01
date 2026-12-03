@@ -23910,16 +23910,22 @@ head("Assistant: durations pair recorded dates on each project or document");
     proformas: [{ issueDate: creationDate, sentDate }],
   });
   const observed: Record<string, unknown>[] = [];
-  const db = { project: { findMany: async (args: Record<string, unknown>) => {
-    observed.push(args);
-    return [
-      project("FIRST", day(2), day(4), day(5)),
-      project("LEGACY", null, day(4), day(5)),
-      project("DRAFT", day(3), day(3), null),
-      project("REVERSED", day(7), day(7), day(6)),
-      project("EARLIER", day(1), day(1), day(10)),
-    ];
-  } } } as unknown as NonNullable<Parameters<typeof processDurations>[3]>;
+  const db = {
+    project: { findMany: async (args: Record<string, unknown>) => {
+      observed.push(args);
+      return [
+        project("FIRST", day(2), day(4), day(5)),
+        project("LEGACY", null, day(4), day(5)),
+        project("DRAFT", day(3), day(3), null),
+        project("REVERSED", day(7), day(7), day(6)),
+        project("EARLIER", day(1), day(1), day(10)),
+      ];
+    } },
+    proforma: { findMany: async (args: Record<string, unknown>) => {
+      observed.push(args);
+      return [{ proformaNumber: "STANDALONE", issueDate: day(2), sentDate: day(7) }];
+    } },
+  } as unknown as NonNullable<Parameters<typeof processDurations>[3]>;
 
   const report = await processDurations({ measure: "request_to_proforma_sent", fromDate: "۱۴۰۵/۰۹/۰۲" }, user, "1405/09/12", db);
   if (!("sampleCount" in report)) throw new Error(report.error);
@@ -23944,6 +23950,12 @@ head("Assistant: durations pair recorded dates on each project or document");
     where: { creatorUserId: user.id, proformaType: "FINANCIAL", sentDate: { not: null } },
     orderBy: { sentDate: "asc" }, take: 1, select: { sentDate: true, issueDate: true },
   }));
+
+  const issued = await processDurations({ measure: "proforma_issue_to_sent", customerId: "customer" }, user, "1405/09/12", db);
+  if (!("sampleCount" in issued)) throw new Error(issued.error);
+  eq("issue to send: measures the individual document", issued.averageDays, 5);
+  const quoteWhere = observed[1]?.where as Record<string, unknown>;
+  ok("issue to send: customer filtering also works for standalone quotes", quoteWhere.customerId === "customer" && !quoteWhere.project);
 
   const sameDay = summarizeDatePairs([{ reference: "SAME", start: day(5), end: day(5) }], { from: null, to: day(12), today: day(12) });
   eq("a same-day response is zero calendar days", sameDay.averageDays, 0);

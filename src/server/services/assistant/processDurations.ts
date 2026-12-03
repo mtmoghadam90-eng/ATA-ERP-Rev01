@@ -60,7 +60,7 @@ function isProjectMeasure(measure: DurationMeasure): measure is ProjectMeasure {
   return projectMeasures.some((item) => item === measure);
 }
 
-function projectFilter(query: DurationQuery, user: AuthUser) {
+function projectFilter(query: Pick<DurationQuery, "projectCode" | "customerId">, user: AuthUser) {
   return {
     ...projectVisibility(user),
     ...(query.projectCode ? { code: query.projectCode } : {}),
@@ -150,12 +150,14 @@ async function otherPairs(
 ): Promise<DatePair[]> {
   const { measure } = query;
   const dateWindow = { gte: range.from ?? undefined, lte: range.to };
-  const project = query.projectCode || query.customerId ? projectFilter(query, user) : undefined;
   if (measure === "proforma_issue_to_sent" || measure === "technical_offer_sent_to_approval") {
     const technical = measure === "technical_offer_sent_to_approval";
     const rows = await db.proforma.findMany({
       where: {
-        ...proformaVisibility(user), project, proformaType: technical ? "TECHNICAL" : "FINANCIAL",
+        ...proformaVisibility(user),
+        ...(query.projectCode ? { project: projectFilter({ projectCode: query.projectCode }, user) } : {}),
+        ...(query.customerId ? { customerId: query.customerId } : {}),
+        proformaType: technical ? "TECHNICAL" : "FINANCIAL",
         ...(technical ? { OR: [{ sentDate: dateWindow }, { sentDate: null }] } : { issueDate: dateWindow }),
       },
       orderBy: [{ issueDate: "desc" }, { id: "asc" }], take: SCAN_LIMIT + 1,
@@ -167,6 +169,7 @@ async function otherPairs(
       end: technical ? row.technicalApprovedDate : row.sentDate,
     }));
   }
+  const project = query.projectCode || query.customerId ? projectFilter(query, user) : undefined;
   if (measure === "service_request_to_completion") {
     const rows = await db.afterSalesService.findMany({
       where: { project, OR: [{ requestDate: dateWindow }, { requestDate: null }] },
