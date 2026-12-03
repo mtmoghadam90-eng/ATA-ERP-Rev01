@@ -15680,7 +15680,8 @@ head("The corrections batch: uploads, the board, the feed and the front page");
    * forms that never grew a check had no limit until the upload was on the
    * wire.
    */
-  eq("the limit is 20 MB", MAX_UPLOAD_BYTES, 20 * 1024 * 1024);
+  eq("the limit is 40 MB", MAX_UPLOAD_BYTES, 40 * 1024 * 1024);
+  eq("the limit message uses the same size", MAX_UPLOAD_LABEL, "۴۰ مگابایت");
   eq("a file at the limit is accepted",
     oversizedUploadReason({ name: "a.pdf", size: MAX_UPLOAD_BYTES }), null);
   ok("one byte over is refused, and the file is named",
@@ -18153,8 +18154,9 @@ head("Competitors: who we lose to, and by how much");
     eq("the body deadline returns a timeout", (await post("/deadline-test", "test input")).status, 408);
 
     const uploadUrl = `/api/upload?folder=${basename(folder)}`;
+    const atLimit = new Blob([new Uint8Array(MAX_UPLOAD_BYTES)]);
     const file = new FormData();
-    file.append("file", new Blob([new Uint8Array(MAX_UPLOAD_BYTES)]), "پیوست.bin");
+    file.append("file", atLimit, "پیوست.bin");
     const sample = new FormData();
     sample.append("file", new Blob(["sample"]), "sample.txt");
     eq("an unsigned upload is refused", (await post(uploadUrl, sample)).status, 401);
@@ -18165,8 +18167,11 @@ head("Competitors: who we lose to, and by how much");
     const persianName = await fetchFile(result.url!, true, "HEAD");
     ok("the original Persian name survives the streamed upload",
       persianName.headers.get("content-disposition")?.includes(encodeURIComponent("پیوست.bin")));
-    file.append("file", new Blob(["another file"]), "another.txt");
-    eq("multipart intake accepts only one file per request", (await post(uploadUrl, file, { signedIn: true })).status, 400);
+    const tooLarge = new FormData();
+    tooLarge.append("file", new Blob([atLimit, Uint8Array.of(0)]), "بزرگ.bin");
+    eq("an upload one byte over the limit is refused", (await post(uploadUrl, tooLarge, { signedIn: true })).status, 413);
+    sample.append("file", new Blob(["another file"]), "another.txt");
+    eq("multipart intake accepts only one file per request", (await post(uploadUrl, sample, { signedIn: true })).status, 400);
 
     const takeSlot = createRequestSlots(1);
     const release = takeSlot();

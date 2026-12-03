@@ -1,3 +1,5 @@
+import { toPersianDigits } from "../numUtils";
+
 /**
  * How large a file this application accepts, said once.
  *
@@ -16,11 +18,12 @@
  * round trip and names the file — but it is never the rule.
  */
 
-/** 20 MB, the same figure multer stops the request at. */
-export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+const BYTES_PER_MB = 1024 * 1024;
+const MAX_UPLOAD_MB = 40;
+export const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * BYTES_PER_MB;
 
 /** Written out for a message, in Persian digits like everything a user reads. */
-export const MAX_UPLOAD_LABEL = "۲۰ مگابایت";
+export const MAX_UPLOAD_LABEL = `${toPersianDigits(MAX_UPLOAD_MB)} مگابایت`;
 
 /**
  * Why this file cannot be uploaded, or null.
@@ -32,7 +35,7 @@ export const MAX_UPLOAD_LABEL = "۲۰ مگابایت";
  */
 export function oversizedUploadReason(file: { name?: string; size: number }): string | null {
   if (file.size <= MAX_UPLOAD_BYTES) return null;
-  const mb = (file.size / (1024 * 1024)).toFixed(1);
+  const mb = (file.size / BYTES_PER_MB).toFixed(1);
   const named = file.name ? `«${file.name}» ` : "";
   return `${named}${mb} مگابایت است؛ حداکثر حجم مجاز ${MAX_UPLOAD_LABEL} می‌باشد.`;
 }
