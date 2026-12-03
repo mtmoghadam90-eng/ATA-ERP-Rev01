@@ -67,6 +67,16 @@ function canManage(user: AuthUser): boolean {
   return hasPermission(user, "users");
 }
 
+/** Keep the privilege check on the write as well, in case the account is promoted after the read. */
+export function managedUserWhere(id: string, user: AuthUser): Prisma.UserWhereUniqueInput {
+  if (user.isSystemAdmin) return { id };
+  return { id, isSystemAdmin: false, role: { not: "admin" } };
+}
+
+function requestsAdminRole(input: UserInput): boolean {
+  return Boolean(input.isSystemAdmin) || toNullableString(input.role, 30)?.toLowerCase() === "admin";
+}
+
 export function buildUserWhere(q: ListQuery): Record<string, unknown> {
   const and: Record<string, unknown>[] = [];
 
@@ -174,6 +184,7 @@ export async function createUser(
   user: AuthUser,
 ): Promise<"forbidden" | { refusal: string } | { user: unknown }> {
   if (!canManage(user)) return "forbidden";
+  if (!user.isSystemAdmin && requestsAdminRole(input)) return "forbidden";
 
   const badLimits = workLimitRefusalReason({
     min: normalizeLimit(input.minActiveTasks),
@@ -261,10 +272,12 @@ export async function updateUser(
   | { user: unknown; epoch?: number }
 > {
   if (!canManage(user)) return "forbidden";
+  if (!user.isSystemAdmin && requestsAdminRole(input)) return "forbidden";
   const db = getDb();
+  const where = managedUserWhere(id, user);
 
   const existing = await db.user.findUnique({
-    where: { id },
+    where,
     select: {
       id: true, isSystemAdmin: true, isActive: true,
       permissions: true, sessionEpoch: true,
@@ -272,6 +285,7 @@ export async function updateUser(
     },
   });
   if (!existing) return "not-found";
+  const data = scalarData(input);
 
   /*
    * The pair as it will stand, not the pair that was sent.
@@ -291,8 +305,7 @@ export async function updateUser(
 
   // Removing the last administrator would leave nobody able to restore access.
   const losingAdmin =
-    (existing.isSystemAdmin && input.isSystemAdmin === false) ||
-    (existing.isSystemAdmin && input.isActive === false);
+    existing.isSystemAdmin && (data.isSystemAdmin === false || data.isActive === false);
   if (losingAdmin) {
     const remaining = await db.user.count({
       where: { isSystemAdmin: true, isActive: true, id: { not: id } },
@@ -300,22 +313,20 @@ export async function updateUser(
     if (remaining === 0) return "last-admin";
   }
 
-  const data = scalarData(input);
-
   // Compared, not merely present — and compared by meaning, not by text. Two
   // serializations of the same permissions differ whenever the keys were
   // written in a different order, and a false difference here signs the user
   // out on a save that changed nothing.
   const revoking =
     ("permissions" in input && !samePermissions(data.permissions, existing.permissions))
-    || ("isActive" in input && input.isActive !== existing.isActive)
-    || ("isSystemAdmin" in input && input.isSystemAdmin !== existing.isSystemAdmin);
+    || ("isActive" in data && data.isActive !== existing.isActive)
+    || ("isSystemAdmin" in data && data.isSystemAdmin !== existing.isSystemAdmin);
 
   const epoch = (existing.sessionEpoch ?? 0) + 1;
   if (revoking) data.sessionEpoch = epoch;
 
   const updated = await db.user.update({
-    where: { id },
+    where,
     data: data as Prisma.UserUncheckedUpdateInput,
     select: SAFE_SELECT,
   });
@@ -325,9 +336,8 @@ export async function updateUser(
 /**
  * Sets a password.
  *
- * An administrator may reset anyone's; a user may change their own only by
- * proving the current one. Either way every existing session for that account is
- * invalidated, so a password change actually ends access gained with the old one.
+ * System administrators can reset any password. Delegated user managers can reset
+ * ordinary accounts. A user can also change their own password with their current one.
  */
 export async function setPassword(
   id: string,
@@ -335,12 +345,13 @@ export async function setPassword(
   user: AuthUser,
   currentPassword?: string,
 ): Promise<"forbidden" | "not-found" | "wrong-password" | { epoch: number }> {
-  const db = getDb();
   const isSelf = user.id === id;
   if (!isSelf && !canManage(user)) return "forbidden";
+  const db = getDb();
+  const where = isSelf ? { id } : managedUserWhere(id, user);
 
   const target = await db.user.findUnique({
-    where: { id }, select: { id: true, passwordHash: true, sessionEpoch: true },
+    where, select: { passwordHash: true },
   });
   if (!target) return "not-found";
 
@@ -354,12 +365,12 @@ export async function setPassword(
   // changing a password. The browser doing the changing is handed a new cookie
   // by the route, so the person who just proved they know the old password is
   // not the one signed out.
-  const epoch = (target.sessionEpoch ?? 0) + 1;
-  await db.user.update({
-    where: { id },
-    data: { passwordHash: bcrypt.hashSync(newPassword, 10), sessionEpoch: epoch },
+  const updated = await db.user.update({
+    where,
+    data: { passwordHash: bcrypt.hashSync(newPassword, 10), sessionEpoch: { increment: 1 } },
+    select: { sessionEpoch: true },
   });
-  return { epoch };
+  return { epoch: updated.sessionEpoch };
 }
 
 export async function countUserReferences(id: string) {
@@ -394,8 +405,9 @@ export async function removeUser(
   if (user.id === id) return "self";
 
   const db = getDb();
+  const where = managedUserWhere(id, user);
   const existing = await db.user.findUnique({
-    where: { id },
+    where,
     select: { id: true, isSystemAdmin: true },
   });
   if (!existing) return "not-found";
@@ -410,13 +422,13 @@ export async function removeUser(
   const refs = await countUserReferences(id);
   if (refs.total > 0) {
     await db.user.update({
-      where: { id },
+      where,
       data: { isActive: false, sessionEpoch: { increment: 1 } },
     });
     return "deactivated";
   }
 
-  await db.user.delete({ where: { id } });
+  await db.user.delete({ where });
   return "deleted";
 }
 

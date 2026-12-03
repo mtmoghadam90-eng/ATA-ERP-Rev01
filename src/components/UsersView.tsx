@@ -41,6 +41,7 @@ interface UsersViewProps {
 
 export default function UsersView({ settings, currentUser }: UsersViewProps) {
   const list = useUserList();
+  const isSystemAdmin = currentUser?.isSystemAdmin === true;
   const users = React.useMemo(() => list.rows.map(rowToUser), [list.rows]);
   const searchTerm = list.search;
   const setSearchTerm = list.setSearch;
@@ -507,24 +508,26 @@ export default function UsersView({ settings, currentUser }: UsersViewProps) {
                 </div>
 
                 {/* Actions */}
-                <div className="flex gap-1">
-                  <button
-                    onClick={() => openEditModal(user)}
-                    className="p-1.5 text-slate-400 hover:text-sky-600 hover:bg-sky-50 rounded transition"
-                    title="ویرایش کاربر و سطح دسترسی"
-                  >
-                    <Edit2 size={16} />
-                  </button>
-                  {!user.isSystemAdmin && (
+                {(isSystemAdmin || (!user.isSystemAdmin && user.role !== 'admin')) && (
+                  <div className="flex gap-1">
                     <button
-                      onClick={() => handleDeleteUser(user)}
-                      className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition"
-                      title="حذف دسترسی پرسنل"
+                      onClick={() => openEditModal(user)}
+                      className="p-1.5 text-slate-400 hover:text-sky-600 hover:bg-sky-50 rounded transition"
+                      title="ویرایش کاربر و سطح دسترسی"
                     >
-                      <Trash2 size={16} />
+                      <Edit2 size={16} />
                     </button>
-                  )}
-                </div>
+                    {!user.isSystemAdmin && (
+                      <button
+                        onClick={() => handleDeleteUser(user)}
+                        className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition"
+                        title="حذف دسترسی پرسنل"
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Module access grid summary */}
@@ -669,7 +672,7 @@ export default function UsersView({ settings, currentUser }: UsersViewProps) {
                     className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 outline-none text-right bg-white"
                   >
                     <option value="user">کاربر عادی (تعیین دسترسی در پایین)</option>
-                    <option value="admin">مدیر سیستم (دسترسی کامل)</option>
+                    {isSystemAdmin && <option value="admin">مدیر سیستم (دسترسی کامل)</option>}
                   </select>
                 </div>
                 {workLimitFields}
@@ -994,7 +997,7 @@ export default function UsersView({ settings, currentUser }: UsersViewProps) {
                     className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 outline-none text-right bg-white disabled:bg-slate-100 disabled:text-slate-400"
                   >
                     <option value="user">کاربر عادی (تعیین دسترسی در پایین)</option>
-                    <option value="admin">مدیر سیستم (دسترسی کامل)</option>
+                    {isSystemAdmin && <option value="admin">مدیر سیستم (دسترسی کامل)</option>}
                   </select>
                 </div>
                 {workLimitFields}
