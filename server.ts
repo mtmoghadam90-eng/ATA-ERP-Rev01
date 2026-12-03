@@ -3,6 +3,7 @@ import "dotenv/config";
 import { startFileLogging } from "./src/server/logFile";
 import { checkSchema, reportSchemaState } from "./src/server/schemaCheck";
 import express from "express";
+import { randomUUID } from "node:crypto";
 import path from "path";
 import { createServer as createViteServer } from "vite";
 import fs from "fs";
@@ -41,6 +42,8 @@ import { registerInquiryRoutes } from "./src/server/routes/inquiries";
 import { registerDeliveryRoutes } from "./src/server/routes/deliveries";
 import { registerUserRoutes } from "./src/server/routes/users";
 import { registerAdminRoutes } from "./src/server/routes/admin";
+import { rasterMime, registerUploadDownloads } from "./src/server/routes/uploads";
+import { sendError } from "./src/server/routes/types";
 import { registerActivityRoutes } from "./src/server/routes/activities";
 import { registerNotificationRoutes } from "./src/server/routes/notifications";
 import { registerDashboardRoutes } from "./src/server/routes/dashboard";
@@ -63,7 +66,8 @@ import { ensureWorkflowSweepRanToday, runDueWorkflows } from "./src/server/servi
 import { ensureDueRemindersRanToday } from "./src/server/services/dueReminderSweep";
 import { ensureHolidayYearNoticeRanToday } from "./src/server/services/holidayYearNotice";
 import { isDbConfigured, pingDb, disconnectDb } from "./src/server/db";
-import { UPLOADS_DIR, ensureUploadsDir } from "./src/server/uploadsDir";
+import { UPLOADS_DIR, ensureUploadsDir, saveUploadInfo } from "./src/server/uploadsDir";
+import { accessibleUpload, requestedUploadUrls } from "./src/server/services/uploadAccess";
 import { recalculateCustomerValueNow, refreshPreVatProfitMetricsOnce } from "./src/server/services/customerValueRecalc";
 import { authenticateUser, findAuthUser } from "./src/server/services/userService";
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from "./src/utils/uploadLimits";
@@ -111,9 +115,6 @@ async function startServer() {
 
   ensureUploadsDir();
 
-  // Serve static files from uploads folder
-  app.use("/uploads", express.static(UPLOADS_DIR));
-
   // Parse JSON bodies
   app.use(express.json({ limit: "50mb" }));
 
@@ -128,78 +129,52 @@ async function startServer() {
   });
 
   app.post("/api/upload", upload.single("file"), async (req, res) => {
-    if (!await requireAuth(req, res)) return;
+    const user = await requireAuth(req, res);
+    if (!user) return;
     try {
       if (!req.file) {
         return res.status(400).json({ success: false, error: "فایلی بارگذاری نشده است." });
       }
 
-      const { originalname, mimetype, buffer } = req.file;
-      const ext = path.extname(originalname).toLowerCase();
-      const uniqueName = `${Date.now()}-${Math.random().toString(36).substring(2, 11)}${ext}`;
-      
-      const subfolder = req.query.folder ? String(req.query.folder) : "";
-      let finalDir = UPLOADS_DIR;
-      if (subfolder) {
-        // Prevent path traversal
-        const safeSubfolder = subfolder.replace(/[^a-zA-Z0-9_-]/g, "");
-        finalDir = path.join(UPLOADS_DIR, safeSubfolder);
-        if (!fs.existsSync(finalDir)) {
-          fs.mkdirSync(finalDir, { recursive: true });
-        }
+      const { originalname, buffer } = req.file;
+      if (buffer.length > MAX_UPLOAD_BYTES) {
+        return res.status(413).json({ success: false, error: `حجم فایل نباید بیشتر از ${MAX_UPLOAD_LABEL} باشد.` });
       }
-
-      const targetPath = path.join(finalDir, uniqueName);
-
-      if (mimetype.startsWith("image/")) {
-        /*
-         * The same limit as everything else. An image used to be held to 10 MB
-         * while a PDF beside it was allowed 20, for no reason anybody could
-         * state — and a photograph off a phone is routinely larger than that.
-         * It is resized below in any case.
-         */
-        if (buffer.length > MAX_UPLOAD_BYTES) {
-          return res.status(400).json({
-            success: false,
-            error: `حجم فایل نباید بیشتر از ${MAX_UPLOAD_LABEL} باشد.`,
-          });
-        }
-
+      const mime = rasterMime(buffer);
+      let data = buffer;
+      let ext = path.extname(originalname).toLowerCase();
+      if (!/^\.[a-z0-9]{1,16}$/.test(ext)) ext = "";
+      if (mime) {
         try {
-          let pipeline = sharp(buffer);
-          const metadata = await pipeline.metadata();
-
-          if (metadata.width && metadata.height && (metadata.width > 1200 || metadata.height > 1200)) {
-            pipeline = pipeline.resize({
-              width: metadata.width > metadata.height ? 1200 : undefined,
-              height: metadata.height >= metadata.width ? 1200 : undefined,
-              fit: "inside",
-              withoutEnlargement: true
-            });
-          }
-
-          if (metadata.format === "png") {
-            pipeline = pipeline.png({ quality: 80, compressionLevel: 8 });
+          const pipeline = sharp(buffer).rotate().resize({ width: 1200, height: 1200, fit: "inside", withoutEnlargement: true });
+          if (mime === "image/png") {
+            ext = ".png";
+            data = await pipeline.png({ compressionLevel: 8 }).toBuffer();
           } else {
-            pipeline = pipeline.jpeg({ quality: 80, progressive: true });
+            ext = ".jpg";
+            data = await pipeline.jpeg({ quality: 80, progressive: true }).toBuffer();
           }
-
-          await pipeline.toFile(targetPath);
-        } catch (sharpErr) {
-          console.error("Sharp processing failed, falling back to raw write:", sharpErr);
-          await fs.promises.writeFile(targetPath, buffer);
+        } catch {
+          return res.status(415).json({ success: false, error: "این تصویر قابل پردازش نیست. فایل JPG یا PNG سالم انتخاب کنید." });
         }
-      } else {
-        if (buffer.length > MAX_UPLOAD_BYTES) {
-          return res.status(400).json({
-            success: false,
-            error: `حجم فایل نباید بیشتر از ${MAX_UPLOAD_LABEL} باشد.`,
-          });
-        }
-        await fs.promises.writeFile(targetPath, buffer);
       }
-
-      const fileUrl = subfolder ? `/uploads/${subfolder}/${uniqueName}` : `/uploads/${uniqueName}`;
+      const subfolder = String(req.query.folder ?? "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+      const name = `${randomUUID()}${ext}`;
+      const relative = subfolder ? `${subfolder}/${name}` : name;
+      const targetPath = path.join(UPLOADS_DIR, relative);
+      await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
+      await fs.promises.writeFile(targetPath, data, { flag: "wx" });
+      try {
+        // Keep the original name for downloads; it never participates in a path.
+        // The browser sends UTF-8 in the multipart filename; Busboy reads Latin-1 by default.
+        const utf8Name = Buffer.from(originalname, "latin1").toString("utf8");
+        const filename = utf8Name.includes("\uFFFD") || /[^\x00-\xFF]/.test(originalname) ? originalname : utf8Name;
+        await saveUploadInfo(targetPath, user.id, filename.slice(0, 255));
+      } catch (err) {
+        await fs.promises.unlink(targetPath);
+        throw err;
+      }
+      const fileUrl = `/uploads/${relative}`;
       res.json({ success: true, url: fileUrl });
     } catch (err: any) {
       console.error("Upload error:", err);
@@ -334,16 +309,29 @@ async function startServer() {
     res: express.Response,
   ): Promise<AuthUser | null> => {
     const bearer = await authFromBearer(req, res);
-    if (bearer.handled) return bearer.user;
-
-    const user = await getAuthUser(req);
+    const user = bearer.handled ? bearer.user : await getAuthUser(req);
     if (!user) {
+      if (bearer.handled) return null;
       res.status(401).json({
         success: false,
         error: "برای دسترسی به این بخش باید وارد سامانه شوید.",
         code: "UNAUTHENTICATED",
       });
       return null;
+    }
+    // An upload path is not proof of access. Validate it before a write can
+    // give an existing private file a second, more broadly visible reference.
+    if (!user.isSystemAdmin && req.is("application/json") && !["GET", "HEAD"].includes(req.method)) {
+      try {
+        for (const url of requestedUploadUrls(req.body)) {
+          if (await accessibleUpload(url, user)) continue;
+          res.status(403).json({ success: false, error: "شما به یکی از فایل‌های پیوست دسترسی ندارید." });
+          return null;
+        }
+      } catch (err) {
+        sendError(res, err, "validate upload references");
+        return null;
+      }
     }
     return user;
   };
@@ -418,6 +406,7 @@ async function startServer() {
   };
 
   const routeDeps = { requireAuth, requireKeyAccess, reissueSession };
+  registerUploadDownloads(app, routeDeps);
   registerAssistantRoutes(app, routeDeps);
   registerApiTokenRoutes(app, routeDeps);
   registerCustomerRoutes(app, routeDeps);

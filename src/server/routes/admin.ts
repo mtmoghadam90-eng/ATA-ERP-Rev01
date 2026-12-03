@@ -3,6 +3,8 @@ import { parseListQuery } from "../listing";
 import { RouteDeps, sendError } from "./types";
 import { getTodayShamsi } from "../../dateUtils";
 import { brandLogoUrl } from "../../utils/brand";
+import { isUploadUrl } from "../uploadsDir";
+import { sendBrandLogo } from "./uploads";
 import { readSettingsDelta } from "../../utils/settingsDelta";
 import { RATE_NAMES, scrapeRates } from "../rateSource";
 import {
@@ -33,17 +35,24 @@ export function registerAdminRoutes(app: express.Express, deps: RouteDeps): void
    * itself never leaves this handler, which is the whole discipline of an
    * endpoint that asks for no credentials.
    *
-   * It reveals nothing that is not already public on this LAN: the image lives
-   * under `/uploads`, which is `express.static` with no guard, so the file is
-   * reachable by anybody who has its URL already. Null when none is configured
-   * — an ordinary answer, and the screen has its own mark for it.
+   * A local upload is exposed only through the fixed logo route. It reads the
+   * active setting on each request and serves only recognized raster images.
    */
   app.get("/api/brand", async (_req, res) => {
     try {
-      res.json({ success: true, logoUrl: brandLogoUrl(await getSettings()) });
+      const logo = brandLogoUrl(await getSettings());
+      res.json({ success: true, logoUrl: isUploadUrl(logo) ? "/api/brand/logo" : logo });
     } catch {
       // A brand that cannot be read must not stop anybody signing in.
       res.json({ success: true, logoUrl: null });
+    }
+  });
+
+  app.get("/api/brand/logo", async (_req, res) => {
+    try {
+      await sendBrandLogo(res, brandLogoUrl(await getSettings()));
+    } catch (err) {
+      sendError(res, err, "GET /api/brand/logo");
     }
   });
 
