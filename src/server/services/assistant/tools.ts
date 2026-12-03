@@ -26,6 +26,7 @@ import { dashboardSummary } from "../dashboardService";
 import { productDemand } from "../demandService";
 import { summarizeProjectFinance } from "../projectFinance";
 import { businessHealthCheck, customerOpportunities, processBottlenecks } from "../advisorService";
+import { DURATION_MEASURES, processDurations, type DurationMeasure } from "./processDurations";
 import { dateToJalali, jalaliToDate } from "../../dates";
 import type { ChatToolDefinition } from "./provider";
 
@@ -280,11 +281,41 @@ export function assistantTools(): AssistantTool[] {
 
     {
       definition: {
+        name: "process_durations",
+        description:
+          "محاسبه‌ی میانگین، میانه و دامنه‌ی فاصله‌ی دو رویداد ثبت‌شده در یک پروژه یا سند."
+          + " برای «میانگین زمان دریافت درخواست تا ارسال پیش‌فاکتور چقدر بوده» measure را"
+          + " request_to_proforma_sent بگذار. این ابزار یک بار برای هر پروژه از تاریخ فرصت تا اولین ارسال مالی حساب می‌کند."
+          + " آمار دسته‌های فعالیت و گلوگاه‌ها برای این سؤال کاربرد ندارند. شاخص‌های قابل‌محاسبه عبارت‌اند از "
+          + Object.entries(DURATION_MEASURES).map(([key, label]) => `${key} (${label})`).join("، "),
+        parameters: object({
+          measure: { type: "string", enum: Object.keys(DURATION_MEASURES) },
+          fromDate: { type: "string", description: "شروع بازه‌ی تاریخ رویداد مبدأ، شمسی YYYY/MM/DD (اختیاری)" },
+          toDate: { type: "string", description: "پایان بازه‌ی تاریخ رویداد مبدأ، شمسی YYYY/MM/DD (اختیاری؛ تا امروز)" },
+          projectCode: { type: "string", description: "کد ERP یک پروژه در صورت درخواست کاربر (اختیاری)" },
+          customerId: { type: "string", description: "شناسه‌ی مشتری از search_customers در صورت درخواست کاربر (اختیاری)" },
+        }, ["measure"]),
+      },
+      run: async (args, ctx) => {
+        const measure = str(args.measure) as DurationMeasure;
+        if (!Object.hasOwn(DURATION_MEASURES, measure)) {
+          return { error: "شاخص زمانی انتخاب‌شده پشتیبانی نمی‌شود.", supportedMeasures: DURATION_MEASURES };
+        }
+        return processDurations({
+          measure, fromDate: str(args.fromDate), toDate: str(args.toDate),
+          projectCode: str(args.projectCode), customerId: str(args.customerId),
+        }, ctx.user, ctx.todayJalali);
+      },
+    },
+
+    {
+      definition: {
         name: "activity_stats",
         description:
           "آمار زمان انجام کارها در کل شرکت یا یک بازه: میانگین و میانه‌ی روزهای"
           + " باز بودن هر دسته‌بندی فعالیت، تعداد نمونه‌ها، و میانگین فاصله‌ی"
-          + " بین فعالیت‌ها. برای «میانگین زمان انجام هر فعالیت» از این استفاده کن.",
+          + " بین فعالیت‌ها. برای «میانگین زمان انجام هر فعالیت» از این استفاده کن."
+          + " برای زمان بین دو رویداد مثل دریافت درخواست تا ارسال پیش‌فاکتور از process_durations استفاده کن.",
         parameters: object({
           fromDate: { type: "string", description: "تاریخ شمسی YYYY/MM/DD (اختیاری)" },
           toDate: { type: "string", description: "تاریخ شمسی YYYY/MM/DD (اختیاری)" },
