@@ -4873,7 +4873,7 @@ head("API tokens: one API, one permission model");
   ok("requireAuth is where a bearer token is resolved",
     /const requireAuth[\s\S]{0,400}?authFromBearer\(req, res\)/.test(server));
   ok("and a handled bearer request never falls through to the cookie",
-    /bearer\.handled\) return bearer\.user/.test(server));
+    /bearer\.handled \? bearer\.user : await getAuthUser\(req\)/.test(server));
   /*
    * An async handler that rejects in Express 4 sends nothing at all, so a
    * database failure during token lookup would leave the integration's socket
@@ -15694,7 +15694,7 @@ head("The corrections batch: uploads, the board, the feed and the front page");
     /oversizedUploadReason\(file\)[\s\S]{0,120}throw new Error/.test(upload));
   const serverSrc = strip(readFileSync("server.ts", "utf8"));
   ok("and the server holds every kind of file to the same figure",
-    (serverSrc.match(/MAX_UPLOAD_BYTES/g) ?? []).length >= 3
+    /fileSize:\s*MAX_UPLOAD_BYTES/.test(serverSrc) && /buffer.length > MAX_UPLOAD_BYTES/.test(serverSrc)
     && !/10 \* 1024 \* 1024/.test(serverSrc));
   for (const file of [
     "src/components/TasksView.tsx",
@@ -18005,8 +18005,8 @@ head("Competitors: who we lose to, and by how much");
   const handler = strip(adminSrc).split('app.get("/api/brand"')[1]?.split("app.get(")[0] ?? "";
   ok("there is a /api/brand handler", handler.length > 0);
   ok("...which answers the projected logo and nothing else",
-    /res\.json\(\{\s*success:\s*true,\s*logoUrl:\s*brandLogoUrl\(await getSettings\(\)\)\s*\}\)/
-      .test(handler),
+    /const logo = brandLogoUrl\(await getSettings\(\)\)/.test(handler)
+    && /logoUrl:\s*isUploadUrl\(logo\) \? "\/api\/brand\/logo" : logo/.test(handler),
     handler.slice(0, 200));
   /*
    * Read the response's own keys rather than searching for a word. Written as
@@ -18044,6 +18044,74 @@ head("Competitors: who we lose to, and by how much");
   ok("the login screen no longer draws a clock", !/\bClock\b/.test(login));
   ok("...and reads the public endpoint rather than the settings document",
     /fetchBrandLogo/.test(login) && !/api\/settings/.test(login));
+}
+
+{
+  head("Uploads: authenticated downloads, safe content types, and the public brand image");
+  const { realpath, mkdir, mkdtemp, writeFile, rm } = await import("node:fs/promises");
+  const { basename, join } = await import("node:path");
+  const { default: express } = await import("express");
+  const { registerUploadDownloads, sendBrandLogo } = await import("../src/server/routes/uploads");
+  const { UPLOADS_DIR, saveUploadInfo } = await import("../src/server/uploadsDir");
+  const { requestedUploadUrls, referencesUpload } = await import("../src/server/services/uploadAccess");
+
+  await mkdir(UPLOADS_DIR, { recursive: true });
+  const folder = await mkdtemp(join(await realpath(UPLOADS_DIR), "rules-upload-"));
+  const doc = `/uploads/${basename(folder)}/document.html`;
+  const logo = `/uploads/${basename(folder)}/logo.png`;
+  const docPath = join(folder, "document.html");
+  const app = express();
+  registerUploadDownloads(app, {
+    requireAuth: async (req, res) => {
+      if (req.headers.cookie === "test-user=owner") return { id: "owner" };
+      res.status(401).end();
+      return null;
+    },
+    requireKeyAccess: async () => null,
+    reissueSession: () => {},
+  });
+  app.get("/api/brand/logo", (_req, res, next) => { sendBrandLogo(res, logo).catch(next); });
+  const server = app.listen(0, "127.0.0.1");
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("listening", resolve);
+      server.once("error", reject);
+    });
+    await writeFile(docPath, "<!doctype html><title>Project document</title>");
+    await saveUploadInfo(docPath, "owner", "example.html");
+    await writeFile(join(folder, "logo.png"), Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ+0AAAAASUVORK5CYII=", "base64",
+    ));
+    const port = (server.address() as { port: number }).port;
+    const fetchFile = (file: string, authorized = false, method = "GET") => fetch(`http://127.0.0.1:${port}${file}`, {
+      method, headers: authorized ? { cookie: "test-user=owner" } : undefined,
+    });
+    eq("knowing an upload URL is insufficient to get the file", (await fetchFile(doc)).status, 401);
+    eq("HEAD on a private file also requires a session", (await fetchFile(doc, false, "HEAD")).status, 401);
+    const download = await fetchFile(doc, true);
+    eq("the draft uploader can fetch the file before it is attached", download.status, 200);
+    eq("non-raster documents use a neutral content type", download.headers.get("content-type"), "application/octet-stream");
+    ok("non-raster documents download with their original name",
+      download.headers.get("content-disposition")?.includes('attachment; filename="example.html"'));
+    eq("the browser must not sniff private file types", download.headers.get("x-content-type-options"), "nosniff");
+    eq("private files are not reusable from a browser cache", download.headers.get("cache-control"), "private, no-store");
+    await download.arrayBuffer();
+    eq("the logo file is private at its ordinary URL", (await fetchFile(logo)).status, 401);
+    const publicLogo = await fetchFile("/api/brand/logo");
+    eq("the fixed brand URL still works before sign-in", publicLogo.status, 200);
+    eq("the public logo is served as its raster type", publicLogo.headers.get("content-type"), "image/png");
+    await publicLogo.arrayBuffer();
+
+    const stored = JSON.stringify([{ name: "Example", url: doc }]);
+    ok("serialized upload URLs are checked on a save", requestedUploadUrls({ attachments: stored }).has(doc));
+    ok("a legacy attachment refers to the same exact URL", referencesUpload(stored, doc));
+    ok("an unrelated file sharing the same URL prefix does not confer access",
+      !referencesUpload(JSON.stringify([{ url: `${doc}.zip` }]), doc));
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => { server.close(() => resolve()); });
+    await rm(folder, { recursive: true, force: true });
+  }
 }
 
 {

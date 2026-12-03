@@ -13,6 +13,7 @@ export default defineConfig(() => {
     },
     server: {
       hmr: process.env.DISABLE_HMR !== 'true',
+      fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/uploads/**'] },
       watch: process.env.DISABLE_HMR === 'true' ? null : {
         // Uploaded files are written by the server at runtime; a reload on
         // every upload is noise. (The two JSON/SQLite store files this used to
