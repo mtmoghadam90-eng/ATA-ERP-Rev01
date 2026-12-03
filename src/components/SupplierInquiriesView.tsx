@@ -49,7 +49,7 @@ import ShamsiDatePicker from './ShamsiDatePicker';
 import { getTodayShamsi } from '../dateUtils';
 import { isFieldRequired, renderFieldLabelWithAsterisk } from '../utils/requiredFields';
 import { SearchableSelect } from './SearchableSelect';
-import { downloadFileFromServer } from '../imageUtils';
+import { downloadFileFromServer, uploadFile } from '../imageUtils';
 import { ApiError } from '../api/client';
 import {
   InquiryStepInput, InquiryWriteInput,
@@ -103,28 +103,6 @@ interface SupplierInquiriesViewProps {
    * other module's, so the screen still works without it.
    */
   categoryCompletion?: ReturnType<typeof useCategoryCompletion>;
-}
-
-// Upload helper specifically for supplier inquiries subfolder
-async function uploadToSupplierInquiries(file: File): Promise<string> {
-  const formData = new FormData();
-  formData.append("file", file);
-
-  const response = await fetch("/api/upload?folder=supplier-inquiries", {
-    method: "POST",
-    body: formData,
-  });
-
-  if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
-    throw new Error(errorData.error || "خطا در بارگذاری فایل در سرور");
-  }
-
-  const data = await response.json();
-  if (data && data.success && data.url) {
-    return data.url;
-  }
-  throw new Error("پاسخ نامعتبر از سرور");
 }
 
 export default function SupplierInquiriesView({
@@ -1745,7 +1723,7 @@ function InquiryFormInner({
     try {
       for (const file of chosen.slice(0, room)) {
         try {
-          const url = await uploadToSupplierInquiries(file);
+          const url = await uploadFile(file, 'supplier-inquiries');
           uploaded.push({
             name: file.name,
             size: `${Math.max(1, Math.round(file.size / 1024))} KB`,
