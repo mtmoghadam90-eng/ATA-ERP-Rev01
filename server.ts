@@ -3,12 +3,9 @@ import "dotenv/config";
 import { startFileLogging } from "./src/server/logFile";
 import { checkSchema, reportSchemaState } from "./src/server/schemaCheck";
 import express from "express";
-import { randomUUID } from "node:crypto";
 import path from "path";
 import { createServer as createViteServer } from "vite";
 import fs from "fs";
-import multer from "multer";
-import sharp from "sharp";
 
 // Power BI reporting sync (one-way export into SQL Server)
 import { syncToSqlServer, testConnection, readConfigFromEnv } from "./src/reporting/sqlSync";
@@ -42,8 +39,9 @@ import { registerInquiryRoutes } from "./src/server/routes/inquiries";
 import { registerDeliveryRoutes } from "./src/server/routes/deliveries";
 import { registerUserRoutes } from "./src/server/routes/users";
 import { registerAdminRoutes } from "./src/server/routes/admin";
-import { rasterMime, registerUploadDownloads } from "./src/server/routes/uploads";
+import { registerUploadDownloads, registerUploadWrites } from "./src/server/routes/uploads";
 import { sendError } from "./src/server/routes/types";
+import { registerJsonIntake } from "./src/server/requestBodies";
 import { registerActivityRoutes } from "./src/server/routes/activities";
 import { registerNotificationRoutes } from "./src/server/routes/notifications";
 import { registerDashboardRoutes } from "./src/server/routes/dashboard";
@@ -66,11 +64,10 @@ import { ensureWorkflowSweepRanToday, runDueWorkflows } from "./src/server/servi
 import { ensureDueRemindersRanToday } from "./src/server/services/dueReminderSweep";
 import { ensureHolidayYearNoticeRanToday } from "./src/server/services/holidayYearNotice";
 import { isDbConfigured, pingDb, disconnectDb } from "./src/server/db";
-import { UPLOADS_DIR, ensureUploadsDir, saveUploadInfo } from "./src/server/uploadsDir";
+import { ensureUploadsDir } from "./src/server/uploadsDir";
 import { accessibleUpload, requestedUploadUrls } from "./src/server/services/uploadAccess";
 import { recalculateCustomerValueNow, refreshPreVatProfitMetricsOnce } from "./src/server/services/customerValueRecalc";
 import { authenticateUser, findAuthUser } from "./src/server/services/userService";
-import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from "./src/utils/uploadLimits";
 
 /**
  * Where the session-signing secret is kept.
@@ -114,73 +111,6 @@ async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
 
   ensureUploadsDir();
-
-  // Parse JSON bodies
-  app.use(express.json({ limit: "50mb" }));
-
-  // Multer config for file upload
-  const storage = multer.memoryStorage();
-  const upload = multer({
-    storage: storage,
-    limits: {
-      // The same figure the browser and the two checks below use.
-      fileSize: MAX_UPLOAD_BYTES,
-    }
-  });
-
-  app.post("/api/upload", upload.single("file"), async (req, res) => {
-    const user = await requireAuth(req, res);
-    if (!user) return;
-    try {
-      if (!req.file) {
-        return res.status(400).json({ success: false, error: "فایلی بارگذاری نشده است." });
-      }
-
-      const { originalname, buffer } = req.file;
-      if (buffer.length > MAX_UPLOAD_BYTES) {
-        return res.status(413).json({ success: false, error: `حجم فایل نباید بیشتر از ${MAX_UPLOAD_LABEL} باشد.` });
-      }
-      const mime = rasterMime(buffer);
-      let data = buffer;
-      let ext = path.extname(originalname).toLowerCase();
-      if (!/^\.[a-z0-9]{1,16}$/.test(ext)) ext = "";
-      if (mime) {
-        try {
-          const pipeline = sharp(buffer).rotate().resize({ width: 1200, height: 1200, fit: "inside", withoutEnlargement: true });
-          if (mime === "image/png") {
-            ext = ".png";
-            data = await pipeline.png({ compressionLevel: 8 }).toBuffer();
-          } else {
-            ext = ".jpg";
-            data = await pipeline.jpeg({ quality: 80, progressive: true }).toBuffer();
-          }
-        } catch {
-          return res.status(415).json({ success: false, error: "این تصویر قابل پردازش نیست. فایل JPG یا PNG سالم انتخاب کنید." });
-        }
-      }
-      const subfolder = String(req.query.folder ?? "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
-      const name = `${randomUUID()}${ext}`;
-      const relative = subfolder ? `${subfolder}/${name}` : name;
-      const targetPath = path.join(UPLOADS_DIR, relative);
-      await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
-      await fs.promises.writeFile(targetPath, data, { flag: "wx" });
-      try {
-        // Keep the original name for downloads; it never participates in a path.
-        // The browser sends UTF-8 in the multipart filename; Busboy reads Latin-1 by default.
-        const utf8Name = Buffer.from(originalname, "latin1").toString("utf8");
-        const filename = utf8Name.includes("\uFFFD") || /[^\x00-\xFF]/.test(originalname) ? originalname : utf8Name;
-        await saveUploadInfo(targetPath, user.id, filename.slice(0, 255));
-      } catch (err) {
-        await fs.promises.unlink(targetPath);
-        throw err;
-      }
-      const fileUrl = `/uploads/${relative}`;
-      res.json({ success: true, url: fileUrl });
-    } catch (err: any) {
-      console.error("Upload error:", err);
-      res.status(500).json({ success: false, error: "خطا در بارگذاری فایل در سرور" });
-    }
-  });
 
   // Existing rates API
   /**
@@ -303,13 +233,24 @@ async function startServer() {
     return { handled: true, user: identity.user };
   };
 
-  /** Rejects unauthenticated callers. */
-  const requireAuth = async (
+  // The body reader and the route authorize the same request without a second
+  // session or token lookup. Module permissions are still enforced by the route.
+  const verifiedRequests = new WeakMap<express.Request, AuthUser>();
+  const requireIdentity = async (
     req: express.Request,
     res: express.Response,
   ): Promise<AuthUser | null> => {
+    const verified = verifiedRequests.get(req);
+    if (verified) return verified;
     const bearer = await authFromBearer(req, res);
-    const user = bearer.handled ? bearer.user : await getAuthUser(req);
+    let user: AuthUser | null;
+    try {
+      user = bearer.handled ? bearer.user : await getAuthUser(req);
+    } catch (err) {
+      console.error("[api] session authentication failed:", err);
+      res.status(503).json({ success: false, error: "بررسی نشست ممکن نشد؛ ارتباط با پایگاه داده برقرار نیست." });
+      return null;
+    }
     if (!user) {
       if (bearer.handled) return null;
       res.status(401).json({
@@ -319,6 +260,17 @@ async function startServer() {
       });
       return null;
     }
+    verifiedRequests.set(req, user);
+    return user;
+  };
+
+  /** Checks the caller and any attachment references once the body has been parsed. */
+  const requireAuth = async (
+    req: express.Request,
+    res: express.Response,
+  ): Promise<AuthUser | null> => {
+    const user = await requireIdentity(req, res);
+    if (!user) return null;
     // An upload path is not proof of access. Validate it before a write can
     // give an existing private file a second, more broadly visible reference.
     if (!user.isSystemAdmin && req.is("application/json") && !["GET", "HEAD"].includes(req.method)) {
@@ -406,6 +358,8 @@ async function startServer() {
   };
 
   const routeDeps = { requireAuth, requireKeyAccess, reissueSession };
+  registerUploadWrites(app, requireIdentity);
+  registerJsonIntake(app, requireIdentity);
   registerUploadDownloads(app, routeDeps);
   registerAssistantRoutes(app, routeDeps);
   registerApiTokenRoutes(app, routeDeps);
@@ -554,8 +508,8 @@ registerCampaignRoutes(app, routeDeps);
 
   // Login API
   app.post("/api/login", async (req, res) => {
-    const { username, password } = req.body;
-    if (!username || !password) {
+    const { username, password } = req.body ?? {};
+    if (typeof username !== "string" || !username || typeof password !== "string" || !password) {
       return res.status(400).json({ success: false, message: "لطفا نام کاربری و رمز ورود را وارد کنید" });
     }
     const ip = req.ip || (req.headers['x-forwarded-for'] as string) || 'unknown';
@@ -666,8 +620,9 @@ registerCampaignRoutes(app, routeDeps);
 
   // Change Password API (legacy endpoint - redirects to new API)
   app.post("/api/change-password", async (req, res) => {
-    const { username, oldPassword, newPassword } = req.body;
-    if (!username || !oldPassword || !newPassword) {
+    const { username, oldPassword, newPassword } = req.body ?? {};
+    if (typeof username !== "string" || !username || typeof oldPassword !== "string" || !oldPassword
+      || typeof newPassword !== "string" || !newPassword) {
       return res.status(400).json({ success: false, message: "اطلاعات ارسالی برای تغییر رمز عبور ناقص است" });
     }
 
