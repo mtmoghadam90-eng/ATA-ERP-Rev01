@@ -28,6 +28,7 @@ export interface UserRow {
   permissions: string | null;
   /** Where a task or a referral reaches this person when the app is shut. */
   mobile: string | null;
+  phoneExtension?: string | null;
   /** «حداقل / حداکثر کار همزمان»; null in both is «no limit». */
   minActiveTasks: number | null;
   maxActiveTasks: number | null;
@@ -55,6 +56,7 @@ export interface UserWriteInput {
   isActive?: boolean;
   permissions?: unknown;
   mobile?: string | null;
+  phoneExtension?: string | null;
   minActiveTasks?: number | null;
   maxActiveTasks?: number | null;
 }
@@ -126,6 +128,7 @@ export function rowToUser(row: UserRow): User {
     isActive: row.isActive,
     permissions: parseJson<Record<string, boolean>>(row.permissions, {}),
     mobile: row.mobile ?? "",
+    phoneExtension: row.phoneExtension ?? "",
     minActiveTasks: row.minActiveTasks,
     maxActiveTasks: row.maxActiveTasks,
     // Never sent by the server, and the form no longer reads it.
@@ -149,6 +152,7 @@ export function userToWriteInput(user: Partial<User>): UserWriteInput {
     isActive: user.isActive,
     permissions: user.permissions,
     mobile: user.mobile ?? null,
+    ...(user.phoneExtension !== undefined ? { phoneExtension: user.phoneExtension || null } : {}),
     // Null rather than undefined so clearing a box actually clears the column:
     // the route copies only the keys that are present, and an absent key is
     // «not edited».

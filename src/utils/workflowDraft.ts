@@ -8,7 +8,7 @@ import {
   WORKFLOW_ASSIGNEE_TOKENS, WORKFLOW_TRIGGERS, isAssigneeToken, isResponsibleModule,
   templateVariablesFor, triggerFields,
 } from "./workflowTriggers";
-import { ALL_CHANNELS, MESSAGE_VARIABLES, isChannel } from "./messaging";
+import { ALL_CHANNELS, ALL_MESSAGE_VARIABLES, isChannel } from "./messaging";
 import { SCHEDULE_SUBJECTS } from "./workflowSchedule";
 import { conditionValueList } from "./workflowConditions";
 
@@ -98,7 +98,7 @@ export function workflowCatalogue(templates: readonly { id: string; name: string
    * payload only for `send_message`, so offering «{addressee}» for a task title
    * would print those nine characters onto somebody's card.
    */
-  const variables = MESSAGE_VARIABLES
+  const variables = ALL_MESSAGE_VARIABLES
     .map((v) => `  {${v.key}} — ${v.label}`)
     .join("\n");
 
@@ -539,7 +539,7 @@ export function sanitizeDraftedRule(raw: unknown, ctx: DraftContext): DraftResul
    */
   const messageKeys = new Set([
     ...templateKeys,
-    ...MESSAGE_VARIABLES.map((v) => v.key),
+    ...ALL_MESSAGE_VARIABLES.map((v) => v.key),
   ]);
 
   /** The one message wording this draft still needs a template for. */

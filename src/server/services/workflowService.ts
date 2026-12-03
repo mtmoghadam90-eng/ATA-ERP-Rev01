@@ -12,7 +12,7 @@ import {
   recordRecipientId,
 } from "../../utils/workflowTriggers";
 import { escalationFor } from "../../utils/workflowEscalation";
-import { isChannel, renderTemplate } from "../../utils/messaging";
+import { isChannel, messageVariableRefusal, renderTemplate } from "../../utils/messaging";
 import { messageVariables, queueForCustomer } from "./messaging/messageService";
 import { FINISHED_TASK_STATUSES, normalizeTaskKind } from "../../utils/salesFollowUp";
 
@@ -386,6 +386,9 @@ export async function executeRule(
          * which is right, and there was no key. The payload wins where the two
          * overlap, since it is closer to the event.
          */
+        const bodyTemplate = template?.body || config.bodyTemplate || "";
+        const subjectTemplate = template?.subject || config.subjectTemplate || "";
+        const templateTexts = [bodyTemplate, subjectTemplate];
         const values: Record<string, unknown> = await messageVariables(
           enrichedPayload.customerId ?? null,
           enrichedPayload.projectId ?? null,
@@ -397,6 +400,7 @@ export async function executeRule(
            * these three ids and no payload to spread.
            */
           enrichedPayload.proformaId ?? null,
+          templateTexts,
         );
         // Only what the payload actually has. A plain spread would let a key
         // present-but-empty on the payload blank out the resolved value, and
@@ -405,20 +409,8 @@ export async function executeRule(
           if (value !== undefined && value !== null && value !== "") values[key] = value;
         }
 
-        /*
-         * The template wins over anything written into the rule.
-         *
-         * It used to be the other way round, from when a rule could only carry
-         * its own text. Templates are now written in one place — the messaging
-         * module — and picked here, so a rule that still carries the older
-         * inline text falls back to it and a rule that names a template gets
-         * the wording whoever edits that template decides on. Two editable
-         * copies of the same message is how the two come to disagree.
-         */
-        const body = renderTemplate(
-          template?.body || config.bodyTemplate || "",
-          values,
-        ).trim();
+        const body = renderTemplate(bodyTemplate, values).trim();
+        const templateRefusal = messageVariableRefusal(templateTexts, values);
 
         /*
          * «فقط یک بار» — claimed before the message is queued, because the
@@ -433,7 +425,7 @@ export async function executeRule(
          */
         let onceRefusal: string | null = null;
         let claimed: string | null = null;
-        if (body && isMessageOnceScope(config.sendOnce)) {
+        if (body && !templateRefusal && isMessageOnceScope(config.sendOnce)) {
           /*
            * «یک بار برای هر مشتری» on a payload that names a project and no
            * customer is answerable, and used to be refused.
@@ -516,7 +508,8 @@ export async function executeRule(
           });
         };
 
-        if (onceRefusal) {
+        const refusal = templateRefusal || onceRefusal;
+        if (refusal) {
           /*
            * The record, not only the rule.
            *
@@ -527,15 +520,15 @@ export async function executeRule(
            * about. A notice nobody can act on is worse than none.
            */
           await notifyModuleResponsible(
-            "پیام‌ها",
+            "messaging",
             failedMessageTitle(rule.name, enrichedPayload),
-            failedMessageBody(onceRefusal, enrichedPayload),
+            failedMessageBody(refusal, enrichedPayload),
             user,
             enrichedPayload.projectId || null,
           );
         }
 
-        if (body && onceRefusal === null) {
+        if (body && !templateRefusal && onceRefusal === null) {
           /*
            * When it should arrive.
            *
@@ -556,10 +549,7 @@ export async function executeRule(
             customerId: enrichedPayload.customerId ?? null,
             projectId: enrichedPayload.projectId ?? null,
             channel: isChannel(config.channel) ? config.channel : null,
-            subject: renderTemplate(
-              template?.subject || config.subjectTemplate || "",
-              values,
-            ) || null,
+            subject: renderTemplate(subjectTemplate, values) || null,
             body,
             scheduledAt: when,
             templateId: template?.id ?? null,

@@ -10,7 +10,7 @@ import {
   CHANNELS, Channel, MAX_SEND_ATTEMPTS, MESSAGE_STATUS, MessageAudience, QuietHours,
   isChannel,
   isCustomerFacing, nextSendableTime, quietHoursFor, renderTemplate, resolveRecipient, retryDelayMs,
-  shouldRetry,
+  MODULE_MESSAGE_VARIABLES, messageVariableRefusal, shouldRetry, templateVariables,
 } from "../../../utils/messaging";
 import { BaleChatsResult, BaleConfig, baleRecentChats, SendResult, sendThrough } from "./drivers";
 import { messageAddressee, namePrefixFor } from "../../../utils/honorific";
@@ -1217,12 +1217,17 @@ export async function sendManual(
     ? input.channel
     : (template && isChannel(template.channel) ? template.channel : null);
 
-  const variables = await messageVariables(
-    input.customerId, input.projectId, input.proformaId);
-  const body = renderTemplate(input.body || template?.body || "", variables).trim();
+  const bodyTemplate = input.body || template?.body || "";
+  const subjectTemplate = input.subject || template?.subject || "";
+  const texts = [bodyTemplate, subjectTemplate];
+  const variables = await messageVariables(input.customerId, input.projectId, input.proformaId, texts);
+  const refusal = messageVariableRefusal(texts, variables);
+  if (refusal) return { queued: false, reason: refusal };
+
+  const body = renderTemplate(bodyTemplate, variables).trim();
   if (!body) return { queued: false, reason: "متن پیام خالی است." };
 
-  const subject = renderTemplate(input.subject || template?.subject || "", variables) || null;
+  const subject = renderTemplate(subjectTemplate, variables) || null;
 
   return queueForCustomer({
     customerId: input.customerId ?? null,
@@ -1275,13 +1280,22 @@ export async function messageVariables(
   customerId?: string | null,
   projectId?: string | null,
   proformaId?: string | null,
+  templates?: readonly (string | null | undefined)[],
+  db = getDb(),
+  readSettings = loadSettings,
 ): Promise<Record<string, unknown>> {
-  const db = getDb();
   const values: Record<string, unknown> = {};
+  const used = templates ? new Set(templates.flatMap(templateVariables)) : null;
+  const needs = (key: string) => !used || used.has(key);
 
-  const settings = await loadSettings() as { companyInfo?: { name?: string } } | undefined;
+  const settings = await readSettings() as {
+    companyInfo?: { name?: string; phone?: string };
+    proformaTemplates?: { phone?: string }[];
+    moduleResponsibles?: Record<string, string>;
+  } | undefined;
   values.companyName = settings?.companyInfo?.name ?? "";
   values.today = getTodayShamsi();
+  values.companyPhone = settings?.companyInfo?.phone?.trim() || settings?.proformaTemplates?.[0]?.phone?.trim();
 
   /*
    * Whoever the message is actually addressed to, which is not always the
@@ -1296,7 +1310,7 @@ export async function messageVariables(
       where: { id: projectId },
       select: {
         code: true, name: true, status: true, customerId: true,
-        messagingContactId: true,
+        messagingContactId: true, salesExpert: true, customerInquiryNumber: true,
         customer: { select: { companyName: true } },
       },
     });
@@ -1304,6 +1318,8 @@ export async function messageVariables(
       values.projectCode = project.code;
       values.projectName = project.name;
       values.projectStatus = project.status;
+      values.projectExpertName = project.salesExpert?.trim();
+      values.projectTrackingNumber = project.customerInquiryNumber?.trim();
       values.customerName = project.customer?.companyName ?? "";
       if (!customerId) customerId = project.customerId;
 
@@ -1352,6 +1368,7 @@ export async function messageVariables(
     const person = `${addressee.firstName ?? ""} ${addressee.lastName ?? ""}`.trim();
     const name = person || addressee.companyName || "";
     values.contactName = name;
+    values.contactFirstName = addressee.firstName?.trim();
     /*
      * Blank for a company and for a person whose gender was never recorded,
      * which is most of the list — hence `addressee`, where the two are joined
@@ -1360,6 +1377,34 @@ export async function messageVariables(
     values.namePrefix = namePrefixFor(addressee.gender);
     // The honorific and the family name only: «جناب آقای مهندس رضایی».
     values.addressee = messageAddressee(addressee.gender, addressee);
+  }
+
+  const extensionNames = new Map<string, string>();
+  if (needs("projectExpertExtension") && typeof values.projectExpertName === "string" && values.projectExpertName) {
+    extensionNames.set("projectExpertExtension", values.projectExpertName);
+  }
+  for (const { module, name, extension } of MODULE_MESSAGE_VARIABLES) {
+    const needName = needs(name.key);
+    const needExtension = needs(extension.key);
+    if (!needName && !needExtension) continue;
+    const configured = settings?.moduleResponsibles?.[module.id];
+    const responsible = typeof configured === "string" ? configured.trim() : "";
+    if (!responsible) continue;
+    if (needName) values[name.key] = responsible;
+    if (needExtension) extensionNames.set(extension.key, responsible);
+  }
+  if (extensionNames.size > 0) {
+    const users = await db.user.findMany({
+      where: { fullName: { in: [...new Set(extensionNames.values())] }, isActive: true },
+      select: { fullName: true, phoneExtension: true },
+    });
+    for (const [key, name] of extensionNames) {
+      const matches = users.filter((user) => user.fullName === name);
+      // A text assignment can match two accounts. Do not send either extension.
+      const phoneExtension = matches.length === 1 ? matches[0].phoneExtension : null;
+      if (key === "projectExpertExtension") values.projectExpertExtension = phoneExtension;
+      else values[key] = phoneExtension;
+    }
   }
 
   return values;

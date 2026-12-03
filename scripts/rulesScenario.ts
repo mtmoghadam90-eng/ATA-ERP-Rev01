@@ -3419,6 +3419,61 @@ head("Message templates: one component, and one place a template is written");
 }
 
 
+head("Message templates use the named project expert and module responsible");
+{
+  const { messageVariables } = await import("../src/server/services/messaging/messageService");
+  const { messageVariableRefusal } = await import("../src/utils/messaging");
+  const project = {
+    code: "ATA-05-25", name: "تجهیزات آب شیرین کن", salesExpert: "امیرحسین شیخانی",
+    customerId: "company", messagingContactId: "person", customerInquiryNumber: "3000065112",
+  };
+  const names = [
+    { fullName: "امیرحسین شیخانی", phoneExtension: "1423" },
+    { fullName: "مسئول فروش", phoneExtension: "205" },
+  ];
+  let userReads = 0;
+  let queriedNames: string[] = [];
+  const db = {
+    project: { findUnique: async () => project },
+    customer: { findUnique: async ({ where }: { where: { id: string } }) =>
+      where.id === "person" ? { firstName: "محمد", lastName: "رضایی" } : { companyName: "شرکت مشتری" } },
+    user: { findMany: async ({ where }: { where: { fullName: { in: string[] } } }) => {
+      userReads++;
+      queriedNames = where.fullName.in;
+      return names.filter((user) => queriedNames.includes(user.fullName));
+    } },
+  };
+  const settings = async () => ({
+    proformaTemplates: [{ phone: "۰۲۱۹۱۰۰۷۱۱۷" }],
+    moduleResponsibles: { proformas: "مسئول فروش" },
+  }) as never;
+  const resolve = (texts: string[], projectId: string | null = "project") =>
+    messageVariables(null, projectId, null, texts, db as never, settings);
+
+  const body = "{contactFirstName} عزیز،\nسلام\nمن {projectExpertName} کارشناس پروژه {projectName} شما با شماره پیگیری {projectTrackingNumber} هستم.\nدر صورت نیاز با {companyPhone} داخلی {projectExpertExtension} تماس بگیرید.";
+  const module = "{moduleResponsible.proformas.name} — داخلی {moduleResponsible.proformas.extension}";
+  const values = await resolve([body, module]);
+  eq("the actual project contact, named expert, enquiry reference and office phone render together",
+    renderTemplate(body, values),
+    "محمد عزیز،\nسلام\nمن امیرحسین شیخانی کارشناس پروژه تجهیزات آب شیرین کن شما با شماره پیگیری 3000065112 هستم.\nدر صورت نیاز با ۰۲۱۹۱۰۰۷۱۱۷ داخلی 1423 تماس بگیرید.");
+  eq("the module uses its own responsible and extension", renderTemplate(module, values), "مسئول فروش — داخلی 205");
+  eq("both extension lookups are batched", [...queriedNames].sort().join(","), "امیرحسین شیخانی,مسئول فروش");
+  eq("a complete template may send", messageVariableRefusal([body, module], values), null);
+
+  project.salesExpert = "کارشناس دیگری";
+  const missing = await resolve([body]);
+  eq("the recorded project expert still supplies the name", missing.projectExpertName, "کارشناس دیگری");
+  ok("another user's extension is never substituted", !!messageVariableRefusal([body], missing)?.includes("داخلی کارشناس پروژه"));
+  names.push({ fullName: "مسئول فروش", phoneExtension: "999" });
+  ok("a duplicate staff name cannot choose an arbitrary extension",
+    !!messageVariableRefusal([module], await resolve([module], null))?.includes("داخلی مسئول"));
+  ok("a project-only tag cannot be sent without a project",
+    !!messageVariableRefusal(["{projectTrackingNumber}"], await resolve(["{projectTrackingNumber}"], null)));
+  const before = userReads;
+  await resolve(["{projectName}"]);
+  eq("ordinary templates add no user lookup", userReads, before);
+}
+
 head("SMS panels: the channel is the medium, the panel is a field of it");
 {
   /*

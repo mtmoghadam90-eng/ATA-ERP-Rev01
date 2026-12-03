@@ -17,7 +17,7 @@ import {
 
 const WRITABLE: (keyof UserInput)[] = [
   "username", "fullName", "role", "isSystemAdmin", "position",
-  "signatureImage", "isActive", "permissions", "mobile",
+  "signatureImage", "isActive", "permissions", "mobile", "phoneExtension",
   // «جنسیت» decides the honorific the staff SMS opens with, through
   // `staffPrefixFor`; «تصویر پروفایل» is the picture drawn beside this
   // person's name. Both are optional and both are null on every account

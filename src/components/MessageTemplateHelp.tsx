@@ -1,5 +1,6 @@
+import { useState } from "react";
 import {
-  CHANNELS, Channel, MESSAGE_VARIABLES, SAMPLE_VARIABLE_VALUES,
+  CHANNELS, Channel, MESSAGE_VARIABLES, MODULE_MESSAGE_VARIABLES, SAMPLE_VARIABLE_VALUES,
   renderTemplate, templateVariables,
 } from '../utils/messaging';
 
@@ -75,6 +76,9 @@ export function TemplatePreview({
  * there would offer to insert a variable into a box that does not exist.
  */
 export function TemplateVariablePalette({ onInsert }: { onInsert: (key: string) => void }) {
+  const [moduleId, setModuleId] = useState('');
+  const selected = MODULE_MESSAGE_VARIABLES.find(({ module }) => module.id === moduleId);
+
   return (
     <div className="text-[10px] text-slate-500 bg-slate-50 border border-slate-150 rounded-lg px-2 py-2 space-y-1.5">
       <div className="font-bold">متغیرهای در دسترس (برای درج، روی هرکدام کلیک کنید):</div>
@@ -85,13 +89,37 @@ export function TemplateVariablePalette({ onInsert }: { onInsert: (key: string) 
             type="button"
             title={`${variable.label} — مثال: ${variable.sample}`}
             onClick={() => onInsert(variable.key)}
-            className="font-mono bg-white border border-slate-200 rounded px-1.5 py-0.5 text-slate-600 hover:border-sky-300 hover:text-sky-700"
-            dir="ltr"
+            className="bg-white border border-slate-200 rounded px-1.5 py-0.5 text-slate-600 hover:border-sky-300 hover:text-sky-700"
           >
-            {variable.key}
+            {variable.label}
           </button>
         ))}
       </div>
+      <div className="flex flex-wrap items-center gap-1">
+        <select
+          aria-label="انتخاب ماژول برای درج مسئول"
+          value={moduleId}
+          onChange={(e) => setModuleId(e.target.value)}
+          className="rounded border border-slate-200 bg-white px-2 py-1 text-slate-700"
+        >
+          <option value="">مسئول کدام ماژول؟</option>
+          {MODULE_MESSAGE_VARIABLES.map(({ module }) => (
+            <option key={module.id} value={module.id}>{module.name}</option>
+          ))}
+        </select>
+        {selected && [selected.name, selected.extension].map((variable) => (
+          <button
+            key={variable.key}
+            type="button"
+            onClick={() => onInsert(variable.key)}
+            title={variable.label}
+            className="rounded border border-slate-200 bg-white px-1.5 py-1 text-slate-600 hover:text-sky-700"
+          >
+            {variable === selected.name ? 'درج نام مسئول' : 'درج داخلی مسئول'}
+          </button>
+        ))}
+      </div>
+      <p>داخلی تلفن را در «مدیریت کاربران» و مسئول هر ماژول را در «تنظیمات سیستم» ثبت کنید.</p>
       <p>
         «پیشوند نام» برای مرد «جناب آقای مهندس» و برای زن «سرکار خانم مهندس» است و
         برای شرکت یا مشتری بدون جنسیت خالی می‌ماند؛ در آن حالت از «addressee» استفاده

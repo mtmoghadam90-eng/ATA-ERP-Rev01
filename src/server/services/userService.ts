@@ -5,6 +5,7 @@ import { ListQuery, ListResult, buildResult, paginationArgs, searchClause } from
 import { AuthUser, hasPermission } from "../auth";
 import { toJsonColumn, toNullableString } from "../childSync";
 import { normalizeLimit, workLimitRefusalReason } from "../../utils/workLimits";
+import { toLatinDigits } from "../../utils/numberInput";
 import { effectivePermissions } from "../../utils/permissions";
 
 /**
@@ -34,7 +35,7 @@ const SAFE_SELECT = {
   // Where a task or a referral reaches this person when the app is shut.
   // Deliberately absent from `DIRECTORY_SELECT`: a colleague's phone number is
   // not something every account may enumerate through the assignment pickers.
-  mobile: true,
+  mobile: true, phoneExtension: true,
   // How much work this person may hold in «در حال انجام» at once. Null in both
   // is «no limit», which is every account written before the columns existed.
   minActiveTasks: true, maxActiveTasks: true,
@@ -121,6 +122,7 @@ export interface UserInput {
   permissions?: unknown;
   /** «موبایل» — where the staff notification is sent. See `staffNotifications`. */
   mobile?: string | null;
+  phoneExtension?: string | null;
   /** «حداقل / حداکثر کار همزمان». Null or 0 means no limit — see `workLimits`. */
   minActiveTasks?: number | null;
   maxActiveTasks?: number | null;
@@ -141,6 +143,11 @@ function scalarData(input: UserInput): Record<string, unknown> {
    * number somebody entered rather than a rewritten one they did not.
    */
   if ("mobile" in input) set("mobile", toNullableString(input.mobile, 20));
+  if ("phoneExtension" in input) {
+    const extension = toLatinDigits(String(input.phoneExtension ?? "").trim());
+    if (extension && !/^\d{1,12}$/.test(extension)) throw new Error("داخلی تلفن باید بین ۱ تا ۱۲ رقم باشد.");
+    set("phoneExtension", extension || null);
+  }
   if ("signatureImage" in input) set("signatureImage", toNullableString(input.signatureImage, 500));
   if ("gender" in input) set("gender", toNullableString(input.gender, 10));
   if ("avatarUrl" in input) set("avatarUrl", toNullableString(input.avatarUrl, 500));
