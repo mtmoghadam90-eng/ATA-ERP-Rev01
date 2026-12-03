@@ -4866,12 +4866,13 @@ head("API tokens: one API, one permission model");
   const server = readSrc("server.ts");
 
   /*
-   * The branch has to sit inside `requireAuth`, which every route reaches
-   * through `RouteDeps`. Anywhere else and it would cover the endpoints
-   * somebody remembered.
+   * Token and cookie auth share an identity check before parsing a body. The
+   * route's requireAuth uses the same identity when applying permissions.
    */
-  ok("requireAuth is where a bearer token is resolved",
-    /const requireAuth[\s\S]{0,400}?authFromBearer\(req, res\)/.test(server));
+  ok("the body reader and requireAuth share the bearer identity check",
+    /const requireIdentity[\s\S]{0,400}?authFromBearer\(req, res\)/.test(server)
+    && /const requireAuth[\s\S]{0,300}?await requireIdentity\(req, res\)/.test(server)
+    && server.includes("registerJsonIntake(app, requireIdentity)"));
   ok("and a handled bearer request never falls through to the cookie",
     /bearer\.handled \? bearer\.user : await getAuthUser\(req\)/.test(server));
   /*
@@ -15692,10 +15693,10 @@ head("The corrections batch: uploads, the board, the feed and the front page");
   const upload = strip(readFileSync("src/imageUtils.ts", "utf8"));
   ok("the one path a browser has enforces it before the request",
     /oversizedUploadReason\(file\)[\s\S]{0,120}throw new Error/.test(upload));
-  const serverSrc = strip(readFileSync("server.ts", "utf8"));
+  const uploadRoute = strip(readFileSync("src/server/routes/uploads.ts", "utf8"));
   ok("and the server holds every kind of file to the same figure",
-    /fileSize:\s*MAX_UPLOAD_BYTES/.test(serverSrc) && /buffer.length > MAX_UPLOAD_BYTES/.test(serverSrc)
-    && !/10 \* 1024 \* 1024/.test(serverSrc));
+    /fileSize:\s*MAX_UPLOAD_BYTES/.test(uploadRoute) && /file.size > MAX_UPLOAD_BYTES/.test(uploadRoute)
+    && !/10 \* 1024 \* 1024/.test(uploadRoute));
   for (const file of [
     "src/components/TasksView.tsx",
     "src/components/ReferralsView.tsx",
@@ -18048,10 +18049,12 @@ head("Competitors: who we lose to, and by how much");
 
 {
   head("Uploads: authenticated downloads, safe content types, and the public brand image");
-  const { realpath, mkdir, mkdtemp, writeFile, rm } = await import("node:fs/promises");
+  const { realpath, mkdir, mkdtemp, writeFile, stat, rm } = await import("node:fs/promises");
   const { basename, join } = await import("node:path");
+  const { gzipSync } = await import("node:zlib");
   const { default: express } = await import("express");
-  const { registerUploadDownloads, sendBrandLogo } = await import("../src/server/routes/uploads");
+  const { registerUploadDownloads, registerUploadWrites, sendBrandLogo } = await import("../src/server/routes/uploads");
+  const { createRequestSlots, registerJsonIntake, readRequestBody } = await import("../src/server/requestBodies");
   const { UPLOADS_DIR, saveUploadInfo } = await import("../src/server/uploadsDir");
   const { requestedUploadUrls, referencesUpload } = await import("../src/server/services/uploadAccess");
 
@@ -18061,16 +18064,33 @@ head("Competitors: who we lose to, and by how much");
   const logo = `/uploads/${basename(folder)}/logo.png`;
   const docPath = join(folder, "document.html");
   const app = express();
+  const authenticate: Parameters<typeof registerJsonIntake>[1] = async (req, res) => {
+    if (req.method === "POST") {
+      eq("a POST is authenticated before its body is parsed", req.body, undefined);
+      eq("a POST is authenticated before it has a temporary file", req.file, undefined);
+    }
+    if (req.headers.cookie === "test-user=owner") return { id: "owner" };
+    res.status(401).end();
+    return null;
+  };
+  registerUploadWrites(app, authenticate);
+  registerJsonIntake(app, authenticate);
   registerUploadDownloads(app, {
-    requireAuth: async (req, res) => {
-      if (req.headers.cookie === "test-user=owner") return { id: "owner" };
-      res.status(401).end();
-      return null;
-    },
+    requireAuth: authenticate,
     requireKeyAccess: async () => null,
     reissueSession: () => {},
   });
   app.get("/api/brand/logo", (_req, res, next) => { sendBrandLogo(res, logo).catch(next); });
+  app.post("/api/login", (req, res) => res.json({ username: req.body.username }));
+  app.post("/api/projects", (req, res) => res.json({ name: req.body.name }));
+  app.post("/api/customers/import", (req, res) => res.json({ rows: req.body.rows.length }));
+  app.post("/deadline-test", async (req, res) => {
+    const parsed = await readRequestBody(req, res, (incoming, _res, next) => {
+      // A test reader that never finishes the body, and ends when the client disconnects.
+      incoming.once("close", next);
+    }, { timeoutMs: 15 });
+    if (parsed) res.sendStatus(200);
+  });
   const server = app.listen(0, "127.0.0.1");
   try {
     await new Promise<void>((resolve, reject) => {
@@ -18107,6 +18127,53 @@ head("Competitors: who we lose to, and by how much");
     ok("a legacy attachment refers to the same exact URL", referencesUpload(stored, doc));
     ok("an unrelated file sharing the same URL prefix does not confer access",
       !referencesUpload(JSON.stringify([{ url: `${doc}.zip` }]), doc));
+
+    const post = (route: string, body: BodyInit, options: { signedIn?: boolean; json?: boolean; compressed?: boolean } = {}) => {
+      const headers: Record<string, string> = {};
+      if (options.signedIn) headers.cookie = "test-user=owner";
+      if (options.json) headers["Content-Type"] = "application/json";
+      if (options.compressed) headers["Content-Encoding"] = "gzip";
+      return fetch(`http://127.0.0.1:${port}${route}`, { method: "POST", headers, body });
+    };
+    const login = await post("/api/login", JSON.stringify({ username: "owner" }), { json: true });
+    eq("login accepts a small JSON body without a session", (await login.json()).username, "owner");
+    eq("a public JSON request is capped at the login limit",
+      (await post("/api/login", JSON.stringify({ username: "x".repeat(9 * 1024) }), { json: true })).status, 413);
+    eq("protected JSON requires a session before parsing",
+      (await post("/api/projects", '{"name":"project"}', { json: true })).status, 401);
+    const saved = await post("/api/projects", '{"name":"project"}', { json: true, signedIn: true });
+    eq("ordinary signed-in JSON still reaches its handler", (await saved.json()).name, "project");
+    eq("compressed JSON is refused at intake", (await post("/api/projects",
+      new Uint8Array(gzipSync('{"name":"project"}')), { json: true, signedIn: true, compressed: true })).status, 415);
+    const bulk = '{"rows":[{"companyName":"نمونه"}]}' + " ".repeat(8 * 1024 * 1024);
+    eq("the ordinary JSON limit does not apply to an allowed import",
+      (await post("/api/customers/import", bulk, { json: true, signedIn: true })).status, 200);
+    eq("the same body is too large for an ordinary form",
+      (await post("/api/projects", bulk, { json: true, signedIn: true })).status, 413);
+    eq("the body deadline returns a timeout", (await post("/deadline-test", "test input")).status, 408);
+
+    const uploadUrl = `/api/upload?folder=${basename(folder)}`;
+    const file = new FormData();
+    file.append("file", new Blob([new Uint8Array(MAX_UPLOAD_BYTES)]), "پیوست.bin");
+    const sample = new FormData();
+    sample.append("file", new Blob(["sample"]), "sample.txt");
+    eq("an unsigned upload is refused", (await post(uploadUrl, sample)).status, 401);
+    const upload = await post(uploadUrl, file, { signedIn: true });
+    eq("the exact advertised file limit is accepted", upload.status, 200);
+    const result = await upload.json() as { url?: string };
+    eq("the upload is written intact", (await stat(join(folder, basename(result.url ?? "missing")))).size, MAX_UPLOAD_BYTES);
+    const persianName = await fetchFile(result.url!, true, "HEAD");
+    ok("the original Persian name survives the streamed upload",
+      persianName.headers.get("content-disposition")?.includes(encodeURIComponent("پیوست.bin")));
+    file.append("file", new Blob(["another file"]), "another.txt");
+    eq("multipart intake accepts only one file per request", (await post(uploadUrl, file, { signedIn: true })).status, 400);
+
+    const takeSlot = createRequestSlots(1);
+    const release = takeSlot();
+    ok("a request can claim a free slot", !!release);
+    eq("simultaneous requests cannot exceed the configured slots", takeSlot(), null);
+    release?.();
+    ok("another request can claim the released slot", !!takeSlot());
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => { server.close(() => resolve()); });
