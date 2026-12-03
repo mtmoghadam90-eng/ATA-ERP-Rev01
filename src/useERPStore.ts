@@ -23,7 +23,6 @@ export const SEED_USERS: User[] = [
   {
     id: "user-1",
     username: "mohammad",
-    password: "123",
     fullName: "محمد توکل مقدم",
     role: "admin",
     isSystemAdmin: true,
@@ -46,7 +45,6 @@ export const SEED_USERS: User[] = [
   {
     id: "user-2",
     username: "antony",
-    password: "123",
     fullName: "آنتونی فیرو",
     role: "user",
     isSystemAdmin: false,
@@ -69,7 +67,6 @@ export const SEED_USERS: User[] = [
   {
     id: "user-3",
     username: "hosseini",
-    password: "123",
     fullName: "مهندس حسینی",
     role: "user",
     isSystemAdmin: false,
@@ -294,7 +291,7 @@ export function useERPStore() {
     login: async (
       username: string,
       password?: string,
-    ): Promise<{ success: boolean; mustChangePassword?: boolean; message?: string }> => {
+    ): Promise<{ success: boolean; message?: string }> => {
       try {
         const res = await fetch("/api/login", {
           method: "POST",
@@ -307,9 +304,8 @@ export function useERPStore() {
         if (res.ok && data.success && data.user) {
           // A new session invalidates any earlier "session lost" notice.
           resetSessionExpiredNotice();
-          if (data.mustChangePassword) return { success: true, mustChangePassword: true };
           adopt(data.user);
-          return { success: true, mustChangePassword: false };
+          return { success: true };
         }
         return {
           success: false,
@@ -319,11 +315,6 @@ export function useERPStore() {
         console.error("Login error", err);
         return { success: false, message: "خطا در برقراری ارتباط با سرور." };
       }
-    },
-
-    loginWithUser: (user: User) => {
-      resetSessionExpiredNotice();
-      adopt(user);
     },
 
     logout: () => {

@@ -14,7 +14,7 @@
  * validation, the Prisma layer and the SQL Server schema together. Nothing is
  * mocked.
  *
- *   npx tsx scripts/e2eScenario.ts --url http://localhost:3000 --user admin --password 123
+ *   npx tsx scripts/e2eScenario.ts --url http://localhost:3000 --user admin (set E2E_PASSWORD first)
  *
  * **It writes to whatever database the server is pointed at.** Everything it
  * creates is deleted again at the end, in reverse dependency order, and the
@@ -47,7 +47,7 @@ function parseArgs(argv: string[]): Options {
   return {
     url: get("url", process.env.E2E_URL ?? "http://localhost:3000").replace(/\/$/, ""),
     user: get("user", process.env.E2E_USER ?? "admin"),
-    password: get("password", process.env.E2E_PASSWORD ?? "123"),
+    password: get("password", process.env.E2E_PASSWORD ?? ""),
     keep: argv.includes("--keep"),
     skipMoney: argv.includes("--skip-money"),
   };
@@ -852,6 +852,11 @@ async function cleanUp(options: Options): Promise<void> {
 
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
+  if (!options.password) {
+    console.error("Set E2E_PASSWORD to the password for the test account.");
+    process.exitCode = 1;
+    return;
+  }
   log(`Scenario against ${options.url} as ${options.user}`);
   log(`Records are tagged ${tag} and deleted at the end${options.keep ? " (skipped: --keep)" : ""}.\n`);
 

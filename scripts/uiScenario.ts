@@ -2733,7 +2733,6 @@ async function renderLogin(reply: () => Promise<unknown>) {
   act(() => {
     lRoot.render(React.createElement(LoginView, {
       onLogin: async () => ({ success: false }),
-      onLoginSuccess: () => {},
     }));
   });
 

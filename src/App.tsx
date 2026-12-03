@@ -464,7 +464,6 @@ export default function App() {
           if (result.success) setSessionLost(false);
           return result;
         }}
-        onLoginSuccess={store.loginWithUser}
       />
     );
   }
