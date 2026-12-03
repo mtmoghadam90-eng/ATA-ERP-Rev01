@@ -23898,6 +23898,63 @@ head("Business adviser: the evidence behind every recommendation");
     settingsPanel.includes("advisorThresholds: { ...(assistant.advisorThresholds ?? {}), [f.key]: value }"));
 }
 
+head("Assistant: durations pair recorded dates on each project or document");
+{
+  const { processDurations, summarizeDatePairs } = await import("../src/server/services/assistant/processDurations");
+  const { assistantTools } = await import("../src/server/services/assistant/tools");
+  const { jalaliToDate } = await import("../src/server/dates");
+  const day = (n: number) => jalaliToDate(`1405/09/${String(n).padStart(2, "0")}`)!;
+  const user = { id: "assignee", permissions: { projects: false, proformas: false, purchaseOrders: false } };
+  const project = (code: string, opportunityDate: Date | null, creationDate: Date, sentDate: Date | null) => ({
+    code, opportunityDate, creationDate, winningDate: null,
+    proformas: [{ issueDate: creationDate, sentDate }],
+  });
+  const observed: Record<string, unknown>[] = [];
+  const db = { project: { findMany: async (args: Record<string, unknown>) => {
+    observed.push(args);
+    return [
+      project("FIRST", day(2), day(4), day(5)),
+      project("LEGACY", null, day(4), day(5)),
+      project("DRAFT", day(3), day(3), null),
+      project("REVERSED", day(7), day(7), day(6)),
+      project("EARLIER", day(1), day(1), day(10)),
+    ];
+  } } } as unknown as NonNullable<Parameters<typeof processDurations>[3]>;
+
+  const report = await processDurations({ measure: "request_to_proforma_sent", fromDate: "۱۴۰۵/۰۹/۰۲" }, user, "1405/09/12", db);
+  if (!("sampleCount" in report)) throw new Error(report.error);
+  eq("request to send: use opportunity before registration, with one fallback", report.registrationFallbackCount, 1);
+  eq("request to send: only in-range complete and ordered pairs count", report.sampleCount, 2);
+  eq("request to send: mean is computed from paired dates", report.averageDays, 2);
+  eq("request to send: even median averages both middle samples", report.medianDays, 2);
+  eq("request to send: an issue date cannot substitute for a missing send date", report.missingEndCount, 1);
+  eq("request to send: a send before receipt is excluded", report.invalidDatesCount, 1);
+  eq("request to send: longest sample cites its actual dates", report.longest?.[0]?.from, "1405/09/02");
+
+  const expectedScope = { AND: [
+    { ownerUserId: user.id },
+    { OR: [
+      { opportunityDate: { gte: day(2), lte: day(12) } },
+      { opportunityDate: null, creationDate: { gte: day(2), lte: day(12) } },
+    ] },
+  ] };
+  eq("request to send: project and start-date visibility are applied in the database", JSON.stringify(observed[0]?.where), JSON.stringify(expectedScope));
+  const projection = (observed[0]?.select as Record<string, unknown>)?.proformas;
+  eq("request to send: only the earliest recorded visible financial send is selected", JSON.stringify(projection), JSON.stringify({
+    where: { creatorUserId: user.id, proformaType: "FINANCIAL", sentDate: { not: null } },
+    orderBy: { sentDate: "asc" }, take: 1, select: { sentDate: true, issueDate: true },
+  }));
+
+  const sameDay = summarizeDatePairs([{ reference: "SAME", start: day(5), end: day(5) }], { from: null, to: day(12), today: day(12) });
+  eq("a same-day response is zero calendar days", sameDay.averageDays, 0);
+  const denied = await processDurations({ measure: "purchase_to_shipment" }, user, "1405/09/12", db);
+  ok("order duration is withheld without purchase permission", !!denied.error);
+  const tool = assistantTools().find(({ definition }) => definition.name === "process_durations");
+  ok("the registered tool advertises both request-to-send and issue-to-send", /request_to_proforma_sent/.test(tool?.definition.description ?? "") && /proforma_issue_to_sent/.test(tool?.definition.description ?? ""));
+  const prompt = readFileSync("src/utils/assistant.ts", "utf8");
+  ok("the exact dashboard question routes to the paired-date measure", prompt.includes("میانگین زمان دریافت درخواست تا ارسال پیش فاکتور چقدر بوده» یعنی request_to_proforma_sent"));
+}
+
 head("Code-splitting: a screen loads when it is opened, and a stale tab survives a deploy");
 {
   ok("never reloaded: a failed chunk reloads", shouldReloadForChunk(null, 1_000_000));
