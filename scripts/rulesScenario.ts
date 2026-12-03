@@ -18051,8 +18051,8 @@ head("Competitors: who we lose to, and by how much");
 {
   head("Uploads: authenticated downloads, safe content types, and the public brand image");
   const { realpath, mkdir, mkdtemp, writeFile, stat, rm } = await import("node:fs/promises");
+  const { request: httpRequest } = await import("node:http");
   const { basename, join } = await import("node:path");
-  const { gzipSync } = await import("node:zlib");
   const { default: express } = await import("express");
   const { registerUploadDownloads, registerUploadWrites, sendBrandLogo } = await import("../src/server/routes/uploads");
   const { createRequestSlots, registerJsonIntake, readRequestBody } = await import("../src/server/requestBodies");
@@ -18129,28 +18129,47 @@ head("Competitors: who we lose to, and by how much");
     ok("an unrelated file sharing the same URL prefix does not confer access",
       !referencesUpload(JSON.stringify([{ url: `${doc}.zip` }]), doc));
 
-    const post = (route: string, body: BodyInit, options: { signedIn?: boolean; json?: boolean; compressed?: boolean } = {}) => {
+    const post = (route: string, body: BodyInit, options: { signedIn?: boolean; json?: boolean } = {}) => {
       const headers: Record<string, string> = {};
       if (options.signedIn) headers.cookie = "test-user=owner";
       if (options.json) headers["Content-Type"] = "application/json";
-      if (options.compressed) headers["Content-Encoding"] = "gzip";
       return fetch(`http://127.0.0.1:${port}${route}`, { method: "POST", headers, body });
     };
+    const postHeaders = (
+      route: string, contentType: string, bytes: number, options: { signedIn?: boolean; encoding?: string } = {},
+    ) =>
+      new Promise<number | undefined>((resolve, reject) => {
+        const headers: Record<string, string | number> = { "Content-Type": contentType, "Content-Length": bytes };
+        if (options.signedIn) headers.cookie = "test-user=owner";
+        if (options.encoding) headers["Content-Encoding"] = options.encoding;
+        const request = httpRequest({ host: "127.0.0.1", port, path: route, method: "POST", headers, agent: false }, (response) => {
+          response.once("error", reject);
+          response.once("end", () => {
+            resolve(response.statusCode);
+            request.destroy();
+          });
+          response.resume();
+        });
+        request.once("error", reject);
+        request.setTimeout(5_000, () => request.destroy(new Error(`No early response from ${route}`)));
+        // Headers alone must be enough for a rejection at this point.
+        request.flushHeaders();
+      });
     const login = await post("/api/login", JSON.stringify({ username: "owner" }), { json: true });
     eq("login accepts a small JSON body without a session", (await login.json()).username, "owner");
     eq("a public JSON request is capped at the login limit",
       (await post("/api/login", JSON.stringify({ username: "x".repeat(9 * 1024) }), { json: true })).status, 413);
     eq("protected JSON requires a session before parsing",
-      (await post("/api/projects", '{"name":"project"}', { json: true })).status, 401);
+      await postHeaders("/api/projects", "application/json", 18), 401);
     const saved = await post("/api/projects", '{"name":"project"}', { json: true, signedIn: true });
     eq("ordinary signed-in JSON still reaches its handler", (await saved.json()).name, "project");
-    eq("compressed JSON is refused at intake", (await post("/api/projects",
-      new Uint8Array(gzipSync('{"name":"project"}')), { json: true, signedIn: true, compressed: true })).status, 415);
+    eq("compressed JSON is refused at intake",
+      await postHeaders("/api/projects", "application/json", 30, { signedIn: true, encoding: "gzip" }), 415);
     const bulk = '{"rows":[{"companyName":"نمونه"}]}' + " ".repeat(8 * 1024 * 1024);
     eq("the ordinary JSON limit does not apply to an allowed import",
       (await post("/api/customers/import", bulk, { json: true, signedIn: true })).status, 200);
     eq("the same body is too large for an ordinary form",
-      (await post("/api/projects", bulk, { json: true, signedIn: true })).status, 413);
+      await postHeaders("/api/projects", "application/json", Buffer.byteLength(bulk), { signedIn: true }), 413);
     eq("the body deadline returns a timeout", (await post("/deadline-test", "test input")).status, 408);
 
     const uploadUrl = `/api/upload?folder=${basename(folder)}`;
@@ -18159,7 +18178,7 @@ head("Competitors: who we lose to, and by how much");
     file.append("file", atLimit, "پیوست.bin");
     const sample = new FormData();
     sample.append("file", new Blob(["sample"]), "sample.txt");
-    eq("an unsigned upload is refused", (await post(uploadUrl, sample)).status, 401);
+    eq("an unsigned upload is refused", await postHeaders(uploadUrl, "multipart/form-data; boundary=test", 512), 401);
     const upload = await post(uploadUrl, file, { signedIn: true });
     eq("the exact advertised file limit is accepted", upload.status, 200);
     const result = await upload.json() as { url?: string };
