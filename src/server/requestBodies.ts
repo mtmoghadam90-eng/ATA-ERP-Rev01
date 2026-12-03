@@ -2,6 +2,8 @@ import express, { type Request, type Response, type RequestHandler } from "expre
 import type { AuthUser } from "./auth";
 
 const MiB = 1024 * 1024;
+const MAX_REJECTION_DRAIN_BYTES = 64 * 1024;
+const REJECTION_DRAIN_MS = 500;
 const PUBLIC_ACTIONS = new Set(["/api/login", "/api/change-password", "/api/logout"]);
 const LARGE_ACTIONS = new Set([
   "POST /api/customers/import",
@@ -27,12 +29,26 @@ export function createRequestSlots(capacity: number): () => (() => void) | null 
 
 export function refuseBody(req: Request, res: Response, status: number, error: string): void {
   if (res.headersSent || res.destroyed) return;
-  if (!req.complete) {
-    res.set("Connection", "close");
-    res.once("finish", () => { if (!req.complete) req.destroy(); });
-  }
+  if (!req.complete) res.set("Connection", "close");
   if (status === 429) res.set("Retry-After", "2");
   res.status(status).json({ success: false, error });
+}
+
+function discardSmallRejectedBody(req: Request): Promise<void> {
+  if (req.complete || req.destroyed) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      req.off("end", done);
+      req.off("close", done);
+      resolve();
+    };
+    const timer = setTimeout(done, REJECTION_DRAIN_MS);
+    timer.unref();
+    req.once("end", done);
+    req.once("close", done);
+    req.resume();
+  });
 }
 
 export async function authenticateBeforeBody(
@@ -118,7 +134,12 @@ export function registerJsonIntake(app: express.Express, authenticate: Authentic
     res.once("close", release);
     try {
       if (!isPublic && !await authenticateBeforeBody(req, res, authenticate)) return;
-      if (Number(req.headers["content-length"]) > tier.bytes) {
+      const length = Number(req.headers["content-length"]);
+      if (length > tier.bytes) {
+        // A small, already framed request can be discarded within a fixed
+        // budget. Closing while it is still arriving can reset the connection
+        // on Windows before the client receives the 413.
+        if (length <= MAX_REJECTION_DRAIN_BYTES) await discardSmallRejectedBody(req);
         refuseBody(req, res, 413, `حجم درخواست نباید بیشتر از ${tier.label} باشد.`);
         return;
       }
