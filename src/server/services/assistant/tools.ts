@@ -26,7 +26,8 @@ import { dashboardSummary } from "../dashboardService";
 import { productDemand } from "../demandService";
 import { summarizeProjectFinance } from "../projectFinance";
 import { businessHealthCheck, customerOpportunities, processBottlenecks } from "../advisorService";
-import { DURATION_MEASURES, processDurations, type DurationMeasure } from "./processDurations";
+import { DURATION_MEASURES, processDurations, type DurationMeasure, type DurationQuery } from "./processDurations";
+import { saveDurationReport } from "./durationReports";
 import { dateToJalali, jalaliToDate } from "../../dates";
 import type { ChatToolDefinition } from "./provider";
 
@@ -100,6 +101,51 @@ const object = (properties: Record<string, unknown>, required: string[] = []) =>
   required,
   additionalProperties: false,
 });
+
+export const durationTool = {
+  definition: {
+    name: "process_durations",
+    description:
+      "گزارش فاصلهٔ دو رویداد ثبت‌شده در یک پروژه یا سند. برای «میانگین زمان دریافت درخواست تا ارسال پیش‌فاکتور چقدر بوده»"
+      + " measure را request_to_proforma_sent بگذار. این گزارش از تاریخ فرصت تا اولین ارسال مالی هر پروژه محاسبه می‌شود."
+      + " شاخص‌های قابل‌محاسبه عبارت‌اند از "
+      + Object.entries(DURATION_MEASURES).map(([key, label]) => `${key} (${label})`).join("، "),
+    parameters: object({
+      measure: { type: "string", enum: Object.keys(DURATION_MEASURES) },
+      fromDate: { type: "string", description: "شروع بازهٔ تاریخ رویداد مبدأ، شمسی YYYY/MM/DD (اختیاری)" },
+      toDate: { type: "string", description: "پایان بازهٔ تاریخ رویداد مبدأ، شمسی YYYY/MM/DD (اختیاری؛ تا امروز)" },
+      projectCode: { type: "string", description: "کد ERP یک پروژه در صورت درخواست کاربر (اختیاری)" },
+      customerId: { type: "string", description: "شناسهٔ مشتری از search_customers در صورت درخواست کاربر (اختیاری)" },
+      excludeOutliers: { type: "boolean", description: "فقط وقتی کاربر خواست موارد پرت یا خارج از روال را کنار بگذارد و سقف مشخص نکرده است." },
+      maxDays: { type: "integer", minimum: 0, description: "سقف مدت روز فقط اگر کاربر عدد مشخصی گفته است؛ مدت بیشتر از سقف کنار گذاشته می‌شود." },
+      showRows: { type: "boolean", description: "اگر کاربر فهرست، جدول یا ریز رکوردها را خواسته است." },
+    }, ["measure"]),
+  },
+  run: async (args, ctx) => {
+    const measure = str(args.measure) as DurationMeasure;
+    if (!Object.hasOwn(DURATION_MEASURES, measure)) {
+      return { error: "شاخص زمانی انتخاب‌شده پشتیبانی نمی‌شود.", supportedMeasures: DURATION_MEASURES };
+    }
+    const adjustment = durationAdjustment(args);
+    if ('error' in adjustment) return adjustment;
+    const query = {
+      measure, fromDate: str(args.fromDate), toDate: str(args.toDate),
+      projectCode: str(args.projectCode), customerId: str(args.customerId), ...adjustment,
+    };
+    const data = await processDurations(query, ctx.user, ctx.todayJalali);
+    if ('error' in data) return data;
+    return { report: saveDurationReport(data, query, ctx.user, ctx.todayJalali, args.showRows === true) };
+  },
+} satisfies AssistantTool;
+
+export function durationAdjustment(args: Record<string, unknown>): Pick<DurationQuery, 'maxDays' | 'excludeOutliers'> | { error: string } {
+  const { maxDays, excludeOutliers } = args;
+  if ((maxDays !== undefined && (typeof maxDays !== 'number' || !Number.isSafeInteger(maxDays) || maxDays < 0))
+    || (excludeOutliers !== undefined && typeof excludeOutliers !== 'boolean')) {
+    return { error: "برای کنارگذاشتن زمان‌های طولانی، سقف را با عدد صحیح نامنفی برحسب روز مشخص کنید." } as const;
+  }
+  return { maxDays: maxDays as number | undefined, excludeOutliers: excludeOutliers === true };
+}
 
 /* --------------------------------- tools --------------------------------- */
 
@@ -279,34 +325,7 @@ export function assistantTools(): AssistantTool[] {
       },
     },
 
-    {
-      definition: {
-        name: "process_durations",
-        description:
-          "محاسبه‌ی میانگین، میانه و دامنه‌ی فاصله‌ی دو رویداد ثبت‌شده در یک پروژه یا سند."
-          + " برای «میانگین زمان دریافت درخواست تا ارسال پیش‌فاکتور چقدر بوده» measure را"
-          + " request_to_proforma_sent بگذار. این ابزار یک بار برای هر پروژه از تاریخ فرصت تا اولین ارسال مالی حساب می‌کند."
-          + " آمار دسته‌های فعالیت و گلوگاه‌ها برای این سؤال کاربرد ندارند. شاخص‌های قابل‌محاسبه عبارت‌اند از "
-          + Object.entries(DURATION_MEASURES).map(([key, label]) => `${key} (${label})`).join("، "),
-        parameters: object({
-          measure: { type: "string", enum: Object.keys(DURATION_MEASURES) },
-          fromDate: { type: "string", description: "شروع بازه‌ی تاریخ رویداد مبدأ، شمسی YYYY/MM/DD (اختیاری)" },
-          toDate: { type: "string", description: "پایان بازه‌ی تاریخ رویداد مبدأ، شمسی YYYY/MM/DD (اختیاری؛ تا امروز)" },
-          projectCode: { type: "string", description: "کد ERP یک پروژه در صورت درخواست کاربر (اختیاری)" },
-          customerId: { type: "string", description: "شناسه‌ی مشتری از search_customers در صورت درخواست کاربر (اختیاری)" },
-        }, ["measure"]),
-      },
-      run: async (args, ctx) => {
-        const measure = str(args.measure) as DurationMeasure;
-        if (!Object.hasOwn(DURATION_MEASURES, measure)) {
-          return { error: "شاخص زمانی انتخاب‌شده پشتیبانی نمی‌شود.", supportedMeasures: DURATION_MEASURES };
-        }
-        return processDurations({
-          measure, fromDate: str(args.fromDate), toDate: str(args.toDate),
-          projectCode: str(args.projectCode), customerId: str(args.customerId),
-        }, ctx.user, ctx.todayJalali);
-      },
-    },
+    durationTool,
 
     {
       definition: {

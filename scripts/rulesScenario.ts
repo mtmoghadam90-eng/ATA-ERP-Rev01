@@ -23901,7 +23901,9 @@ head("Business adviser: the evidence behind every recommendation");
 head("Assistant: durations pair recorded dates on each project or document");
 {
   const { processDurations, summarizeDatePairs } = await import("../src/server/services/assistant/processDurations");
-  const { assistantTools } = await import("../src/server/services/assistant/tools");
+  const { assistantTools, durationAdjustment } = await import("../src/server/services/assistant/tools");
+  const { durationReportPage, isDurationListFollowUp, saveDurationReport } = await import("../src/server/services/assistant/durationReports");
+  const { requestedReadTools, initialReadTools } = await import("../src/server/services/assistant/toolScope");
   const { jalaliToDate } = await import("../src/server/dates");
   const day = (n: number) => jalaliToDate(`1405/09/${String(n).padStart(2, "0")}`)!;
   const user = { id: "assignee", permissions: { projects: false, proformas: false, purchaseOrders: false } };
@@ -23927,15 +23929,20 @@ head("Assistant: durations pair recorded dates on each project or document");
     } },
   } as unknown as NonNullable<Parameters<typeof processDurations>[3]>;
 
-  const report = await processDurations({ measure: "request_to_proforma_sent", fromDate: "۱۴۰۵/۰۹/۰۲" }, user, "1405/09/12", db);
-  if (!("sampleCount" in report)) throw new Error(report.error);
+  const query = { measure: "request_to_proforma_sent", fromDate: "۱۴۰۵/۰۹/۰۲", maxDays: 2 } as const;
+  const data = await processDurations(query, user, "1405/09/12", db);
+  if ('error' in data) throw new Error(data.error);
+  const report = data.summary;
   eq("request to send: use opportunity before registration, with one fallback", report.registrationFallbackCount, 1);
   eq("request to send: only in-range complete and ordered pairs count", report.sampleCount, 2);
   eq("request to send: mean is computed from paired dates", report.averageDays, 2);
   eq("request to send: even median averages both middle samples", report.medianDays, 2);
   eq("request to send: an issue date cannot substitute for a missing send date", report.missingEndCount, 1);
   eq("request to send: a send before receipt is excluded", report.invalidDatesCount, 1);
-  eq("request to send: longest sample cites its actual dates", report.longest?.[0]?.from, "1405/09/02");
+  eq("request to send: first report row cites its actual dates", data.rows[0]?.from, "1405/09/02");
+  eq("requested limit: adjusted average is computed on the kept rows", report.adjustment?.averageDays, 1);
+  eq("requested limit: the long row is flagged and retained for review", data.rows[0]?.state, 'excluded');
+  eq("requested limit: incomplete dates are not treated as statistical exclusions", report.adjustment?.excludedCount, 1);
 
   const expectedScope = { AND: [
     { ownerUserId: user.id },
@@ -23952,19 +23959,77 @@ head("Assistant: durations pair recorded dates on each project or document");
   }));
 
   const issued = await processDurations({ measure: "proforma_issue_to_sent", customerId: "customer" }, user, "1405/09/12", db);
-  if (!("sampleCount" in issued)) throw new Error(issued.error);
-  eq("issue to send: measures the individual document", issued.averageDays, 5);
+  if ('error' in issued) throw new Error(issued.error);
+  eq("issue to send: measures the individual document", issued.summary.averageDays, 5);
   const quoteWhere = observed[1]?.where as Record<string, unknown>;
   ok("issue to send: customer filtering also works for standalone quotes", quoteWhere.customerId === "customer" && !quoteWhere.project);
 
   const sameDay = summarizeDatePairs([{ reference: "SAME", start: day(5), end: day(5) }], { from: null, to: day(12), today: day(12) });
   eq("a same-day response is zero calendar days", sameDay.averageDays, 0);
   const denied = await processDurations({ measure: "purchase_to_shipment" }, user, "1405/09/12", db);
-  ok("order duration is withheld without purchase permission", !!denied.error);
+  ok("order duration is withheld without purchase permission", 'error' in denied);
+
+  const sampleDays = [1, 1, 1, 2, 2, 2, 3, 10];
+  const samples = sampleDays.map((days, index) => ({ reference: `P${index}`, start: day(1), end: day(1 + days) }));
+  const range = { from: null, to: day(12), today: day(12) };
+  const adjusted = summarizeDatePairs(samples, range, { excludeOutliers: true });
+  eq("statistical exclusion: one-sided upper cutoff is reported", adjusted.adjustment?.maxDays, 4);
+  eq("statistical exclusion: the original mean is preserved", adjusted.averageDays, 2.8);
+  eq("statistical exclusion: the adjusted mean is calculated by ERP", adjusted.adjustment?.averageDays, 1.7);
+  eq("statistical exclusion: small samples require an explicit limit", summarizeDatePairs(samples.slice(0, 3), range, { excludeOutliers: true }).adjustment?.maxDays, null);
+  ok("tool: invalid duration limits cannot silently filter rows", 'error' in durationAdjustment({ maxDays: -1 }) && 'error' in durationAdjustment({ maxDays: '2' }));
+
+  const expanded = { ...data, rows: [...data.rows, ...Array.from({ length: 10 }, (_, n) => ({ ...data.rows[1], reference: `P${n}` }))] };
+  const saved = saveDurationReport(expanded, query, user, "1405/09/12");
+  const evaluate = async () => expanded;
+  const firstPage = await durationReportPage(saved.id, user, 'all', 1, evaluate);
+  const secondPage = await durationReportPage(saved.id, user, 'all', 2, evaluate);
+  ok("saved report: every row is available across pages", 'rows' in firstPage && 'rows' in secondPage && firstPage.rows.length + secondPage.rows.length === expanded.rows.length);
+  const included = await durationReportPage(saved.id, user, 'included', 1, evaluate);
+  ok("saved report: adjusted row view contains only included records", 'rows' in included && included.rows.every((row) => row.state === 'included'));
+  const rejected = await durationReportPage(saved.id, { id: 'other' }, 'all', 1, async () => { throw new Error('Other user opened report'); });
+  ok("saved report: a different account cannot read even when it knows the id", 'status' in rejected && rejected.status === 404);
+  const changed = await durationReportPage(saved.id, user, 'all', 1, async () => ({ ...expanded, rows: [] }));
+  ok("saved report: a changed or revoked record cannot silently change the original report", 'status' in changed && changed.status === 409);
+  ok("follow-up: recognise the user's list phrasing without a provider call", isDurationListFollowUp('لیست پروژه ها با زمانشون رو بده') && isDurationListFollowUp('لیستش رو بده؟') && !isDurationListFollowUp('لیست پروژه‌های باز مشتری را بده'));
+
+  const enabled = requestedReadTools(['finance']);
+  ok("tool routing: an approved request advertises just the selected capability", !!enabled?.includes('project_profit') && !enabled.includes('search_products'));
+  eq("tool routing: unknown data domains are rejected", requestedReadTools(['finance', 'toString']), null);
+  const allDomains = Object.keys((await import('../src/server/services/assistant/toolScope')).requestDataTool.parameters.properties as object);
+  eq("tool routing: only a typed domain request is accepted", JSON.stringify(allDomains), JSON.stringify(['domains']));
+  const declared = assistantTools().map(({ definition }) => definition.name).sort();
+  const covered = [...initialReadTools, ...requestedReadTools(['projects', 'sales', 'finance'])!, ...requestedReadTools(['inventory', 'purchasing'])!, ...requestedReadTools(['work', 'advice'])!].sort();
+  eq("tool routing: every previous data tool stays reachable", covered.join(','), declared.join(','));
   const tool = assistantTools().find(({ definition }) => definition.name === "process_durations");
   ok("the registered tool advertises both request-to-send and issue-to-send", /request_to_proforma_sent/.test(tool?.definition.description ?? "") && /proforma_issue_to_sent/.test(tool?.definition.description ?? ""));
   const prompt = readFileSync("src/utils/assistant.ts", "utf8");
   ok("the exact dashboard question routes to the paired-date measure", prompt.includes("میانگین زمان دریافت درخواست تا ارسال پیش فاکتور چقدر بوده» یعنی request_to_proforma_sent"));
+}
+
+head("Assistant: the model requests a data category, then reads the matching ERP tool");
+{
+  const { runAssistantTurn } = await import('../src/server/services/assistant/assistantService');
+  const { assistantTools } = await import('../src/server/services/assistant/tools');
+  const scopes: string[][] = [];
+  const fakeTools = assistantTools().map((tool) => tool.definition.name === 'project_profit' ? {
+    ...tool,
+    run: async (_args, context) => ({ totalProfitRial: context.user.id === 'analyst' ? 123 : null }),
+  } : tool);
+  const answer = await runAssistantTurn({
+    history: [{ role: 'user', content: 'سود پروژه چقدر بوده؟' }], user: { id: 'analyst' },
+    config: { ...DEFAULT_ASSISTANT_CONFIG, enabled: true }, apiKey: 'fixture-only',
+  }, fakeTools, async (request) => {
+    scopes.push(request.tools?.map((tool) => tool.name) ?? []);
+    const makeCall = (name: string, args: object) => ({ ok: true as const, toolCalls: [{ id: `step-${scopes.length}`, name, arguments: JSON.stringify(args) }] });
+    if (scopes.length === 1) return makeCall('request_erp_data', { domains: ['finance'] });
+    if (scopes.length === 2) return makeCall('project_profit', {});
+    const last = request.messages.at(-1);
+    return { ok: true, content: last?.role === 'tool' && last.content.includes('123') ? 'سود محاسبه شد.' : 'داده نرسید.' };
+  });
+  ok('initial round sends only the discovery and directly available reports', scopes[0]?.includes('request_erp_data') && !scopes[0].includes('project_profit'));
+  ok('second round exposes finance tools without unrelated catalogue tools', scopes[1]?.includes('project_profit') && !scopes[1].includes('search_products'));
+  eq('the final model turn receives the result returned by ERP', answer.reply, 'سود محاسبه شد.');
 }
 
 head("Code-splitting: a screen loads when it is opened, and a stale tab survives a deploy");

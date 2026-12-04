@@ -7,9 +7,12 @@ import {
   buildSystemPrompt, resolveAssistantConfig,
 } from "../../../utils/assistant";
 import { AssistantProposal } from "../../../utils/assistantActions";
-import { ChatMessage, chat } from "./provider";
-import { AssistantTool, assistantTools, toolDefinitions } from "./tools";
+import { ChatMessage, type ChatToolDefinition, chat } from "./provider";
+import { AssistantTool, assistantTools, durationAdjustment, durationTool, toolDefinitions } from "./tools";
 import { assistantActionsFor, prepareProposal } from "./actions";
+import type { AssistantDurationReport } from "../../../utils/assistantReports";
+import { isDurationListFollowUp, reopenDurationReport } from "./durationReports";
+import { initialReadTools, requestedReadTools, requestDataTool } from "./toolScope";
 
 /**
  * The assistant: configuration, credentials, and the loop that turns a question
@@ -90,6 +93,7 @@ export interface AssistantAnswer {
    * card from. Nothing in the database has changed because one of these exists.
    */
   proposals?: AssistantProposal[];
+  reports?: AssistantDurationReport[];
   usage?: { promptTokens: number; completionTokens: number };
 }
 
@@ -99,18 +103,13 @@ function serialiseResult(value: unknown): string {
   try {
     text = JSON.stringify(value ?? null);
   } catch {
-    text = String(value);
+    return JSON.stringify({ error: "نتیجهٔ این ابزار قابل ارسال نیست." });
   }
-  const LIMIT = 24_000;
-  if (text.length <= LIMIT) return text;
-  /*
-   * Truncated with a note rather than silently.
-   *
-   * A model handed a JSON string cut off mid-object will either fail to parse
-   * it or, worse, read the fragment as the whole answer and report a total that
-   * is missing half its rows.
-   */
-  return `${text.slice(0, LIMIT)}\n…[خروجی طولانی بود و بریده شد. با فیلتر دقیق‌تر یا صفحه‌بندی دوباره بپرس.]`;
+  if (text.length <= 24_000) return text;
+  return JSON.stringify({
+    error: "نتیجه بزرگ‌تر از ظرفیت این مرحله بود. با صفحهٔ کوچک‌تر یا فیلتر دقیق‌تر دوباره درخواست بده.",
+    truncated: true,
+  });
 }
 
 /** Tool arguments, or an empty object when the model produced nothing valid. */
@@ -123,18 +122,53 @@ function parseArgs(raw: string): Record<string, unknown> {
   }
 }
 
+const previousDurationTool: ChatToolDefinition = {
+  name: "reopen_duration_report",
+  description: "فهرست کامل یا اصلاح معیار حذف موارد پرت در همان آخرین گزارش مدت. بازه، پروژه و مشتری قبلی حفظ می‌شوند.",
+  parameters: {
+    type: "object",
+    properties: {
+      maxDays: { type: "integer", minimum: 0, description: "فقط اگر کاربر سقف جدید را به روز گفته است." },
+      excludeOutliers: { type: "boolean", description: "true برای حذف آماری به درخواست کاربر، false برای برداشتن فیلتر حذف." },
+    },
+    additionalProperties: false,
+  },
+};
+
+function modelDurationSummary(report: AssistantDurationReport) {
+  const { id: _id, showRows: _showRows, projects: _projects, ...summary } = report;
+  return { ...summary, displayedByErp: true };
+}
+
 export async function askAssistant(
   history: AssistantTurn[],
   user: AuthUser,
+  priorReportId?: string,
 ): Promise<AssistantAnswer> {
   const config = await loadAssistantConfig();
+  const last = history.at(-1);
+  if (config.enabled && priorReportId && last?.role === 'user' && isDurationListFollowUp(last.content)) {
+    const report = await reopenDurationReport(priorReportId, user);
+    return 'error' in report ? { ok: false, error: report.error } : { ok: true, reports: [report] };
+  }
   const apiKey = await loadApiKey();
 
   const unavailable = assistantUnavailableReason(config, !!apiKey);
   if (unavailable) return { ok: false, error: unavailable };
 
   const settings = await loadSettings() as { companyInfo?: { name?: string } } | undefined;
-  const tools = assistantTools();
+  return runAssistantTurn({ history, user, priorReportId, config, apiKey: apiKey!, companyName: settings?.companyInfo?.name });
+}
+
+export async function runAssistantTurn(input: {
+  history: AssistantTurn[];
+  user: AuthUser;
+  priorReportId?: string;
+  config: AssistantConfig;
+  apiKey: string;
+  companyName?: string;
+}, tools = assistantTools(), callModel = chat): Promise<AssistantAnswer> {
+  const { history, user, priorReportId, config, apiKey, companyName } = input;
   const byName = new Map<string, AssistantTool>(tools.map((t) => [t.definition.name, t]));
 
   /*
@@ -148,8 +182,11 @@ export async function askAssistant(
    */
   const actions = config.allowActions ? assistantActionsFor(user) : [];
   const actionByName = new Map(actions.map((a) => [a.definition.name, a]));
-  const definitions = [
-    ...toolDefinitions(tools),
+  const scoped = config.maxToolCalls >= 3;
+  const enabledReadTools = new Set(initialReadTools);
+  const fixedDefinitions = [
+    ...(scoped ? [requestDataTool] : []),
+    ...(priorReportId ? [previousDurationTool] : []),
     ...actions.map((a) => a.definition),
   ];
 
@@ -158,14 +195,16 @@ export async function askAssistant(
     {
       role: "system",
       content: buildSystemPrompt({
-        companyName: settings?.companyInfo?.name || "ابزار تامین آرشیا",
+        companyName: companyName || "ابزار تامین آرشیا",
         todayJalali,
         userName: user.fullName || user.username || "کاربر",
         canSeeCosts: canSeeCosts(user),
         actionsAllowed: config.allowActions,
         actions: actions.map((a) => ({ name: a.name, label: a.label })),
         extra: config.systemPrompt,
-      }),
+      })
+        + (scoped ? "\nاگر ابزار خواندن لازم هنوز در فهرست فعلی نیست، اول با request_erp_data فقط حوزه‌های لازم را فعال کن و بعد ابزار مربوط را صدا بزن." : "")
+        + (priorReportId ? "\nبرای فهرست یا تنظیم حذف دادهٔ پرت روی همان گزارش قبلی، reopen_duration_report را اجرا کن." : ""),
     },
     ...history.slice(-20).map((turn) => ({
       role: turn.role,
@@ -175,22 +214,26 @@ export async function askAssistant(
 
   const steps: { tool: string; arguments: string; ok: boolean }[] = [];
   const proposals: AssistantProposal[] = [];
+  const reports: AssistantDurationReport[] = [];
   let promptTokens = 0;
   let completionTokens = 0;
 
   for (let round = 0; round < config.maxToolCalls; round++) {
-    const result = await chat({
+    const offered = scoped ? tools.filter((tool) => enabledReadTools.has(tool.definition.name)) : tools;
+    const result = await callModel({
       baseUrl: config.baseUrl,
-      apiKey: apiKey!,
+      apiKey,
       model: config.model,
       messages,
-      tools: definitions,
+      tools: [...toolDefinitions(offered), ...fixedDefinitions],
       temperature: config.temperature,
       maxTokens: config.maxTokens,
       timeoutSeconds: config.timeoutSeconds,
     });
 
-    if (!result.ok) return { ok: false, error: result.error, steps };
+    if (!result.ok) return reports.length > 0
+      ? { ok: true, reports, steps, proposals }
+      : { ok: false, error: result.error, steps };
     promptTokens += result.usage?.promptTokens ?? 0;
     completionTokens += result.usage?.completionTokens ?? 0;
 
@@ -201,9 +244,10 @@ export async function askAssistant(
         reply: result.content?.trim()
           || (proposals.length > 0
             ? "پیشنهاد آماده است؛ خلاصه را ببینید و در صورت تایید ثبت کنید."
-            : "پاسخی تولید نشد."),
+            : reports.length > 0 ? undefined : "پاسخی تولید نشد."),
         steps,
         proposals,
+        reports,
         usage: { promptTokens, completionTokens },
       };
     }
@@ -236,12 +280,16 @@ export async function askAssistant(
       }
 
       const tool = byName.get(call.name);
-      if (!tool) {
+      const reopen = !!priorReportId && call.name === previousDurationTool.name;
+      const requestData = scoped && call.name === requestDataTool.name;
+      if ((!tool || !offered.includes(tool)) && !reopen && !requestData) {
         steps.push({ tool: call.name, arguments: call.arguments, ok: false });
         messages.push({
           role: "tool",
           tool_call_id: call.id,
-          content: JSON.stringify({ error: `ابزاری به نام ${call.name} وجود ندارد.` }),
+          content: JSON.stringify({ error: scoped
+            ? "این ابزار فعلاً فعال نیست. حوزهٔ لازم را با request_erp_data درخواست کن."
+            : "این ابزار در دسترس نیست." }),
         });
         continue;
       }
@@ -249,6 +297,7 @@ export async function askAssistant(
       let parsed: Record<string, unknown> = {};
       try {
         parsed = JSON.parse(call.arguments || "{}") as Record<string, unknown>;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error("Expected object");
       } catch {
         // Malformed arguments are the model's mistake to correct, not ours to
         // guess at — it gets told and tries again.
@@ -262,8 +311,36 @@ export async function askAssistant(
       }
 
       try {
-        const value = await tool.run(parsed, { user, todayJalali });
-        steps.push({ tool: call.name, arguments: call.arguments, ok: true });
+        let value: unknown;
+        if (requestData) {
+          const names = requestedReadTools(parsed.domains);
+          if (!names) value = { error: "یک تا سه حوزه از فهرست مجاز را مشخص کن." };
+          else {
+            for (const name of names) enabledReadTools.add(name);
+            value = { enabled: names, note: "حالا ابزار لازم را فراخوانی کن تا داده خوانده شود." };
+          }
+        } else if (reopen) {
+          const adjustment = durationAdjustment(parsed);
+          const report = 'error' in adjustment ? adjustment : await reopenDurationReport(
+            priorReportId!, user, parsed.maxDays !== undefined || parsed.excludeOutliers !== undefined ? adjustment : undefined,
+          );
+          if ('error' in report) value = report;
+          else {
+            reports.push(report);
+            value = modelDurationSummary(report);
+          }
+        } else if (tool === durationTool) {
+          const result = await durationTool.run(parsed, { user, todayJalali });
+          if (!('report' in result) || !result.report) value = result;
+          else {
+            reports.push(result.report);
+            value = modelDurationSummary(result.report);
+          }
+        } else {
+          value = await tool!.run(parsed, { user, todayJalali });
+        }
+        const ok = !(value && typeof value === 'object' && 'error' in value);
+        steps.push({ tool: call.name, arguments: call.arguments, ok });
         messages.push({
           role: "tool",
           tool_call_id: call.id,
@@ -282,13 +359,14 @@ export async function askAssistant(
           role: "tool",
           tool_call_id: call.id,
           content: JSON.stringify({
-            error: `اجرای ابزار با خطا مواجه شد: ${err instanceof Error ? err.message : String(err)}`,
+            error: "این داده در حال حاضر از ERP قابل دریافت نیست.",
           }),
         });
       }
     }
   }
 
+  if (reports.length) return { ok: true, reports, steps, proposals, usage: { promptTokens, completionTokens } };
   return {
     ok: false,
     error: `پاسخ در ${config.maxToolCalls} مرحله جمع نشد. سوال را کوچک‌تر بپرسید یا سقف مراحل را در تنظیمات بالا ببرید.`,
