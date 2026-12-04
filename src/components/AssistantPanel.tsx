@@ -4,6 +4,9 @@ import { ApiError } from '../api/client';
 import { dataChanged } from '../api/liveData';
 import { AssistantAnswer, AssistantProposal, AssistantStep, assistantApi } from '../api/assistant';
 import { actionResource } from '../utils/assistantActions';
+import type { AssistantDurationReport } from '../utils/assistantReports';
+import AssistantMarkdown from './AssistantMarkdown';
+import AssistantDurationReportCard from './AssistantDurationReport';
 
 /**
  * The assistant on the dashboard.
@@ -30,6 +33,7 @@ interface Turn {
   content: string;
   steps?: AssistantStep[];
   proposals?: AssistantProposal[];
+  reports?: AssistantDurationReport[];
   failed?: boolean;
 }
 
@@ -37,6 +41,7 @@ const SUGGESTIONS = [
   'روی پروژه‌های برنده امسال چقدر سود کرده‌ایم؟',
   'کدام پروژه‌ها بیشتر از ۱۰ روز است که هیچ فعالیتی رویشان ثبت نشده؟',
   'میانگین زمان انجام هر دسته‌بندی فعالیت چقدر است؟',
+  'میانگین زمان دریافت درخواست تا اولین ارسال پیش‌فاکتور چقدر بوده؟',
   'کدام کالاها موجودی‌شان به حداقل رسیده؟',
 ];
 
@@ -68,7 +73,7 @@ export const ADVISOR_PROMPTS: { label: string; text: string; fillOnly?: boolean 
   },
 ];
 
-export default function AssistantPanel() {
+export default function AssistantPanel({ canOpenProjects = false }: { canOpenProjects?: boolean }) {
   const [status, setStatus] = useState<{ enabled: boolean; configured: boolean } | null>(null);
   const [visible, setVisible] = useState(false);
   const [open, setOpen] = useState(true);
@@ -113,11 +118,13 @@ export default function AssistantPanel() {
     setBusy(true);
 
     try {
+      const previousReport = turns.at(-1)?.reports?.at(-1);
       const answer: AssistantAnswer = await assistantApi.ask(
-        history.map((t) => ({ role: t.role, content: t.content })),
+        history.map((t) => ({ role: t.role, content: t.content || (t.reports?.length ? 'گزارش زمانی در رابط نمایش داده شد.' : '') })),
+        previousReport?.id,
       );
       setTurns((prev) => [...prev, answer.ok
-        ? { role: 'assistant', content: answer.reply ?? '', steps: answer.steps, proposals: answer.proposals }
+        ? { role: 'assistant', content: answer.reply ?? '', steps: answer.steps, proposals: answer.proposals, reports: answer.reports }
         : { role: 'assistant', content: answer.error ?? 'پاسخی دریافت نشد.', steps: answer.steps, failed: true }]);
     } catch (err) {
       setTurns((prev) => [...prev, {
@@ -236,7 +243,9 @@ export default function AssistantPanel() {
                       className={turn.role === 'user' ? 'flex justify-start' : 'flex justify-end'}
                     >
                       <div
-                        className={`max-w-[85%] rounded-2xl px-3 py-2 text-xs leading-6 whitespace-pre-wrap ${
+                        className={`min-w-0 rounded-2xl px-3 py-2 text-xs leading-6 ${
+                          turn.role === 'assistant' && turn.reports?.length ? 'w-full' : 'max-w-full sm:max-w-[85%]'
+                        } ${
                           turn.role === 'user'
                             ? 'bg-slate-100 text-slate-800'
                             : turn.failed
@@ -244,7 +253,12 @@ export default function AssistantPanel() {
                               : 'bg-indigo-50/70 text-slate-800 border border-indigo-100'
                         }`}
                       >
-                        {turn.content}
+                        {!!turn.reports?.length && <div className="space-y-2">
+                          {turn.reports.map((report) => <AssistantDurationReportCard key={report.id} report={report} canOpenProjects={canOpenProjects} />)}
+                        </div>}
+                        {turn.content && (turn.role === 'assistant' && !turn.failed
+                          ? <div className={turn.reports?.length ? 'mt-2' : undefined}><AssistantMarkdown text={turn.content} /></div>
+                          : <p className="whitespace-pre-wrap break-words" dir="auto">{turn.content}</p>)}
 
                         {/* Which records the answer came from. */}
                         {!!turn.steps?.length && (
@@ -254,7 +268,7 @@ export default function AssistantPanel() {
                               onClick={() => setShowSteps(showSteps === index ? null : index)}
                               className="text-[10px] font-bold text-indigo-600 hover:text-indigo-800"
                             >
-                              {showSteps === index ? 'پنهان کردن منابع' : `منابع پاسخ (${turn.steps.length} مرحله)`}
+                              {showSteps === index ? 'بستن جزئیات' : `جزئیات پردازش (${turn.steps.length} مرحله)`}
                             </button>
                             {showSteps === index && (
                               <ul className="mt-1 space-y-0.5">

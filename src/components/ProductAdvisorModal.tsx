@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 import { ApiError } from '../api/client';
 import { AdvisorAnswer, SuggestedItem, assistantApi } from '../api/assistant';
+import AssistantMarkdown from './AssistantMarkdown';
 import { uploadFile } from '../imageUtils';
 import { formatMoney } from '../numUtils';
 
@@ -161,14 +162,16 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
           {turns.map((turn, turnIndex) => (
             <div key={turnIndex} className="space-y-2">
               <div className={turn.role === 'user' ? 'flex justify-start' : 'flex justify-end'}>
-                <div className={`max-w-[85%] rounded-2xl px-3 py-2 text-xs leading-6 whitespace-pre-wrap ${
+                <div className={`min-w-0 max-w-full sm:max-w-[85%] rounded-2xl px-3 py-2 text-xs leading-6 ${
                   turn.role === 'user'
                     ? 'bg-slate-100 text-slate-800'
                     : turn.failed
                       ? 'bg-rose-50 text-rose-700 border border-rose-100'
                       : 'bg-indigo-50/70 text-slate-800 border border-indigo-100'
                 }`}>
-                  {turn.content}
+                  {turn.role === 'assistant' && !turn.failed
+                    ? <AssistantMarkdown text={turn.content} />
+                    : <p className="whitespace-pre-wrap break-words" dir="auto">{turn.content}</p>}
                 </div>
               </div>
 

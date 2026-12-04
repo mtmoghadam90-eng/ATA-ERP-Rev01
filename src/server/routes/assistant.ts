@@ -12,6 +12,7 @@ import {
 import { getTodayShamsi } from "../../dateUtils";
 import { askAdvisor } from "../services/assistant/advisor";
 import { draftWorkflowRule } from "../services/assistant/workflowDraft";
+import { durationReportPage } from "../services/assistant/durationReports";
 
 /**
  * The dashboard assistant.
@@ -83,9 +84,10 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
     const user = await requireAssistant(req, res);
     if (!user) return;
     try {
-      const body = (req.body ?? {}) as { messages?: unknown };
+      const body = (req.body ?? {}) as { messages?: unknown; reportId?: unknown };
       const raw = Array.isArray(body.messages) ? body.messages : [];
-      const history = raw
+      const history = raw.slice(-20)
+        .filter((entry) => entry && typeof entry === 'object')
         .map((entry) => entry as { role?: unknown; content?: unknown })
         .filter((entry) => entry.role === "user" || entry.role === "assistant")
         .map((entry) => ({
@@ -99,9 +101,31 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
         return;
       }
 
-      res.json({ success: true, ...(await askAssistant(history, user)) });
+      const reportId = typeof body.reportId === 'string' && /^[a-f0-9-]{36}$/i.test(body.reportId) ? body.reportId : undefined;
+      res.json({ success: true, ...(await askAssistant(history, user, reportId)) });
     } catch (err) {
       sendError(res, err, "POST /api/assistant/chat");
+    }
+  });
+
+  app.get("/api/assistant/duration-reports/:id", async (req, res) => {
+    const user = await requireAssistant(req, res);
+    if (!user) return;
+    try {
+      const { view } = req.query;
+      const page = Number(req.query.page);
+      const result = await durationReportPage(
+        req.params.id, user, view === 'included' || view === 'excluded' || view === 'incomplete' ? view : 'all',
+        Number.isSafeInteger(page) && page > 0 ? page : 1,
+      );
+      res.setHeader('Cache-Control', 'private, no-store');
+      if ('error' in result) {
+        res.status(result.status).json({ success: false, error: result.error });
+        return;
+      }
+      res.json({ success: true, ...result });
+    } catch (err) {
+      sendError(res, err, "GET /api/assistant/duration-reports/:id");
     }
   });
 

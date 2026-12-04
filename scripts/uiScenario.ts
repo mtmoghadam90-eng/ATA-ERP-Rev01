@@ -918,6 +918,63 @@ head("Assistant: a proposed write waits for the button");
   g3.fetch = realFetch;
 }
 
+head("Assistant: rich formatting and a follow-up that opens the same ERP report");
+{
+  const realFetch = g.fetch;
+  const report = {
+    id: 'report-1', measured: 'زمان ارسال پیش‌فاکتور', unit: 'روز تقویمی', projects: true,
+    range: { from: '1405/09/01', to: '1405/09/11', basis: 'شروع' },
+    averageDays: 12, medianDays: 5, sampleCount: 2, scannedRecords: 3,
+    missingEndCount: 1, missingStartCount: 0, invalidDatesCount: 0, registrationFallbackCount: 0,
+    adjustment: { method: 'explicit', maxDays: 10, excludedCount: 1, sampleCount: 1, averageDays: 5 }, notes: [],
+  };
+  const requests: { reportId?: string; messages?: { content?: string }[] }[] = [];
+  const reads: URL[] = [];
+  const reply = '**خلاصه**\n\n| ستون | مقدار |\n| --- | --- |\n| پروژه | ATA-1 |\n\n<img src="/pixel" onerror="alert(1)">';
+  g.fetch = async (input: string, init?: RequestInit) => {
+    const url = new URL(input, 'http://localhost');
+    let response: object;
+    if (url.pathname === '/api/assistant/status') response = { allowed: true, enabled: true, configured: true };
+    else if (url.pathname === '/api/assistant/chat') {
+      const request = JSON.parse(String(init?.body));
+      requests.push(request);
+      response = { ok: true, reply: request.reportId ? undefined : reply, reports: [{ ...report, showRows: !!request.reportId }] };
+    } else {
+      reads.push(url);
+      response = { page: 1, pageSize: 10, total: 1, rows: [
+        { reference: 'ATA-1', from: '1405/09/01', to: '1405/09/06', days: 5, state: 'included', usedRegistrationDate: false },
+      ] };
+    }
+    return { ok: true, status: 200, json: async () => ({ success: true, ...response }) };
+  };
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const click = async (label: string) => {
+    const button = [...host.querySelectorAll('button')].find((item) => item.textContent?.trim() === label);
+    await act(async () => button?.click());
+  };
+  try {
+    await act(async () => root.render(React.createElement(AssistantPanel, { canOpenProjects: true })));
+    await click('میانگین زمان دریافت درخواست تا اولین ارسال پیش‌فاکتور چقدر بوده؟');
+    ok('assistant Markdown: real bold and table render while raw HTML is ignored',
+      host.querySelector('strong')?.textContent === 'خلاصه' && host.querySelector('table th')?.textContent === 'ستون' && !host.querySelector('img'));
+    ok('structural report: the two averages render from ERP fields', host.textContent!.includes('میانگین کل') && host.textContent!.includes('میانگین تعدیل‌شده'));
+    const textarea = host.querySelector('textarea');
+    if (textarea) act(() => handlers(textarea).onChange?.({ target: { value: 'لیستش رو بده' } }));
+    await click('بپرس');
+    ok('follow-up: the same report reference is sent along with the new question',
+      requests[1]?.reportId === report.id && requests[1]?.messages?.at(-1)?.content === 'لیستش رو بده');
+    ok('follow-up: adjusted list is fetched directly from ERP with the included view',
+      reads[0]?.pathname === '/api/assistant/duration-reports/report-1' && reads[0]?.searchParams.get('view') === 'included');
+    ok('follow-up: report rows include a real project link and end date',
+      host.querySelector('a[href="?view=projects&q=ATA-1"]')?.textContent === 'ATA-1' && host.textContent!.includes('1405/09/06'));
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    g.fetch = realFetch;
+  }
+}
+
 /*
  * The decimal that could not be typed.
  *

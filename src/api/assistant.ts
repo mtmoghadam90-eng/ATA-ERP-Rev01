@@ -1,6 +1,7 @@
 import { api } from "./client";
 import type { WorkflowRule } from "../types";
 import type { AssistantProposal } from "../utils/assistantActions";
+import type { AssistantDurationReport, DurationReportPage, DurationReportView } from "../utils/assistantReports";
 
 export type { AssistantProposal } from "../utils/assistantActions";
 
@@ -35,6 +36,7 @@ export interface AssistantAnswer {
   steps?: AssistantStep[];
   /** Writes the assistant has prepared. Nothing is stored until confirmed. */
   proposals?: AssistantProposal[];
+  reports?: AssistantDurationReport[];
   usage?: { promptTokens: number; completionTokens: number };
 }
 
@@ -113,8 +115,11 @@ export interface WorkflowDraftAnswer {
 export const assistantApi = {
   status: () => api.get<AssistantStatus>("/api/assistant/status"),
 
-  ask: (messages: { role: "user" | "assistant"; content: string }[]) =>
-    api.post<AssistantAnswer>("/api/assistant/chat", { messages }),
+  ask: (messages: { role: "user" | "assistant"; content: string }[], reportId?: string) =>
+    api.post<AssistantAnswer>("/api/assistant/chat", { messages, reportId }),
+
+  durationReportPage: (id: string, view: DurationReportView, page: number, signal?: AbortSignal) =>
+    api.get<DurationReportPage>(`/api/assistant/duration-reports/${encodeURIComponent(id)}`, { view, page }, signal),
 
   /*
    * Confirming sends an id and nothing else.

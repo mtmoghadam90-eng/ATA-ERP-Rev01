@@ -328,7 +328,7 @@ export default function DashboardView({
         panel asks the server whether it is allowed before it renders, so this
         is not a hidden-but-present control.
       */}
-      <AssistantPanel />
+      <AssistantPanel canOpenProjects={!!currentUser && (currentUser.isSystemAdmin || currentUser.permissions?.projects !== false)} />
 
       {/* 2. Top Metrics Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">

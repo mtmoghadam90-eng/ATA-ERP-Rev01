@@ -4,6 +4,7 @@ import { dateToJalali, jalaliToDate, normalizeJalali } from "../../dates";
 import { visibilityClause as projectVisibility } from "../projectService";
 import { visibilityClause as proformaVisibility } from "../proformaService";
 import { afterSalesIsOpen } from "../../../utils/moduleStatuses";
+import type { DurationReportRow, DurationReportSummary } from "../../../utils/assistantReports";
 
 export const DURATION_MEASURES = {
   request_to_proforma_sent: "از دریافت درخواست تا اولین ارسال پیش‌فاکتور مالی، یک نمونه برای هر پروژه",
@@ -24,16 +25,19 @@ export const DURATION_MEASURES = {
 
 export type DurationMeasure = keyof typeof DURATION_MEASURES;
 
-interface DurationQuery {
+export interface DurationQuery {
   measure: DurationMeasure;
   fromDate?: string;
   toDate?: string;
   projectCode?: string;
   customerId?: string;
+  excludeOutliers?: boolean;
+  maxDays?: number;
 }
 
 interface DatePair {
   reference: string;
+  name?: string;
   start: Date | null;
   end: Date | null;
   usedRegistrationDate?: boolean;
@@ -110,7 +114,7 @@ async function projectPairs(
     orderBy: [{ creationDate: "desc" }, { id: "asc" }],
     take: SCAN_LIMIT + 1,
     select: {
-      code: true, opportunityDate: true, creationDate: true, winningDate: true,
+      code: true, name: true, opportunityDate: true, creationDate: true, winningDate: true,
       // A revision cancelled after it was sent still records the original
       // response. A draft with no sent date cannot become a send via issueDate.
       proformas: quotation ? {
@@ -129,19 +133,20 @@ async function projectPairs(
     },
   });
   return rows.map((row) => {
+    const identity = { reference: row.code, name: row.name };
     const firstQuote = row.proformas?.[0]?.[quoteDate] ?? null;
     const firstDelivery = row.deliveries?.[0]?.actualDeliveryDate ?? null;
     if (measure === "proforma_sent_to_win") {
-      return { reference: row.code, start: firstQuote, end: row.winningDate };
+      return { ...identity, start: firstQuote, end: row.winningDate };
     }
     if (measure === "win_to_first_delivery") {
-      return { reference: row.code, start: row.winningDate, end: firstDelivery };
+      return { ...identity, start: row.winningDate, end: firstDelivery };
     }
     const end = measure === "request_to_win" ? row.winningDate
       : quotation ? firstQuote
       : inquiry ? row.inquiries?.[0]?.creationDate ?? null
       : firstDelivery;
-    return { reference: row.code, ...requestStart(row), end };
+    return { ...identity, ...requestStart(row), end };
   });
 }
 
@@ -196,43 +201,90 @@ async function otherPairs(
   }));
 }
 
-/** Compute all statistics from complete pairs. Calendar dates have day precision. */
-export function summarizeDatePairs(pairs: readonly DatePair[], range: DurationRange) {
+function mean(days: number[]): number | null {
+  return days.length ? Math.round((days.reduce((sum, day) => sum + day, 0) / days.length) * 10) / 10 : null;
+}
+
+function percentile(sorted: number[], fraction: number): number {
+  const index = (sorted.length - 1) * fraction;
+  const lower = Math.floor(index);
+  return sorted[lower] + (sorted[Math.ceil(index)] - sorted[lower]) * (index - lower);
+}
+
+/** Use the upper Tukey fence for explicitly requested statistical exclusions. */
+function appliedAdjustment(days: number[], query: Pick<DurationQuery, 'maxDays' | 'excludeOutliers'>) {
+  if (query.maxDays !== undefined) return { method: 'explicit' as const, maxDays: query.maxDays };
+  if (!query.excludeOutliers) return null;
+  if (days.length < 8) return { method: 'iqr' as const, maxDays: null };
+  const q1 = percentile(days, .25);
+  const q3 = percentile(days, .75);
+  // Durations are integer days, so flooring yields the exact inclusive cutoff.
+  return { method: 'iqr' as const, maxDays: Math.floor(q3 + 1.5 * (q3 - q1)) };
+}
+
+export function adjustDurationRows(rows: DurationReportRow[], query: Pick<DurationQuery, 'maxDays' | 'excludeOutliers'>) {
+  const days = rows.flatMap((row) => row.days === null ? [] : [row.days]).reverse();
+  const rule = appliedAdjustment(days, query);
+  const maxDays = rule?.maxDays;
+  const kept = maxDays == null ? days : days.filter((day) => day <= maxDays);
+  return {
+    days,
+    rows: rows.map((row): DurationReportRow => row.days === null ? row : {
+      ...row, state: maxDays != null && row.days > maxDays ? 'excluded' : 'included',
+    }),
+    adjustment: rule ? { ...rule, excludedCount: days.length - kept.length, sampleCount: kept.length,
+      averageDays: maxDays == null ? null : mean(kept) } : null,
+  };
+}
+
+/** Compute both the summary and the rows it was derived from. */
+export function summarizeDatePairs(
+  pairs: readonly DatePair[], range: DurationRange, query: Pick<DurationQuery, 'maxDays' | 'excludeOutliers'> = {},
+) {
   let missingStartCount = 0;
   let missingEndCount = 0;
   let invalidDatesCount = 0;
   let registrationFallbackCount = 0;
-  const samples: { reference: string; start: Date; end: Date; days: number }[] = [];
+  const rows: DurationReportRow[] = [];
   for (const pair of pairs) {
-    if (!pair.start) { missingStartCount++; continue; }
-    if (pair.start > range.to || (range.from && pair.start < range.from)) continue;
-    if (!pair.end) { missingEndCount++; continue; }
-    if (pair.end < pair.start || pair.end > range.today) { invalidDatesCount++; continue; }
-    if (pair.usedRegistrationDate) registrationFallbackCount++;
-    samples.push({
-      reference: pair.reference, start: pair.start, end: pair.end,
-      days: (pair.end.getTime() - pair.start.getTime()) / DAY_MS,
-    });
+    if (pair.start && (pair.start > range.to || (range.from && pair.start < range.from))) continue;
+    const row: DurationReportRow = {
+      reference: pair.reference, name: pair.name, from: dateToJalali(pair.start), to: dateToJalali(pair.end),
+      days: null, state: 'included', usedRegistrationDate: !!pair.usedRegistrationDate,
+    };
+    if (!pair.start) {
+      missingStartCount++;
+      row.state = 'missing_start';
+    } else if (!pair.end) {
+      missingEndCount++;
+      row.state = 'missing_end';
+    } else if (pair.end < pair.start || pair.end > range.today) {
+      invalidDatesCount++;
+      row.state = 'invalid_dates';
+    } else {
+      if (pair.usedRegistrationDate) registrationFallbackCount++;
+      row.days = (pair.end.getTime() - pair.start.getTime()) / DAY_MS;
+    }
+    rows.push(row);
   }
-  samples.sort((a, b) => a.days - b.days);
-  const n = samples.length;
-  const midpoint = Math.floor(n / 2);
+  rows.sort((a, b) => (b.days ?? -1) - (a.days ?? -1));
+  const adjusted = adjustDurationRows(rows, query);
+  const { days } = adjusted;
   return {
-    sampleCount: n, missingStartCount, missingEndCount, invalidDatesCount, registrationFallbackCount,
-    averageDays: n ? Math.round((samples.reduce((sum, row) => sum + row.days, 0) / n) * 10) / 10 : null,
-    medianDays: n ? (samples[midpoint].days + samples[Math.floor((n - 1) / 2)].days) / 2 : null,
-    minDays: samples[0]?.days ?? null,
-    maxDays: samples.at(-1)?.days ?? null,
-    longest: samples.slice(-3).reverse().map(({ reference, start, end, days }) => ({
-      reference, from: dateToJalali(start), to: dateToJalali(end), days,
-    })),
+    sampleCount: days.length, missingStartCount, missingEndCount, invalidDatesCount, registrationFallbackCount,
+    averageDays: mean(days), medianDays: days.length ? percentile(days, .5) : null,
+    minDays: days[0] ?? null, maxDays: days.at(-1) ?? null,
+    adjustment: adjusted.adjustment, rows: adjusted.rows,
   };
 }
 
 export async function processDurations(
   query: DurationQuery, user: AuthUser, todayJalali: string, database?: ReturnType<typeof getDb>,
-) {
+): Promise<{ error: string } | { summary: DurationReportSummary; rows: DurationReportRow[]; projects: boolean }> {
   const { measure } = query;
+  if (query.maxDays !== undefined && (!Number.isSafeInteger(query.maxDays) || query.maxDays < 0)) {
+    return { error: "سقف مدت باید یک عدد صحیح نامنفی برحسب روز باشد." };
+  }
   const today = jalaliToDate(todayJalali)!;
   const from = query.fromDate ? jalaliToDate(query.fromDate) : null;
   const to = query.toDate ? jalaliToDate(query.toDate) : today;
@@ -257,18 +309,18 @@ export async function processDurations(
   const rows = isProjectMeasure(measure)
     ? await projectPairs({ ...query, measure }, user, range, db) : await otherPairs(query, user, range, db);
   const truncated = rows.length > SCAN_LIMIT;
+  const { rows: reportRows, ...stats } = summarizeDatePairs(rows.slice(0, SCAN_LIMIT), range, query);
   return {
-    measured: DURATION_MEASURES[measure],
-    unit: "روز تقویمی",
-    range: { from: dateToJalali(from), to: dateToJalali(to), basis: "تاریخ رویداد آغاز" },
-    projectCode: query.projectCode ?? null,
-    scannedRecords: Math.min(rows.length, SCAN_LIMIT),
-    truncated,
-    ...summarizeDatePairs(rows.slice(0, SCAN_LIMIT), range),
-    notes: [
-      "فقط تاریخ‌های ثبت‌شده و مدارک در دسترس کاربر. زمان دقیق تماس یا ساعت ارسال در این داده‌ها موجود نیست.",
-      ...(measure.startsWith("request_to_") ? ["مبدأ، تاریخ ایجاد فرصت در CRM است؛ اگر خالی باشد، تاریخ ثبت پروژه استفاده شده و تعداد آن جدا گزارش می‌شود."] : []),
-      ...(truncated ? ["سقف خواندن رکوردها رسید و آمار کامل نیست."] : []),
-    ],
+    rows: reportRows, projects: isProjectMeasure(measure),
+    summary: {
+      measured: DURATION_MEASURES[measure], unit: "روز تقویمی",
+      range: { from: dateToJalali(from), to: dateToJalali(to), basis: "تاریخ رویداد آغاز" },
+      projectCode: query.projectCode ?? null,
+      scannedRecords: Math.min(rows.length, SCAN_LIMIT), truncated, ...stats,
+      notes: [
+        ...(measure.startsWith("request_to_") ? ["مبدأ تاریخ ایجاد فرصت در CRM است. برای پروژه‌های فاقد آن، تاریخ ثبت پروژه استفاده شده است."] : []),
+        ...(truncated ? ["تعداد رکوردها از سقف بررسی بیشتر است و آمار بخشی از بازه را پوشش می‌دهد."] : []),
+      ],
+    },
   };
 }
