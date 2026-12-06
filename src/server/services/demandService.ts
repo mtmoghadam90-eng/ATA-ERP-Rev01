@@ -47,6 +47,8 @@ export interface DemandQuery {
   category?: string | null;
   /** Free text against the line's own words and the catalogue name. */
   search?: string | null;
+  rankBy?: "requests" | "lines" | "quantity" | "parties";
+  order?: "highest" | "lowest";
   limit: number;
 }
 
@@ -111,6 +113,11 @@ export async function productDemand(
     : lines.rows;
 
   const rows = foldDemand(kept, query.grouping, WORDS);
+  if (query.rankBy || query.order === "lowest") {
+    const field = query.rankBy ?? "requests";
+    const direction = query.order === "lowest" ? 1 : -1;
+    rows.sort((a, b) => direction * (a[field] - b[field]) || a.label.localeCompare(b.label, "fa"));
+  }
   const documents = new Set(kept.map((line) => line.documentId)).size;
 
   return {

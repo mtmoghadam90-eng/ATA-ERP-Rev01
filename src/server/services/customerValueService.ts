@@ -209,9 +209,11 @@ export async function buildCostLookup(
     sales.flatMap((s) => s.items.map((i) => i.productId).filter((id): id is string => !!id)),
   )];
 
-  if (itemIds.length > 0) {
+  // SQL Server accepts at most 2,100 parameters in one statement.
+  const batchSize = 500;
+  for (let offset = 0; offset < itemIds.length; offset += batchSize) {
     const poLines = await db.purchaseOrderItem.findMany({
-      where: { proformaItemId: { in: itemIds } },
+      where: { proformaItemId: { in: itemIds.slice(offset, offset + batchSize) } },
       select: {
         proformaItemId: true, totalPriceForeign: true,
         purchaseOrder: {
@@ -237,9 +239,9 @@ export async function buildCostLookup(
     }
   }
 
-  if (productIds.length > 0) {
+  for (let offset = 0; offset < productIds.length; offset += batchSize) {
     const products = await db.product.findMany({
-      where: { id: { in: productIds } },
+      where: { id: { in: productIds.slice(offset, offset + batchSize) } },
       select: {
         id: true, priceCalc: true,
         variants: { select: { id: true, priceCalc: true } },

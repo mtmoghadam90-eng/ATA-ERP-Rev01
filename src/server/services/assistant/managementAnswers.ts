@@ -1,0 +1,179 @@
+import { DEMAND_GROUPING_LABELS } from "../../../utils/demandAnalysis";
+import type { DemandReport } from "../demandService";
+import type { projectLossReport } from "../projectLossReport";
+import type { followUpSummary } from "../followUpService";
+import { MANAGEMENT_METRICS, type MetricReport, type MetricRow } from "./managementMetrics";
+import type { ChatToolDefinition } from "./provider";
+
+const number = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 2 });
+const n = (value: number) => number.format(value);
+const text = (value: string) => value.replace(/\s+/g, " ").replace(/[\\`*_\[\]<>|~&]/g, "\\$&");
+const period = (from: string | null, to: string | null) =>
+  from && to ? `از ${from} تا ${to}` : from ? `از ${from} به بعد` : to ? `تا ${to}` : "همهٔ تاریخ‌ها";
+
+function table(columns: string[], rows: (string | number)[][]) {
+  return [
+    `| ${columns.map(text).join(" | ")} |`,
+    `| ${columns.map(() => "---").join(" | ")} |`,
+    ...rows.map((row) => `| ${row.map((cell) => typeof cell === "number" ? n(cell) : text(cell)).join(" | ")} |`),
+  ].join("\n");
+}
+
+const recordLists: Record<string, { label: string; fields: string[] }> = {
+  search_projects: { label: "پروژه‌ها", fields: ["code", "name", "status"] },
+  search_customers: { label: "مشتریان", fields: ["code", "companyName", "firstName", "lastName"] },
+  search_proformas: { label: "پیش‌فاکتورها", fields: ["proformaNumber", "issueDateJalali", "outcomeStatus", "status"] },
+  search_products: { label: "کالاها", fields: ["code", "displayName"] },
+  search_purchase_orders: { label: "سفارش‌های خرید", fields: ["orderNumber", "status", "orderDateJalali"] },
+  search_transactions: { label: "دریافت‌ها و پرداخت‌ها", fields: ["transactionNumber", "type", "dateJalali", "description"] },
+  search_tasks: { label: "وظایف", fields: ["title", "status", "assignedToName"] },
+  search_referrals: { label: "ارجاع‌ها", fields: ["title", "status", "assignedToName"] },
+  sales_follow_up_queue: { label: "صف پیگیری فروش", fields: ["proformaNumber", "customerName", "health"] },
+};
+
+export function formatRecordPage(tool: string, value: unknown): string | null {
+  if (!value || typeof value !== "object" || !("rows" in value) || !Array.isArray(value.rows)
+    || !("total" in value) || typeof value.total !== "number" || !Object.hasOwn(recordLists, tool)) return null;
+  const { label, fields } = recordLists[tool];
+  const rows = value.rows.slice(0, 10).map((row: Record<string, unknown>) =>
+    [...new Set(fields.map((field) => row?.[field]).filter((cell): cell is string => typeof cell === "string" && !!cell.trim()))]
+      .map((cell) => text(cell.slice(0, 160))).join(" · "),
+  ).filter(Boolean);
+  return [
+    `**نتایج جست‌وجوی ${label}**`,
+    value.total ? `${n(value.total)} رکورد با فیلتر جست‌وجو مطابقت دارد.` : "رکوردی مطابق جست‌وجو پیدا نشد.",
+    rows.length ? rows.map((row) => `- ${row}`).join("\n") : "",
+    value.total > rows.length ? `${n(rows.length)} نتیجه از صفحهٔ دریافت‌شده نمایش داده شد.` : "",
+  ].filter(Boolean).join("\n\n");
+}
+
+export function formatMetricReport(report: MetricReport, args: Record<string, unknown>): string {
+  const def = MANAGEMENT_METRICS[report.metric];
+  const value = (amount: number | null, delta = false) => {
+    if (amount === null) return "قابل محاسبه نیست";
+    const suffix = def.unit === "percent" ? delta ? " واحد درصد" : "٪" : def.unit === "rial" ? " ریال" : "";
+    return n(amount) + suffix;
+  };
+  const show = (row: MetricRow) => [row.label, value(row.value), row.sample, row.gap ?? "—"];
+  const scope = `مبنای محاسبه، ${def.basis} است. بازهٔ گزارش ${period(report.period.from, report.period.to)} است.`
+    + (report.customer ? ` گزارش به مشتری «${text(report.customer)}» محدود است.` : "");
+  const ranked = [...report.rows].sort((a, b) => {
+    if (report.groupBy === "month" || report.groupBy === "status") return a.label.localeCompare(b.label, "fa");
+    if (a.value === null) return b.value === null ? a.label.localeCompare(b.label, "fa") : 1;
+    if (b.value === null) return -1;
+    return (args.order === "lowest" ? a.value - b.value : b.value - a.value) || a.label.localeCompare(b.label, "fa");
+  });
+  const limit = typeof args.limit === "number" ? args.limit : 10;
+  const displayed = ranked.slice(0, limit);
+  const rows = report.comparison ? [
+    { ...report.total, label: period(report.period.from, report.period.to) },
+    { ...report.comparison.total, label: period(report.comparison.period.from, report.comparison.period.to) },
+  ] : [report.total, ...displayed];
+  return [
+    `**${def.label}**`,
+    scope,
+    table(["بازه یا گروه", "مقدار", "تعداد در مبنا", "دادهٔ ناقص"], rows.map(show)),
+    report.comparison ? (report.comparison.difference === null ? "تفاوت دو دوره از داده‌های موجود قابل محاسبه نیست."
+      : `تفاوت دورهٔ اول با دورهٔ دوم **${value(report.comparison.difference, true)}** است.`) : "",
+    report.comparison?.relativePercent != null ? `درصد تغییر نسبت به دورهٔ دوم **${n(report.comparison.relativePercent)}٪** است.` : "",
+    ranked.length > displayed.length ? `${n(displayed.length)} گروه از ${n(ranked.length)} گروه نمایش داده شد. ردیف کل شامل همهٔ گروه‌هاست.` : "",
+    report.total.gap ? "مقادیر مالی بر اساس بخش قابل محاسبهٔ داده‌ها هستند." : "",
+    report.groupBy === "channel" ? "کانال از مقدار ثبت‌شده در پروندهٔ پروژه خوانده شده است. مقادیر پیش‌فرض ثبت‌شده هم شمرده می‌شوند." : "",
+  ].filter(Boolean).join("\n\n");
+}
+
+type LossReasons = Exclude<Awaited<ReturnType<typeof projectLossReport>>, { error: string }> & {
+  distinctReasons: number;
+  customer?: string;
+};
+
+export function formatLossReasons(report: LossReasons): string {
+  const scope = `بازهٔ گزارش ${period(report.from, report.to)} است.` +
+    (report.customer ? ` گزارش به مشتری «${text(report.customer)}» محدود است.` : "");
+  if (!report.totalProjects) return `در این گزارش پروژه‌ای با وضعیت «باخته» وجود ندارد. ${scope}`;
+  const leader = report.reasons[0];
+  if (!leader) return `برای هیچ‌یک از **${n(report.totalProjects)} پروژهٔ باخته** دلیلی در گزارش پیدا نشد. ${scope}`;
+  const headline = report.reasons[1]?.count === leader.count
+    ? `چند دلیل با **${n(leader.count)} پروژه** در رتبهٔ اول مشترک‌اند.`
+    : `پرتکرارترین دلیل باخت **«${text(leader.reason)}»** بوده، با **${n(leader.count)} پروژه** (${n(leader.share)}٪).`;
+  return [
+    headline,
+    `گزارش **${n(report.totalProjects)} پروژهٔ باخته** را در بر می‌گیرد. ${scope}`,
+    table(["دلیل باخت", "تعداد پروژه", "سهم از کل"], report.reasons.map((row) => [row.reason, row.count, `${n(row.share)}٪`])),
+    report.missingReasons ? `برای **${n(report.missingReasons)} پروژه** دلیلی در گزارش پیدا نشد.` : "",
+    report.distinctReasons > report.reasons.length
+      ? `جدول ${n(report.reasons.length)} دلیل اول از ${n(report.distinctReasons)} دلیل ثبت‌شده را نشان می‌دهد.` : "",
+  ].filter(Boolean).join("\n\n");
+}
+
+export function formatDemand(report: DemandReport, args: Record<string, unknown>): string {
+  if (report.truncated) return "حجم دادهٔ تقاضا از ظرفیت پردازش گزارش بیشتر بود. برای رتبه‌بندی معتبر، بازه یا دسته‌بندی را دقیق‌تر مشخص کنید.";
+  const criteria = args.rankBy === "quantity" ? "تعداد واحد" : args.rankBy === "lines" ? "تعداد ردیف"
+    : args.rankBy === "parties" ? "تعداد مشتری یا تأمین‌کننده" : "تعداد سند";
+  return [
+    "**تقاضای کالا**",
+    text(report.measured),
+    `جدول از ${args.order === "lowest" ? "کمترین" : "بیشترین"} ${criteria} مرتب شده است.`,
+    report.rows.length ? table(
+      [DEMAND_GROUPING_LABELS[report.grouping], "تعداد سند", "تعداد ردیف", "تعداد واحد", "تعداد مشتری یا تأمین‌کننده"],
+      report.rows.map((row) => [row.label, row.requests, row.lines, row.quantity, row.parties]),
+    ) : "رکوردی مطابق این محدوده پیدا نشد.",
+    `گزارش از ${n(report.totals.documents)} سند تهیه شده و ${n(report.rows.length)} گروه از ${n(report.totals.groups)} گروه را نشان می‌دهد.`,
+  ].join("\n\n");
+}
+
+export function formatActivityTime(report: {
+  range: { from: string | null; to: string };
+  stagesInRange: number;
+  completedStagesMeasured: number;
+  overallAverageDays: number | null;
+  byCategory: { category: string; completedCount: number; averageDays: number; medianDays: number }[];
+  note: string;
+}): string {
+  const rows = report.byCategory.slice(0, 20);
+  return [
+    "**زمان انجام دسته‌بندی‌های فعالیت**",
+    `تاریخ شروع مراحل در بازهٔ ${period(report.range.from, report.range.to)} بررسی شد. ${report.note}`,
+    `زمان ${n(report.completedStagesMeasured)} مرحله از ${n(report.stagesInRange)} مرحله قابل محاسبه بود.`,
+    report.overallAverageDays === null ? "در این بازه میانگین قابل محاسبه نیست." : `میانگین کل **${n(report.overallAverageDays)} روز** است.`,
+    rows.length ? table(["دسته‌بندی", "تعداد", "میانگین (روز)", "میانه (روز)"], rows.map((row) =>
+      [row.category, row.completedCount, row.averageDays, row.medianDays])) : "",
+    report.byCategory.length > rows.length ? `${n(rows.length)} دسته‌بندی از ${n(report.byCategory.length)} دسته‌بندی نمایش داده شد.` : "",
+  ].filter(Boolean).join("\n\n");
+}
+
+export function formatFollowUpSummary(report: Awaited<ReturnType<typeof followUpSummary>> & { asOf: string }): string {
+  return [
+    "**وضعیت فعلی پیگیری فروش**",
+    `ثبت‌شده تا ${report.asOf}. تعداد کارهای پیگیری جدا از تعداد پیش‌فاکتورهاست.`,
+    table(["شاخص", "تعداد"], [
+      ["پیش‌فاکتورهای در حال پیگیری", report.openTotal],
+      ["پیش‌فاکتورهای بدون اقدام بعدی", report.openWithoutNextAction],
+      ["پیش‌فاکتورهای باز قدیمی‌تر از دو هفته", report.olderThan14Days],
+      ["پیش‌فاکتورهای موکول‌شده", report.deferred],
+      ["پیش‌فاکتورهای بی‌پاسخ", report.noResponse],
+      ["کارهای پیگیری سررسید امروز", report.dueToday],
+      ["کارهای پیگیری عقب‌افتاده", report.overdue],
+    ]),
+  ].join("\n\n");
+}
+
+/** Validate the report schema before a badly interpreted filter reaches ERP. */
+export function reportArgsError(def: ChatToolDefinition, args: Record<string, unknown>): string | null {
+  type Field = { type?: string; enum?: unknown[]; minimum?: number; maximum?: number };
+  const fields = def.parameters.properties as Record<string, Field>;
+  const required = def.parameters.required as string[];
+  for (const key of required) {
+    if (!Object.hasOwn(args, key)) return `پارامتر ${key} برای این گزارش لازم است.`;
+  }
+  for (const [key, value] of Object.entries(args)) {
+    if (!Object.hasOwn(fields, key)) return "یکی از فیلترهای درخواست‌شده در این گزارش پشتیبانی نمی‌شود.";
+    const { type, enum: allowed, minimum, maximum } = fields[key];
+    const valid = type === "integer" || type === "number"
+      ? typeof value === "number" && Number.isFinite(value) && (type !== "integer" || Number.isSafeInteger(value)) &&
+        (minimum === undefined || value >= minimum) && (maximum === undefined || value <= maximum)
+      : typeof value === type && (typeof value !== "string" || !!value.trim());
+    if (!valid || (allowed && !allowed.includes(value))) return `مقدار پارامتر ${key} برای این گزارش معتبر نیست.`;
+  }
+  return null;
+}
