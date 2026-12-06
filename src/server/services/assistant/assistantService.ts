@@ -8,11 +8,12 @@ import {
 } from "../../../utils/assistant";
 import { AssistantProposal } from "../../../utils/assistantActions";
 import { ChatMessage, type ChatToolDefinition, chat } from "./provider";
-import { AssistantTool, assistantTools, durationAdjustment, durationTool, toolDefinitions } from "./tools";
+import { AssistantTool, assistantTools, durationAdjustment, durationTool, projectLossReasonsTool, toolDefinitions } from "./tools";
 import { assistantActionsFor, prepareProposal } from "./actions";
 import type { AssistantDurationReport } from "../../../utils/assistantReports";
 import { isDurationListFollowUp, reopenDurationReport } from "./durationReports";
 import { initialReadTools, requestedReadTools, requestDataTool } from "./toolScope";
+import { normalizePersianName } from "../../../utils/customerLabel";
 
 /**
  * The assistant: configuration, credentials, and the loop that turns a question
@@ -98,18 +99,56 @@ export interface AssistantAnswer {
 }
 
 /** A tool result, trimmed to something a context window can hold. */
-function serialiseResult(value: unknown): string {
+function serialiseResult(value: unknown): { content: string; complete: boolean } {
   let text: string;
   try {
     text = JSON.stringify(value ?? null);
   } catch {
-    return JSON.stringify({ error: "نتیجهٔ این ابزار قابل ارسال نیست." });
+    return { content: JSON.stringify({ error: "نتیجهٔ این ابزار قابل ارسال نیست." }), complete: false };
   }
-  if (text.length <= 24_000) return text;
-  return JSON.stringify({
-    error: "نتیجه بزرگ‌تر از ظرفیت این مرحله بود. با صفحهٔ کوچک‌تر یا فیلتر دقیق‌تر دوباره درخواست بده.",
-    truncated: true,
-  });
+  if (text.length <= 24_000) return { content: text, complete: true };
+  return {
+    content: JSON.stringify({
+      error: "نتیجه بزرگ‌تر از ظرفیت این مرحله بود. برای آمار کلی از ابزار گزارش مربوط استفاده کن. برای فهرست، با صفحهٔ کوچک‌تر دوباره درخواست بده.",
+      truncated: true,
+    }),
+    complete: false,
+  };
+}
+
+function asksOverallProjectLossReasons(question: string): boolean {
+  const text = normalizePersianName(question).replace(/[؟?!.،]+$/, "").trim();
+  // Only questions with no filters or references to an earlier result.
+  return /^(?:(?:پر ?تکرار ?ترین|رایج ?ترین|شایع ?ترین|متداول ?ترین|بیشترین) )?(?:دلیل|دلایل|علت|علل) (?:باخت|شکست) پروژه ?ها(?: (?:چی|چیست|چی بود|چی بوده|چه بود|چه بوده|چه بوده است|چه بوده اند|کدام است|کدام بود|کدام بوده))?$/.test(text);
+}
+
+type LossReasonsResult = Awaited<ReturnType<typeof projectLossReasonsTool.run>>;
+
+function formatProjectLossReasons(report: Exclude<LossReasonsResult, { error: string }>): string {
+  if (report.totalProjects === 0) return "در پروژه‌های قابل‌دسترسی، پروژه‌ای با وضعیت «باخته» وجود ندارد.";
+
+  const number = new Intl.NumberFormat("fa-IR");
+  const count = (n: number) => number.format(n);
+  const escape = (reason: string) => reason.replace(/[\\`*_\[\]<>|~&]/g, "\\$&");
+  const scope = `مبنا، همهٔ **${count(report.totalProjects)} پروژهٔ باختهٔ قابل‌دسترسی** است.`;
+  const leader = report.reasons[0];
+  if (!leader) return `برای هیچ‌یک از **${count(report.totalProjects)} پروژهٔ باختهٔ قابل‌دسترسی** دلیلی در گزارش پیدا نشد.`;
+  const headline = report.reasons[1]?.count === leader.count
+    ? `چند دلیل با **${count(leader.count)} پروژه** در رتبهٔ اول مشترک‌اند.`
+    : `پرتکرارترین دلیل باخت **«${escape(leader.reason)}»** بوده، با **${count(leader.count)} پروژه** (${count(leader.share)}٪).`;
+
+  return [
+    headline,
+    scope,
+    [
+      "| دلیل باخت | تعداد پروژه | سهم از کل |",
+      "| --- | ---: | ---: |",
+      ...report.reasons.map((row) => `| ${escape(row.reason)} | ${count(row.count)} | ${count(row.share)}٪ |`),
+    ].join("\n"),
+    report.missingReasons > 0 ? `برای **${count(report.missingReasons)} پروژه** دلیلی در گزارش پیدا نشد.` : "",
+    report.distinctReasons > report.reasons.length
+      ? `جدول ${count(report.reasons.length)} دلیل اول از ${count(report.distinctReasons)} دلیل ثبت‌شده را نشان می‌دهد.` : "",
+  ].filter(Boolean).join("\n\n");
 }
 
 /** Tool arguments, or an empty object when the model produced nothing valid. */
@@ -170,6 +209,20 @@ export async function runAssistantTurn(input: {
 }, tools = assistantTools(), callModel = chat): Promise<AssistantAnswer> {
   const { history, user, priorReportId, config, apiKey, companyName } = input;
   const byName = new Map<string, AssistantTool>(tools.map((t) => [t.definition.name, t]));
+  const todayJalali = getTodayShamsi();
+  const question = history.at(-1);
+  const lossTool = byName.get(projectLossReasonsTool.definition.name);
+  if (lossTool && question?.role === "user" && asksOverallProjectLossReasons(question.content)) {
+    const step = { tool: lossTool.definition.name, arguments: "{}" };
+    try {
+      const report = await lossTool.run({}, { user, todayJalali }) as LossReasonsResult;
+      if ("error" in report) return { ok: false, error: report.error, steps: [{ ...step, ok: false }] };
+      return { ok: true, reply: formatProjectLossReasons(report), steps: [{ ...step, ok: true }] };
+    } catch (err) {
+      console.error("assistant project loss report failed", err);
+      return { ok: false, error: "گزارش دلایل باخت در حال حاضر از ERP قابل دریافت نیست.", steps: [{ ...step, ok: false }] };
+    }
+  }
 
   /*
    * The action tools, when they are switched on and this user may write.
@@ -190,7 +243,6 @@ export async function runAssistantTurn(input: {
     ...actions.map((a) => a.definition),
   ];
 
-  const todayJalali = getTodayShamsi();
   const messages: ChatMessage[] = [
     {
       role: "system",
@@ -339,12 +391,13 @@ export async function runAssistantTurn(input: {
         } else {
           value = await tool!.run(parsed, { user, todayJalali });
         }
-        const ok = !(value && typeof value === 'object' && 'error' in value);
+        const { content, complete } = serialiseResult(value);
+        const ok = complete && !(value && typeof value === 'object' && 'error' in value);
         steps.push({ tool: call.name, arguments: call.arguments, ok });
         messages.push({
           role: "tool",
           tool_call_id: call.id,
-          content: serialiseResult(value),
+          content,
         });
       } catch (err) {
         /*

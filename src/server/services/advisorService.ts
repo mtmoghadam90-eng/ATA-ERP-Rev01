@@ -10,7 +10,7 @@ import { afterSalesIsOpen, PROJECT_STATUSES } from "../../utils/moduleStatuses";
 import {
   AdvisorThresholds, resolveAdvisorThresholds, SIGNAL_LABELS, Signal, askedNeverBought, bottlenecksByState,
   countSignals, customerOpportunityHints, overdueSeverity, quoteExpirySignal,
-  rankSignals, tallyByOwner, tallyReasons,
+  rankSignals, tallyByOwner,
 } from "../../utils/businessAdvisor";
 import { stuckWorkReport } from "./stuckWorkService";
 import { followUpSummary } from "./followUpService";
@@ -18,6 +18,7 @@ import { visibilityClause as projectVisibility } from "./projectService";
 import { visibilityClause as proformaVisibility } from "./proformaService";
 import { visibilityClause as customerVisibility } from "./customerService";
 import { visibilityClause as taskVisibility } from "./taskService";
+import { projectLossReport } from "./projectLossReport";
 
 /**
  * The reading the «مشاور کسب‌وکار» tools answer from.
@@ -324,29 +325,20 @@ export async function processBottlenecks(user: AuthUser, today: string) {
   } else withheld.push("tasks");
 
   /* Why jobs were lost over the last six months — where a process can change. */
-  let lossReasons: ReturnType<typeof tallyReasons> | null = null;
-  let lostProjects = 0;
-  if (hasPermission(user, "projects")) {
-    const lost = await db.project.findMany({
-      where: and(projectVisibility(user), {
-        status: "باخته",
-        statusChangedAt: { gte: jalaliToDate(addDaysToShamsi(today, -t.lossWindowDays))! },
-      }) as never,
-      take: 1000,
-      select: { lossReason: true },
-    });
-    lostProjects = lost.length;
-    lossReasons = tallyReasons(lost.map((p) => p.lossReason));
-  } else withheld.push("projects");
+  const lossReport = await projectLossReport({ fromDate: addDaysToShamsi(today, -t.lossWindowDays), toDate: today }, user);
+  const losses = "error" in lossReport ? null : lossReport;
+  if (!losses) withheld.push("projects");
 
   return {
     measured: `مراحلی که کار در آن‌ها انباشته شده (بر اساس آستانه‌های «کارهای متوقف»، با میانه‌ی روزهای ماندن)،`
-      + ` وظایف عقب‌افتاده به تفکیک مسئول، و دلایل باخت پروژه‌ها در ${t.lossWindowDays} روز گذشته (${lostProjects} پروژه).`
+      + ` وظایف عقب‌افتاده به تفکیک مسئول، و دلایل باخت پروژه‌ها در ${t.lossWindowDays} روز گذشته.`
       + ` تا امروز ${today}.`,
     today,
     bottlenecks: states.slice(0, 15),
     overdueTasksByOwner: overdueTasksByOwner?.slice(0, 15) ?? null,
-    lossReasons,
+    lostProjects: losses?.totalProjects ?? null,
+    lossReasons: losses?.reasons.slice(0, 10) ?? null,
+    missingLossReasons: losses?.missingReasons ?? null,
     followUps: hasPermission(user, "proformas") ? await followUpSummary(user, today) : null,
     withheld,
     truncated: stuck.truncated,
