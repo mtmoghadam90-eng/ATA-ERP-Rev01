@@ -670,6 +670,7 @@ export default function ProformasView({
     return () => { cancelled = true; };
   }, [selectedProforma]);
   const [overrideShowBrand, setOverrideShowBrand] = useState(false);
+  const [overrideShowOriginFlags, setOverrideShowOriginFlags] = useState(false);
 
   /*
    * The preview's document, rebuilt whenever what it shows changes.
@@ -689,7 +690,7 @@ export default function ProformasView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     // `settings` rather than the template derived from it: the template is
     // computed further down, and a hook may not reach below itself.
-  }, [showPrintView, selectedProforma, overrideShowBrand, settings, printImages]);
+  }, [showPrintView, selectedProforma, overrideShowBrand, overrideShowOriginFlags, settings, printImages]);
 
   // Status change helper state
   const [showStatusModal, setShowStatusModal] = useState(false);
@@ -1008,7 +1009,6 @@ export default function ProformasView({
   // Form states for creating/editing proforma
   const [proformaType, setProformaType] =
     useState<Proforma["proformaType"]>("FINANCIAL");
-  const [showOriginFlags, setShowOriginFlags] = useState(false);
   const [customerId, setCustomerId] = useState("");
   const [contactCustomerId, setContactCustomerId] = useState("");
   const [contactPrefix, setContactPrefix] = useState("");
@@ -1359,7 +1359,6 @@ export default function ProformasView({
     setContactPrefix("");
     setProjectId("");
     setProformaType("FINANCIAL");
-    setShowOriginFlags(false);
     setProformaNumber("");
     setIssueDate(getTodayShamsi());
     setExpiryDate(addDaysToShamsi(getTodayShamsi(), 30));
@@ -1431,7 +1430,6 @@ export default function ProformasView({
 
     setEditingProforma(pf);
     setProformaType(pf.proformaType || "FINANCIAL");
-    setShowOriginFlags(pf.showOriginFlags === true);
     setCustomerId(pf.customerId);
     setContactCustomerId(pf.contactCustomerId || "");
     latestPrefixSubject.current = "";
@@ -2626,7 +2624,6 @@ export default function ProformasView({
         ...editingProforma,
         proformaNumber: cleanCode(proformaNumber) || editingProforma.proformaNumber,
         proformaType,
-        showOriginFlags,
         customerId,
         customerName,
         contactCustomerId: isLegal ? contactCustomerId : undefined,
@@ -2660,7 +2657,6 @@ export default function ProformasView({
       addProforma({
         proformaNumber: cleanCode(proformaNumber),
         proformaType,
-        showOriginFlags,
         customerId,
         customerName,
         contactCustomerId: isLegal ? contactCustomerId : undefined,
@@ -2777,6 +2773,7 @@ export default function ProformasView({
     }
     setSelectedProforma(full);
     setOverrideShowBrand(!!settings.showProductBrandInDocuments);
+    setOverrideShowOriginFlags(full.showOriginFlags === true);
     setShowPrintView(true);
   };
   /**
@@ -3036,7 +3033,7 @@ export default function ProformasView({
       : currentUser;
 
     const htmlContent = renderProformaDocument({
-      proforma: pf,
+      proforma: { ...pf, showOriginFlags: overrideShowOriginFlags },
       template,
       customer: customerObj,
       contactRecord,
@@ -3129,6 +3126,15 @@ export default function ProformasView({
                     className="w-3.5 h-3.5 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500 cursor-pointer"
                   />
                   <span>نمایش برند کالا در این پیش‌فاکتور</span>
+                </label>
+                <label className="flex items-center gap-2 text-xs text-slate-600 bg-slate-50 px-3 py-2 rounded-xl border border-slate-150 cursor-pointer select-none hover:bg-slate-100 transition">
+                  <input
+                    type="checkbox"
+                    checked={overrideShowOriginFlags}
+                    onChange={(e) => setOverrideShowOriginFlags(e.target.checked)}
+                    className="w-3.5 h-3.5 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500 cursor-pointer"
+                  />
+                  <span>نمایش پرچم کشور سازنده در خروجی</span>
                 </label>
               </div>
               <button
@@ -4999,15 +5005,6 @@ export default function ProformasView({
                     اقلام پیشنهاد تجهیزات ابزاردقیق
                   </h4>
                   <div className="flex flex-wrap items-center gap-3">
-                    <label className="flex items-center gap-1.5 cursor-pointer select-none text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200/80 px-2.5 py-1.5 rounded-lg border border-slate-200 transition">
-                      <input
-                        type="checkbox"
-                        checked={showOriginFlags}
-                        onChange={(e) => setShowOriginFlags(e.target.checked)}
-                        className="rounded border-slate-300 text-sky-500 focus:ring-sky-500 w-4 h-4 cursor-pointer"
-                      />
-                      <span>نمایش پرچم کشور سازنده در خروجی</span>
-                    </label>
                     <label className="flex items-center gap-1.5 cursor-pointer select-none text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200/80 px-2.5 py-1.5 rounded-lg border border-slate-200 transition">
                       <input
                         type="checkbox"
