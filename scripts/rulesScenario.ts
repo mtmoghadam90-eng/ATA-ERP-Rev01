@@ -4654,6 +4654,26 @@ head("Assistant: a temperature the model refuses to be told");
     unsupportedParameterFrom(400, "Unsupported parameter: 'max_tokens' is not"
       + " supported with this model. Use 'max_completion_tokens' instead."),
     "max_tokens");
+  const { chat } = await import("../src/server/services/assistant/provider");
+  const originalFetch = globalThis.fetch;
+  const choices: unknown[] = [];
+  try {
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      choices.push(JSON.parse(String(init?.body)).tool_choice);
+      return choices.length === 1
+        ? new Response('{"error":{"message":"Invalid value for tool_choice: required is not supported"}}', { status: 400 })
+        : new Response('{"choices":[{"message":{"content":"ready"}}]}');
+    }) as typeof fetch;
+    const fallback = await chat({
+      baseUrl: "https://fixture.invalid/v1", apiKey: "fixture", model: "fixture", maxTokens: 100,
+      timeoutSeconds: 5, requireTool: true, messages: [{ role: "user", content: "گزارش فروش" }],
+      tools: [{ name: "report", description: "fixture", parameters: { type: "object" } }],
+    });
+    ok("a gateway that rejects required tool choice is retried with automatic choice",
+      fallback.ok && choices.length === 2 && choices[0] === "required" && choices[1] === undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 
   /* Narrow on purpose: a 400 is not permission to start dropping fields. */
   eq("an unrelated 400 drops nothing",
@@ -24051,7 +24071,7 @@ head("Assistant: durations pair recorded dates on each project or document");
   ok("tool routing: an approved request advertises just the selected capability", !!enabled?.includes('project_profit') && !enabled.includes('search_products'));
   eq("tool routing: unknown data domains are rejected", requestedReadTools(['finance', 'toString']), null);
   const allDomains = Object.keys((await import('../src/server/services/assistant/toolScope')).requestDataTool.parameters.properties as object);
-  eq("tool routing: only a typed domain request is accepted", JSON.stringify(allDomains), JSON.stringify(['domains']));
+  eq("tool routing: the domain request includes a purpose", JSON.stringify(allDomains), JSON.stringify(['domains', 'purpose']));
   const declared = assistantTools().map(({ definition }) => definition.name).sort();
   const covered = [...initialReadTools, ...requestedReadTools(['projects', 'sales', 'finance'])!, ...requestedReadTools(['inventory', 'purchasing'])!, ...requestedReadTools(['work', 'advice'])!].sort();
   eq("tool routing: every previous data tool stays reachable", covered.join(','), declared.join(','));
@@ -24076,7 +24096,7 @@ head("Assistant: the model requests a data category, then reads the matching ERP
   }, fakeTools, async (request) => {
     scopes.push(request.tools?.map((tool) => tool.name) ?? []);
     const makeCall = (name: string, args: object) => ({ ok: true as const, toolCalls: [{ id: `step-${scopes.length}`, name, arguments: JSON.stringify(args) }] });
-    if (scopes.length === 1) return makeCall('request_erp_data', { domains: ['finance'] });
+    if (scopes.length === 1) return makeCall('request_erp_data', { domains: ['finance'], purpose: 'record_lookup' });
     if (scopes.length === 2) return makeCall('project_profit', {});
     const last = request.messages.at(-1);
     return { ok: true, content: last?.role === 'tool' && last.content.includes('123') ? 'سود محاسبه شد.' : 'داده نرسید.' };
@@ -24098,8 +24118,8 @@ head("Assistant: the model requests a data category, then reads the matching ERP
     };
     return { ok: true, content: JSON.parse(last.content).truncated ? 'درخواست صفحهٔ کوچک‌تر' : 'نتیجه رسید' };
   });
-  ok('an oversized payload sends recovery guidance and appears as an incomplete step',
-    oversized.reply === 'درخواست صفحهٔ کوچک‌تر' && oversized.steps?.[0]?.ok === false);
+  ok('an oversized payload appears as an incomplete step and cannot ground a reply',
+    !!oversized.reply?.includes('گزارش قابل استنادی') && oversized.steps?.[0]?.ok === false);
 }
 
 head("Assistant: rank the recorded reasons of lost projects across the full cohort");
@@ -24167,7 +24187,9 @@ head("Assistant: rank the recorded reasons of lost projects across the full coho
   const base = { user, config: { ...DEFAULT_ASSISTANT_CONFIG, enabled: true }, apiKey: "fixture-only" };
   const answer = await runAssistantTurn({
     ...base, history: [{ role: "user", content: "پر تکرارترین دلیل باخت پروژه ها چی بوده" }],
-  }, mockTools, async () => { throw new Error("The unfiltered report should not depend on the provider."); });
+  }, mockTools, async () => ({
+    ok: true, content: "یک رتبهٔ حدسی را نمایش بده.", toolCalls: [{ id: "reasons", name: "project_loss_reasons", arguments: "{}" }],
+  }));
   ok("the exact dashboard question produces the trusted ranking, a Markdown table and coverage",
     answer.ok && !!answer.reply?.includes("**«قیمت بالا»**") && answer.reply.includes("۵۰۱") &&
     answer.reply.includes("| دلیل باخت |") && answer.reply.includes("۷۰۱") && answer.steps?.[0]?.tool === "project_loss_reasons");
@@ -24184,8 +24206,129 @@ head("Assistant: rank the recorded reasons of lost projects across the full coho
     return { ok: true, content: last?.role === "tool" && last.content.includes('"count":501') ? 'گزارش بازه آماده است.' : 'داده نرسید.' };
   });
   ok("the model can request the same aggregate with flexible filters in its first round",
-    scopes[0]?.includes("project_loss_reasons") && filtered.reply === "گزارش بازه آماده است." &&
+    scopes.length === 1 && scopes[0].includes("project_loss_reasons") &&
+    !!filtered.reply?.includes("از 1405/09/01 تا 1405/09/15") &&
     filtered.steps?.[0]?.arguments.includes("1405/09/15"));
+}
+
+head("Assistant management reports: exact metrics, scope, comparison, and verified output");
+{
+  const { managementMetrics, MANAGEMENT_METRICS } = await import("../src/server/services/assistant/managementMetrics");
+  const { formatMetricReport, formatDemand } = await import("../src/server/services/assistant/managementAnswers");
+  const { runAssistantTurn } = await import("../src/server/services/assistant/assistantService");
+  const { assistantTools } = await import("../src/server/services/assistant/tools");
+  const { jalaliToDate } = await import("../src/server/dates");
+  const queryArgs: { table: string; args: any }[] = [];
+  const db = {
+    project: {
+      groupBy: async (args: any) => {
+        queryArgs.push({ table: "project", args });
+        const prior = args.where.creationDate?.gte?.getTime() === jalaliToDate("1405/08/01")!.getTime();
+        return [
+          { status: "برنده (موفق)", _count: { _all: prior ? 2 : 30 } },
+          { status: "نیمه برنده", _count: { _all: 10 } },
+          { status: "باخته", _count: { _all: 20 } },
+          { status: "جدید", _count: { _all: 30 } },
+          { status: "لغو شده", _count: { _all: 10 } },
+        ];
+      },
+    },
+    proforma: {
+      findMany: async (args: any) => {
+        queryArgs.push({ table: "proforma", args });
+        const base = {
+          customerId: "c1", proformaType: "FINANCIAL", status: "ارسال شده", isCancelled: false, totalAmount: 1000,
+          finalAmount: 1100, taxAmount: 100, taxPercent: 10, discountAmount: 0, discountPercent: 0, extraCosts: 0,
+          project: { winningDate: jalaliToDate("1405/09/10") }, issueDate: jalaliToDate("1405/08/10"),
+          items: [{ id: "line-1", status: ITEM_WON, productName: "کالا", quantity: 1, unitCost: 600, unitPriceRial: 1000, totalPriceRial: 1000 }],
+        };
+        return [{ ...base, id: "rial", currency: "ریال" }, { ...base, id: "usd", currency: "دلار" }];
+      },
+    },
+    purchaseOrderItem: { findMany: async () => [] },
+    product: { findMany: async () => [] },
+  } as unknown as NonNullable<Parameters<typeof managementMetrics>[2]>;
+  const user = { id: "manager", permissions: { projects: true, proformas: true, costs: true } };
+  const win = await managementMetrics({ metric: "decided_win_rate" }, user, db);
+  const conversion = await managementMetrics({ metric: "project_conversion" }, user, db);
+  ok("conversion and decided win rate have different verified denominators",
+    !("error" in conversion) && conversion.total.sample === 100 && conversion.total.value === 40 &&
+    !("error" in win) && win.total.sample === 60 && Math.round(win.total.value ?? 0) === 67);
+
+  const sales = await managementMetrics({ metric: "sales_revenue", fromDate: "1405/09/01" }, user, db);
+  const profit = await managementMetrics({ metric: "gross_profit", fromDate: "1405/09/01" }, user, db);
+  ok("finance uses before-VAT revenue, actual costs, and discloses missing conversion rates",
+    !("error" in sales) && sales.total.value === 1000 && !!sales.total.gap &&
+    !("error" in profit) && profit.total.value === 400 && !!profit.total.gap);
+  ok("the financial query uses the approval date or the named fallback and filters technical offers",
+    JSON.stringify(queryArgs.at(-1)?.args.where).includes('"winningDate"') &&
+    queryArgs.at(-1)?.args.where.proformaType.not === "TECHNICAL");
+
+  const comparison = await managementMetrics({
+    metric: "project_registrations", fromDate: "1405/09/01", toDate: "1405/09/30",
+    compareFromDate: "1405/08/01", compareToDate: "1405/08/30",
+  }, user, db);
+  ok("two explicit periods are calculated and compared by the server",
+    !("error" in comparison) && comparison.total.value === 100 && comparison.comparison?.total.value === 72 &&
+    comparison.comparison.difference === 28 && formatMetricReport(comparison, {}).includes("درصد تغییر"));
+
+  const queries = queryArgs.length;
+  const denied = await managementMetrics({ metric: "gross_margin" }, { ...user, permissions: { costs: false } }, db);
+  const incompatible = await managementMetrics({ metric: "quote_sends", groupBy: "channel" }, user, db);
+  ok("denied or incompatible management reads are stopped before database access",
+    "error" in denied && "error" in incompatible && queryArgs.length === queries);
+  const config = { ...DEFAULT_ASSISTANT_CONFIG, enabled: true, maxToolCalls: 3 };
+  const reportTool = assistantTools().map((tool) => tool.definition.name === "management_metrics" ? {
+    ...tool, run: (args: Record<string, unknown>) => managementMetrics(args, user, db),
+  } : tool);
+  const makeCall = (name: string, args: Record<string, unknown>) => ({
+    id: name + JSON.stringify(args), name, arguments: JSON.stringify(args),
+  });
+  const question = { history: [{ role: "user" as const, content: "نرخ تبدیل و سود ناخالص چقدر بوده؟" }], user, config, apiKey: "fixture-only" };
+  let providerCalls = 0;
+  const verified = await runAssistantTurn(question, reportTool, async () => {
+    providerCalls++;
+    return {
+      ok: true, content: "حدس مدل 999999",
+      toolCalls: [makeCall("management_metrics", { metric: "project_conversion" }), makeCall("management_metrics", { metric: "gross_profit" })],
+    };
+  });
+  ok("multiple metrics render from ERP in one model round without the model's guessed numbers",
+    providerCalls === 1 && verified.steps?.length === 2 && !!verified.reply?.includes(MANAGEMENT_METRICS.gross_profit.label) &&
+    verified.reply.includes("۴۰٪") && verified.reply.includes("۴۰۰") && !verified.reply.includes("999999"));
+
+  const mixed = await runAssistantTurn(question, reportTool, async () => ({
+    ok: true, toolCalls: [
+      makeCall("management_metrics", { metric: "sales_revenue", ignoredFilter: "never accept this" }),
+      makeCall("management_metrics", { metric: "project_conversion" }),
+    ],
+  }));
+  ok("a successful report does not conceal a rejected filter on another report",
+    mixed.steps?.[0]?.ok === false && mixed.steps?.[1]?.ok === true && mixed.reply?.includes("پشتیبانی نمی‌شود") &&
+    mixed.reply.includes("نرخ تبدیل پروژه"));
+
+  const ungrounded = await runAssistantTurn(question, reportTool, async () => ({ ok: true, content: "عدد حدسی 123456." }));
+  ok("a free-form answer without an ERP read is never shown as fact",
+    !!ungrounded.reply?.includes("گزارش قابل استنادی") && !ungrounded.reply.includes("123456"));
+  const listTools = reportTool.map((tool) => tool.definition.name === "search_projects" ? {
+    ...tool, run: async () => ({ rows: [{ code: "P-101", name: "پروژه الف", status: "جدید" }], total: 80 }),
+  } : tool);
+  let turns = 0;
+  const listOnly = await runAssistantTurn(question, listTools, async () => {
+    if (++turns === 1) return { ok: true, toolCalls: [makeCall("request_erp_data", { domains: ["projects"], purpose: "record_lookup" })] };
+    if (turns === 2) return { ok: true, toolCalls: [makeCall("search_projects", {})] };
+    return { ok: true, content: "نرخ تبدیل را از اولین صفحه حدس زدم: 777." };
+  });
+  ok("a paginated search is shown as a record list and never treated as a company-wide metric",
+    !!listOnly.reply?.includes("نتایج جست‌وجوی پروژه‌ها") && listOnly.reply.includes("P-101") && !listOnly.reply.includes("777"));
+  const unsupported = await runAssistantTurn(question, reportTool, async () => ({
+    ok: true, content: "عدد حدسی", toolCalls: [makeCall("clarify_erp_question", { reason: "unsupported" })],
+  }));
+  ok("an unsupported indicator produces a clear limitation", !!unsupported.reply?.includes("قابل محاسبه نیست"));
+  ok("partial demand history suppresses the ranking", !formatDemand({
+    measured: "sample", source: "PROFORMA", sourceLabel: "sample", grouping: "PRODUCT",
+    linesScanned: 20000, truncated: true, totals: { lines: 20000, documents: 345, groups: 50 }, rows: [],
+  }, {}).includes("۳۴۵"));
 }
 
 head("Code-splitting: a screen loads when it is opened, and a stale tab survives a deploy");

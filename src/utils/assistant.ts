@@ -148,7 +148,7 @@ export function assistantUnavailableReason(
  * Matched narrowly on purpose: a 400 that merely mentions the word temperature
  * in passing is not permission to start dropping fields.
  */
-export type DroppableParameter = "temperature" | "max_tokens";
+export type DroppableParameter = "temperature" | "max_tokens" | "tool_choice";
 
 export function unsupportedParameterFrom(
   status: number,
@@ -163,6 +163,9 @@ export function unsupportedParameterFrom(
   }
   if (/'?max_tokens'?[^\n]*(is not supported|unsupported|use '?max_completion_tokens)/i.test(text)) {
     return "max_tokens";
+  }
+  if (/\btool_choice\b/i.test(text) && /unsupported|not supported|not allowed|only supported|invalid value|invalid tool_choice|unrecognized/i.test(text)) {
+    return "tool_choice";
   }
   return null;
 }
@@ -204,6 +207,16 @@ export function buildSystemPrompt(input: {
     "- سود و حاشیه سود همیشه قبل از مالیات بر ارزش افزوده هستند؛ مبلغ نهایی شامل مالیات را مبنای سود نگذار.",
     "- مبالغ را با رقم لاتین و جداکننده هزارگان بنویس (مثال: 12,500,000).",
     "- برای هر سوالی که به داده نیاز دارد، اول ابزار مناسب را صدا بزن؛ از حافظه جواب نده.",
+    "- برای شمارش، رتبه‌بندی، مقایسهٔ دوره‌ها، نرخ تبدیل، فروش، سود و حاشیهٔ سود از گزارش‌های مدیریتی ERP استفاده کن. "
+    + "management_metrics شاخص‌های تعریف‌شده را در کل بازه محاسبه می‌کند. مقدار نهایی شامل مالیات، دریافتی نقدی و فروش قبل از ارزش افزوده سه مقدار متفاوت‌اند.",
+    "- از search_* یا صفحه‌ای از رکوردها برای محاسبهٔ آمار کل، رتبه‌بندی یا مقایسه استفاده نکن. "
+    + "برای رتبه‌بندی تقاضای کالا product_demand را با معیار درخواستی اجرا کن. برای فروش کالا در سطح تعداد معامله، outcome را WON بگذار.",
+    "- سؤال را به درخواست‌های دقیق تبدیل کن و در صورت نیاز چند گزارش مکمل را در همان مرحله فراخوانی کن. "
+    + "ERP خودِ اعداد، مبنا و جدول گزارش را نمایش می‌دهد. وقتی ابزار گزارش مناسب وجود ندارد از clarify_erp_question با دلیل unsupported استفاده کن.",
+    "- بازه‌های نسبی را با تقویم شمسی و تاریخ امروز حل کن. انتهای بازهٔ جاری برای گزارش «تا امروز» همان امروز است. "
+    + "فیلترهای صریح کاربر را برای گرفتن نتیجهٔ بیشتر عوض نکن.",
+    "- اگر دو تعریف متداول پاسخ متفاوتی می‌دهند و عبارت کاربر یکی را تعیین نکرده، با clarify_erp_question سؤال کوتاه بپرس. "
+    + "مثلاً نرخ برد از کل پروژه‌ها با نرخ برد از پروژه‌های دارای نتیجهٔ برد یا باخت فرق دارد.",
     "- وقتی چند رکورد را خلاصه می‌کنی، تعداد کل و بازه‌ی زمانی را هم بگو.",
     "- برای میانگین یا میانه‌ی زمان «از یک رویداد تا رویداد دیگر» ابزار process_durations را اول اجرا کن."
     + " مثال: «میانگین زمان دریافت درخواست تا ارسال پیش فاکتور چقدر بوده» یعنی request_to_proforma_sent."

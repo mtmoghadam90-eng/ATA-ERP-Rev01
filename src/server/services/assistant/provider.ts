@@ -112,6 +112,7 @@ export interface ChatRequest {
   model: string;
   messages: ChatMessage[];
   tools?: ChatToolDefinition[];
+  requireTool?: boolean;
   /** null leaves it to the model — see `AssistantConfig.temperature`. */
   temperature?: number | null;
   maxTokens: number;
@@ -148,7 +149,7 @@ function buildBody(request: ChatRequest, dropped: Set<DroppableParameter>): stri
               parameters: tool.parameters,
             },
           })),
-          tool_choice: "auto",
+          ...(!dropped.has("tool_choice") ? { tool_choice: request.requireTool ? "required" : "auto" } : {}),
         }
       : {}),
   });

@@ -8,12 +8,17 @@ import {
 } from "../../../utils/assistant";
 import { AssistantProposal } from "../../../utils/assistantActions";
 import { ChatMessage, type ChatToolDefinition, chat } from "./provider";
-import { AssistantTool, assistantTools, durationAdjustment, durationTool, projectLossReasonsTool, toolDefinitions } from "./tools";
+import { AssistantTool, assistantTools, durationAdjustment, durationTool, managementMetricsTool, projectLossReasonsTool, toolDefinitions } from "./tools";
 import { assistantActionsFor, prepareProposal } from "./actions";
 import type { AssistantDurationReport } from "../../../utils/assistantReports";
 import { isDurationListFollowUp, reopenDurationReport } from "./durationReports";
-import { initialReadTools, requestedReadTools, requestDataTool } from "./toolScope";
-import { normalizePersianName } from "../../../utils/customerLabel";
+import { clarifyQuestionTool, initialReadTools, requestedReadTools, requestDataTool } from "./toolScope";
+import {
+  formatActivityTime, formatDemand, formatFollowUpSummary, formatLossReasons,
+  formatMetricReport, formatRecordPage, reportArgsError,
+} from "./managementAnswers";
+import type { DemandReport } from "../demandService";
+import type { MetricReport } from "./managementMetrics";
 
 /**
  * The assistant: configuration, credentials, and the loop that turns a question
@@ -116,39 +121,22 @@ function serialiseResult(value: unknown): { content: string; complete: boolean }
   };
 }
 
-function asksOverallProjectLossReasons(question: string): boolean {
-  const text = normalizePersianName(question).replace(/[؟?!.،]+$/, "").trim();
-  // Only questions with no filters or references to an earlier result.
-  return /^(?:(?:پر ?تکرار ?ترین|رایج ?ترین|شایع ?ترین|متداول ?ترین|بیشترین) )?(?:دلیل|دلایل|علت|علل) (?:باخت|شکست) پروژه ?ها(?: (?:چی|چیست|چی بود|چی بوده|چه بود|چه بوده|چه بوده است|چه بوده اند|کدام است|کدام بود|کدام بوده))?$/.test(text);
-}
+const reportFormatters: Record<string, (value: unknown, args: Record<string, unknown>) => string> = {
+  [managementMetricsTool.definition.name]: (value, args) => formatMetricReport(value as MetricReport, args),
+  [projectLossReasonsTool.definition.name]: (value) => formatLossReasons(value as Parameters<typeof formatLossReasons>[0]),
+  product_demand: (value, args) => formatDemand(value as DemandReport, args),
+  activity_stats: (value) => formatActivityTime(value as Parameters<typeof formatActivityTime>[0]),
+  follow_up_summary: (value) => formatFollowUpSummary(value as Parameters<typeof formatFollowUpSummary>[0]),
+};
+const adviceReads = new Set(["business_health_check", "process_bottlenecks", "customer_opportunities"]);
+const noEvidenceReply = "برای این سؤال هنوز گزارش قابل استنادی از ERP به دست نیامد. معیار، بازه یا موضوع مورد نظر را مشخص‌تر بگویید.";
 
-type LossReasonsResult = Awaited<ReturnType<typeof projectLossReasonsTool.run>>;
-
-function formatProjectLossReasons(report: Exclude<LossReasonsResult, { error: string }>): string {
-  if (report.totalProjects === 0) return "در پروژه‌های قابل‌دسترسی، پروژه‌ای با وضعیت «باخته» وجود ندارد.";
-
-  const number = new Intl.NumberFormat("fa-IR");
-  const count = (n: number) => number.format(n);
-  const escape = (reason: string) => reason.replace(/[\\`*_\[\]<>|~&]/g, "\\$&");
-  const scope = `مبنا، همهٔ **${count(report.totalProjects)} پروژهٔ باختهٔ قابل‌دسترسی** است.`;
-  const leader = report.reasons[0];
-  if (!leader) return `برای هیچ‌یک از **${count(report.totalProjects)} پروژهٔ باختهٔ قابل‌دسترسی** دلیلی در گزارش پیدا نشد.`;
-  const headline = report.reasons[1]?.count === leader.count
-    ? `چند دلیل با **${count(leader.count)} پروژه** در رتبهٔ اول مشترک‌اند.`
-    : `پرتکرارترین دلیل باخت **«${escape(leader.reason)}»** بوده، با **${count(leader.count)} پروژه** (${count(leader.share)}٪).`;
-
-  return [
-    headline,
-    scope,
-    [
-      "| دلیل باخت | تعداد پروژه | سهم از کل |",
-      "| --- | ---: | ---: |",
-      ...report.reasons.map((row) => `| ${escape(row.reason)} | ${count(row.count)} | ${count(row.share)}٪ |`),
-    ].join("\n"),
-    report.missingReasons > 0 ? `برای **${count(report.missingReasons)} پروژه** دلیلی در گزارش پیدا نشد.` : "",
-    report.distinctReasons > report.reasons.length
-      ? `جدول ${count(report.reasons.length)} دلیل اول از ${count(report.distinctReasons)} دلیل ثبت‌شده را نشان می‌دهد.` : "",
-  ].filter(Boolean).join("\n\n");
+function clarification(args: Record<string, unknown>): string {
+  if (args.reason === "unsupported") return "در گزارش‌های فعلی ERP، شاخص خواسته‌شده به این شکل قابل محاسبه نیست.";
+  if (args.reason === "help") return "سلام. می‌توانید دربارهٔ پروژه‌ها، فروش، سود ناخالص، دلایل باخت، تقاضای کالا یا زمان انجام کارها بپرسید.";
+  const question = typeof args.question === "string" ? args.question.trim().slice(0, 240) : "";
+  if (question && /[؟?]$/.test(question) && !/[\n\r]/.test(question)) return question;
+  return "کدام شاخص، بازه یا دامنه را می‌خواهید بررسی کنم؟";
 }
 
 /** Tool arguments, or an empty object when the model produced nothing valid. */
@@ -210,19 +198,6 @@ export async function runAssistantTurn(input: {
   const { history, user, priorReportId, config, apiKey, companyName } = input;
   const byName = new Map<string, AssistantTool>(tools.map((t) => [t.definition.name, t]));
   const todayJalali = getTodayShamsi();
-  const question = history.at(-1);
-  const lossTool = byName.get(projectLossReasonsTool.definition.name);
-  if (lossTool && question?.role === "user" && asksOverallProjectLossReasons(question.content)) {
-    const step = { tool: lossTool.definition.name, arguments: "{}" };
-    try {
-      const report = await lossTool.run({}, { user, todayJalali }) as LossReasonsResult;
-      if ("error" in report) return { ok: false, error: report.error, steps: [{ ...step, ok: false }] };
-      return { ok: true, reply: formatProjectLossReasons(report), steps: [{ ...step, ok: true }] };
-    } catch (err) {
-      console.error("assistant project loss report failed", err);
-      return { ok: false, error: "گزارش دلایل باخت در حال حاضر از ERP قابل دریافت نیست.", steps: [{ ...step, ok: false }] };
-    }
-  }
 
   /*
    * The action tools, when they are switched on and this user may write.
@@ -238,6 +213,7 @@ export async function runAssistantTurn(input: {
   const scoped = config.maxToolCalls >= 3;
   const enabledReadTools = new Set(initialReadTools);
   const fixedDefinitions = [
+    clarifyQuestionTool,
     ...(scoped ? [requestDataTool] : []),
     ...(priorReportId ? [previousDurationTool] : []),
     ...actions.map((a) => a.definition),
@@ -267,6 +243,13 @@ export async function runAssistantTurn(input: {
   const steps: { tool: string; arguments: string; ok: boolean }[] = [];
   const proposals: AssistantProposal[] = [];
   const reports: AssistantDurationReport[] = [];
+  const verifiedAnswers: string[] = [];
+  let reportErrors: string[] = [];
+  let purpose: string | undefined;
+  let recordPage: string | null = null;
+  let hasRecordEvidence = false;
+  let hasAdviceEvidence = false;
+  let retriedWithoutEvidence = false;
   let promptTokens = 0;
   let completionTokens = 0;
 
@@ -278,19 +261,33 @@ export async function runAssistantTurn(input: {
       model: config.model,
       messages,
       tools: [...toolDefinitions(offered), ...fixedDefinitions],
+      requireTool: !hasRecordEvidence && !hasAdviceEvidence && !recordPage && proposals.length === 0,
       temperature: config.temperature,
       maxTokens: config.maxTokens,
       timeoutSeconds: config.timeoutSeconds,
     });
 
-    if (!result.ok) return reports.length > 0
-      ? { ok: true, reports, steps, proposals }
-      : { ok: false, error: result.error, steps };
+    if (!result.ok) return { ok: false, error: result.error, steps, proposals };
     promptTokens += result.usage?.promptTokens ?? 0;
     completionTokens += result.usage?.completionTokens ?? 0;
 
     const calls = result.toolCalls ?? [];
     if (calls.length === 0) {
+      const grounded = proposals.length > 0 || (!reportErrors.length && (
+        (purpose === "record_lookup" && hasRecordEvidence) ||
+        (purpose === "business_advice" && hasAdviceEvidence) || (!scoped && hasRecordEvidence)
+      ));
+      if (!grounded) {
+        if (recordPage && !reportErrors.length && purpose !== "business_advice") {
+          return { ok: true, reply: recordPage, steps, usage: { promptTokens, completionTokens } };
+        }
+        if (!retriedWithoutEvidence && round + 1 < config.maxToolCalls) {
+          retriedWithoutEvidence = true;
+          messages.push({ role: "system", content: "هنوز دادهٔ قابل استناد برای جواب فراهم نشده است. ابزار گزارش یا خواندن رکورد مربوط را اجرا کن، یا clarify_erp_question را صدا بزن." });
+          continue;
+        }
+        return { ok: true, reply: reportErrors.join("\n\n") || noEvidenceReply, steps };
+      }
       return {
         ok: true,
         reply: result.content?.trim()
@@ -304,6 +301,13 @@ export async function runAssistantTurn(input: {
       };
     }
 
+    // Process multiple related reports in the same round, with a bounded read
+    // budget. Tool output, not the model's accompanying prose, is the answer.
+    let followUpQuestion: string | undefined;
+    const roundReportErrors: string[] = [];
+    if (calls.length > 8) {
+      return { ok: true, reply: "تعداد درخواست‌های هم‌زمان برای یک پاسخ بیش از حد بود. موضوع را در چند سؤال بپرسید.", steps };
+    }
     messages.push({ role: "assistant", content: result.content ?? "", tool_calls: calls });
 
     for (const call of calls) {
@@ -334,7 +338,10 @@ export async function runAssistantTurn(input: {
       const tool = byName.get(call.name);
       const reopen = !!priorReportId && call.name === previousDurationTool.name;
       const requestData = scoped && call.name === requestDataTool.name;
-      if ((!tool || !offered.includes(tool)) && !reopen && !requestData) {
+      const clarify = call.name === clarifyQuestionTool.name;
+      const formatter = Object.hasOwn(reportFormatters, call.name) ? reportFormatters[call.name] : undefined;
+      const management = !!formatter || call.name === durationTool.definition.name || reopen;
+      if ((!tool || !offered.includes(tool)) && !reopen && !requestData && !clarify) {
         steps.push({ tool: call.name, arguments: call.arguments, ok: false });
         messages.push({
           role: "tool",
@@ -354,6 +361,7 @@ export async function runAssistantTurn(input: {
         // Malformed arguments are the model's mistake to correct, not ours to
         // guess at — it gets told and tries again.
         steps.push({ tool: call.name, arguments: call.arguments, ok: false });
+        if (management) roundReportErrors.push("یکی از درخواست‌های گزارش به‌دلیل فیلتر نامعتبر اجرا نشد.");
         messages.push({
           role: "tool",
           tool_call_id: call.id,
@@ -364,10 +372,19 @@ export async function runAssistantTurn(input: {
 
       try {
         let value: unknown;
-        if (requestData) {
+        const invalid = management || clarify
+          ? reportArgsError(clarify ? clarifyQuestionTool : reopen ? previousDurationTool : tool!.definition, parsed) : null;
+        if (invalid) value = { error: invalid };
+        else if (clarify) {
+          followUpQuestion = clarification(parsed);
+          value = { clarification: true };
+        } else if (requestData) {
           const names = requestedReadTools(parsed.domains);
-          if (!names) value = { error: "یک تا سه حوزه از فهرست مجاز را مشخص کن." };
+          if (!names || !["record_lookup", "business_advice", "prepare_action"].includes(String(parsed.purpose))) {
+            value = { error: "هدف خواندن و یک تا سه حوزه از فهرست مجاز را مشخص کن." };
+          }
           else {
+            purpose = String(parsed.purpose);
             for (const name of names) enabledReadTools.add(name);
             value = { enabled: names, note: "حالا ابزار لازم را فراخوانی کن تا داده خوانده شود." };
           }
@@ -381,8 +398,8 @@ export async function runAssistantTurn(input: {
             reports.push(report);
             value = modelDurationSummary(report);
           }
-        } else if (tool === durationTool) {
-          const result = await durationTool.run(parsed, { user, todayJalali });
+        } else if (call.name === durationTool.definition.name) {
+          const result = await tool!.run(parsed, { user, todayJalali }) as Awaited<ReturnType<typeof durationTool.run>>;
           if (!('report' in result) || !result.report) value = result;
           else {
             reports.push(result.report);
@@ -391,8 +408,18 @@ export async function runAssistantTurn(input: {
         } else {
           value = await tool!.run(parsed, { user, todayJalali });
         }
+        const error = value && typeof value === "object" && "error" in value ? String(value.error) : null;
+        if (management && error) roundReportErrors.push(error);
+        if (formatter && !error) verifiedAnswers.push(formatter(value, parsed));
         const { content, complete } = serialiseResult(value);
-        const ok = complete && !(value && typeof value === 'object' && 'error' in value);
+        const partialDemand = call.name === "product_demand" && (value as DemandReport | undefined)?.truncated;
+        const ok = !error && !partialDemand && (management || complete);
+        if (ok && tool && !management) {
+          const page = formatRecordPage(call.name, value);
+          if (page) recordPage = page;
+          else hasRecordEvidence ||= purpose === "record_lookup" || !scoped;
+          hasAdviceEvidence ||= adviceReads.has(call.name);
+        }
         steps.push({ tool: call.name, arguments: call.arguments, ok });
         messages.push({
           role: "tool",
@@ -407,6 +434,7 @@ export async function runAssistantTurn(input: {
          * and a question that ends in a stack trace helps nobody.
          */
         steps.push({ tool: call.name, arguments: call.arguments, ok: false });
+        if (management) roundReportErrors.push("بخشی از داده‌های گزارش در حال حاضر از ERP قابل دریافت نیست.");
         console.error(`assistant tool ${call.name} failed`, err);
         messages.push({
           role: "tool",
@@ -417,9 +445,19 @@ export async function runAssistantTurn(input: {
         });
       }
     }
+    if (roundReportErrors.length) reportErrors = [...new Set(roundReportErrors)];
+    if (verifiedAnswers.length || reports.length || followUpQuestion) {
+      return {
+        ok: true, reports, proposals, steps,
+        reply: [...verifiedAnswers, ...(verifiedAnswers.length || reports.length ? roundReportErrors : reportErrors), followUpQuestion]
+          .filter(Boolean).join("\n\n") || undefined,
+        usage: { promptTokens, completionTokens },
+      };
+    }
   }
 
-  if (reports.length) return { ok: true, reports, steps, proposals, usage: { promptTokens, completionTokens } };
+  if (reportErrors.length) return { ok: true, reply: reportErrors.join("\n\n"), steps, proposals };
+  if (recordPage) return { ok: true, reply: recordPage, steps, proposals };
   return {
     ok: false,
     error: `پاسخ در ${config.maxToolCalls} مرحله جمع نشد. سوال را کوچک‌تر بپرسید یا سقف مراحل را در تنظیمات بالا ببرید.`,

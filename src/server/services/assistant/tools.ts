@@ -1,7 +1,7 @@
 import { SALE_SELECT, buildCostLookup, grossProfitOf, isSale } from '../customerValueService';
 import { getTodayShamsi } from "../../../dateUtils";
 import { getDb } from "../../db";
-import { AuthUser, canSeeCosts } from "../../auth";
+import { AuthUser, canSeeCosts, hasPermission } from "../../auth";
 import { parseListQuery } from "../../listing";
 import {
   redactCustomerValues, redactProduct, redactProformas, redactPurchaseOrders,
@@ -27,9 +27,10 @@ import { productDemand } from "../demandService";
 import { summarizeProjectFinance } from "../projectFinance";
 import { businessHealthCheck, customerOpportunities, processBottlenecks } from "../advisorService";
 import { projectLossReport } from "../projectLossReport";
+import { MANAGEMENT_METRICS, managementMetrics } from "./managementMetrics";
 import { DURATION_MEASURES, processDurations, type DurationMeasure, type DurationQuery } from "./processDurations";
 import { saveDurationReport } from "./durationReports";
-import { dateToJalali, jalaliToDate } from "../../dates";
+import { dateToJalali, jalaliToDate, normalizeJalali } from "../../dates";
 import type { ChatToolDefinition } from "./provider";
 
 /**
@@ -154,12 +155,37 @@ export const projectLossReasonsTool = {
     }),
   },
   run: async (args, ctx) => {
+    const customerId = str(args.customerId);
+    if (customerId && !hasPermission(ctx.user, "customers")) return { error: "دسترسی به اطلاعات مشتریان برای این حساب فعال نیست." };
+    const customer = customerId ? await getCustomer(customerId, ctx.user) : null;
+    if (customerId && !customer) return { error: "مشتری یافت نشد یا در دسترس این حساب نیست." };
     const report = await projectLossReport({
-      fromDate: str(args.fromDate), toDate: str(args.toDate), customerId: str(args.customerId),
+      fromDate: str(args.fromDate), toDate: str(args.toDate), customerId,
     }, ctx.user);
     if ("error" in report) return report;
-    return { ...report, distinctReasons: report.reasons.length, reasons: report.reasons.slice(0, 10) };
+    return { ...report, customer: customer?.companyName ?? undefined,
+      distinctReasons: report.reasons.length, reasons: report.reasons.slice(0, 10) };
   },
+} satisfies AssistantTool;
+
+export const managementMetricsTool = {
+  definition: {
+    name: "management_metrics",
+    description: "گزارش مدیریتی محاسبه‌شده در ERP. فیلتر و تفکیک کاربر را حفظ کن و شاخص‌ها را با هم عوض نکن. "
+      + Object.entries(MANAGEMENT_METRICS).map(([key, def]) => `${key}: ${def.label} (${def.basis}). تفکیک: ${def.groups.join(", ")}`).join("؛ "),
+    parameters: object({
+      metric: { type: "string", enum: Object.keys(MANAGEMENT_METRICS) },
+      groupBy: { type: "string", enum: ["total", "month", "status", "customer", "owner", "channel", "campaign"], description: "تفکیک سازگار با شاخص. پیش‌فرض total." },
+      fromDate: { type: "string", description: "آغاز بازهٔ اصلی شمسی، YYYY/MM/DD، در صورت درخواست" },
+      toDate: { type: "string", description: "پایان بازهٔ اصلی شمسی، YYYY/MM/DD، در صورت درخواست" },
+      compareFromDate: { type: "string", description: "آغاز بازهٔ مقایسه، صرفاً در صورت درخواست مقایسه" },
+      compareToDate: { type: "string", description: "پایان بازهٔ مقایسه، صرفاً در صورت درخواست مقایسه" },
+      customerId: { type: "string", description: "شناسهٔ واقعی مشتری از ابزار جستجوی مشتریان" },
+      order: { type: "string", enum: ["highest", "lowest"], description: "ترتیب رتبه‌بندی گروه‌ها" },
+      limit: { type: "integer", minimum: 1, maximum: 20, description: "تعداد گروه‌های نمایش‌داده‌شده، پیش‌فرض ۱۰" },
+    }, ["metric"]),
+  },
+  run: (args, ctx) => managementMetrics(args, ctx.user),
 } satisfies AssistantTool;
 
 export function durationAdjustment(args: Record<string, unknown>): Pick<DurationQuery, 'maxDays' | 'excludeOutliers'> | { error: string } {
@@ -175,6 +201,7 @@ export function durationAdjustment(args: Record<string, unknown>): Pick<Duration
 
 export function assistantTools(): AssistantTool[] {
   return [
+    managementMetricsTool,
     projectLossReasonsTool,
     {
       definition: {
@@ -198,7 +225,10 @@ export function assistantTools(): AssistantTool[] {
           + " کالا، این ابزار پاسخ نیست؛ از product_demand استفاده کن.",
         parameters: object({}),
       },
-      run: async (_args, ctx) => dashboardSummary(ctx.user),
+      run: async (_args, ctx) => ["projects", "customers", "products", "proformas", "purchaseOrders"]
+        .every((permission) => hasPermission(ctx.user, permission))
+        ? dashboardSummary(ctx.user)
+        : { error: "برای دریافت خلاصهٔ کل داشبورد، دسترسی ماژول‌های مرتبط لازم است." },
     },
 
     {
@@ -251,7 +281,10 @@ export function assistantTools(): AssistantTool[] {
           ["projectIds"],
         ),
       },
-      run: async (args) => {
+      run: async (args, ctx) => {
+        if (!hasPermission(ctx.user, "projects") || !hasPermission(ctx.user, "proformas")) {
+          return { error: "دسترسی پروژه و پیش‌فاکتور برای این گزارش لازم است." };
+        }
         const ids = Array.isArray(args.projectIds)
           ? args.projectIds.map(str).filter(Boolean).slice(0, 20) : [];
         const map = await summarizeProjectFinance(ids);
@@ -362,9 +395,8 @@ export function assistantTools(): AssistantTool[] {
       definition: {
         name: "activity_stats",
         description:
-          "آمار زمان انجام کارها در کل شرکت یا یک بازه: میانگین و میانه‌ی روزهای"
-          + " باز بودن هر دسته‌بندی فعالیت، تعداد نمونه‌ها، و میانگین فاصله‌ی"
-          + " بین فعالیت‌ها. برای «میانگین زمان انجام هر فعالیت» از این استفاده کن."
+          "آمار زمان انجام کارها در کل شرکت یا یک بازه: میانگین و میانهٔ روزهای"
+          + " باز بودن هر دسته‌بندی فعالیت و تعداد نمونه‌ها. برای «میانگین زمان انجام هر فعالیت» از این استفاده کن."
           + " برای زمان بین دو رویداد مثل دریافت درخواست تا ارسال پیش‌فاکتور از process_durations استفاده کن.",
         parameters: object({
           fromDate: { type: "string", description: "تاریخ شمسی YYYY/MM/DD (اختیاری)" },
@@ -373,31 +405,29 @@ export function assistantTools(): AssistantTool[] {
         }),
       },
       run: async (args, ctx) => {
+        if (!hasPermission(ctx.user, "projects")) return { error: "دسترسی پروژه‌ها برای گزارش فعالیت‌ها لازم است." };
         const db = getDb();
-        const where: Record<string, unknown> = {};
-        if (str(args.category)) where.categoryName = str(args.category);
-
+        const from = normalizeJalali(str(args.fromDate));
+        const to = normalizeJalali(str(args.toDate)) ?? ctx.todayJalali;
+        if ((args.fromDate && !from) || (args.toDate && !normalizeJalali(str(args.toDate))) || (from && from > to)) {
+          return { error: "بازهٔ زمانی فعالیت‌ها معتبر نیست." };
+        }
         const groups = await db.projectCategoryGroup.findMany({
-          where,
+          where: {
+            categoryName: str(args.category) || undefined,
+            startDateJalali: { gte: from ?? undefined, lte: to },
+          },
           select: {
             categoryName: true, status: true,
             startDateJalali: true, endDateJalali: true,
-            _count: { select: { activities: true } },
           },
-          take: 5000,
+          take: 5001,
         });
-
-        const from = str(args.fromDate) || null;
-        const to = str(args.toDate) || ctx.todayJalali;
+        if (groups.length > 5000) return { error: "برای محاسبهٔ کامل زمان فعالیت‌ها، بازه یا دسته‌بندی را محدود کنید." };
 
         const byCategory = new Map<string, number[]>();
-        let inRange = 0;
 
         for (const group of groups) {
-          if (!group.startDateJalali) continue;
-          if (from && group.startDateJalali < from) continue;
-          if (to && group.startDateJalali > to) continue;
-          inRange++;
           // Only finished stages have a duration; an open one is still running
           // and averaging it in would understate every figure here.
           if (group.status !== "اتمام کار" || !group.endDateJalali) continue;
@@ -415,7 +445,7 @@ export function assistantTools(): AssistantTool[] {
             category,
             completedCount: sorted.length,
             averageDays: Math.round((sum / sorted.length) * 10) / 10,
-            medianDays: sorted[Math.floor(sorted.length / 2)],
+            medianDays: (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2,
             minDays: sorted[0],
             maxDays: sorted[sorted.length - 1],
           };
@@ -424,7 +454,7 @@ export function assistantTools(): AssistantTool[] {
         const allDays = [...byCategory.values()].flat();
         return {
           range: { from, to },
-          stagesInRange: inRange,
+          stagesInRange: groups.length,
           completedStagesMeasured: allDays.length,
           overallAverageDays: allDays.length
             ? Math.round((allDays.reduce((a, d) => a + d, 0) / allDays.length) * 10) / 10
@@ -521,10 +551,10 @@ export function assistantTools(): AssistantTool[] {
           + " شده، چه تعدادی، از چند مشتری، و چند ردیفش برنده یا بازنده شده است."
           + " پاسخ همیشه در سطح «کالا»ست مگر groupBy را عوض کنی."
           + " برای این پرسش‌ها همین ابزار درست است: بیشترین/کمترین درخواست،"
-          + " پرتکرارترین کالا، پرفروش‌ترین کالا، کالایی که بیشتر باخته‌ایم،"
+          + " پرتکرارترین کالا، پرفروش‌ترین از نظر تعداد، کالایی که بیشتر باخته‌ایم،"
           + " تقاضای یک دسته یا یک بازه زمانی."
           + " خروجی یک فیلد measured دارد که می‌گوید دقیقاً چه چیزی شمرده شده؛"
-          + " آن را در پاسخت بازگو کن.",
+          + " جدول بر اساس همان مبنا نمایش داده می‌شود. این ابزار مبلغ فروش و سود به تفکیک کالا را محاسبه نمی‌کند.",
         parameters: object({
           source: {
             type: "string",
@@ -548,19 +578,26 @@ export function assistantTools(): AssistantTool[] {
           to: { type: "string", description: "تا تاریخ شمسی YYYY/MM/DD (اختیاری)" },
           category: { type: "string", description: "فقط یک دسته‌بندی کالا (اختیاری)" },
           search: { type: "string", description: "محدود کردن به کالاهایی با این نام (اختیاری)" },
-          limit: { type: "number", description: "چند ردیف برگردد، حداکثر ۵۰" },
+          rankBy: { type: "string", enum: ["requests", "lines", "quantity", "parties"], description: "رتبه‌بندی با تعداد سند، ردیف، واحد یا مشتری/تأمین‌کننده. پیش‌فرض تعداد سند." },
+          order: { type: "string", enum: ["highest", "lowest"] },
+          limit: { type: "integer", minimum: 1, maximum: 50, description: "چند ردیف برگردد، حداکثر ۵۰" },
         }),
       },
-      run: async (args, ctx) => productDemand({
-        source: demandSourceOf(args.source),
-        grouping: demandGroupingOf(args.groupBy),
-        outcome: demandOutcomeOf(args.outcome),
-        fromJalali: str(args.from) || null,
-        toJalali: str(args.to) || null,
-        category: str(args.category) || null,
-        search: str(args.search) || null,
-        limit: Math.min(50, Math.max(1, num(args.limit, 15))),
-      }, ctx.user),
+      run: async (args, ctx) => {
+        const source = demandSourceOf(args.source);
+        const outcome = demandOutcomeOf(args.outcome);
+        if (source !== "PROFORMA" && outcome !== "ALL") return { error: "نتیجهٔ برد و باخت فقط برای ردیف‌های پیش‌فاکتور ثبت می‌شود." };
+        return productDemand({
+          source, outcome, grouping: demandGroupingOf(args.groupBy),
+          fromJalali: str(args.from) || null,
+          toJalali: str(args.to) || null,
+          category: str(args.category) || null,
+          search: str(args.search) || null,
+          rankBy: args.rankBy as "requests" | "lines" | "quantity" | "parties" | undefined,
+          order: args.order as "highest" | "lowest" | undefined,
+          limit: Math.min(50, Math.max(1, num(args.limit, 10))),
+        }, ctx.user);
+      },
     },
 
     {
@@ -703,7 +740,9 @@ export function assistantTools(): AssistantTool[] {
           + " بدون پاسخ، و آن‌هایی که بیش از دو هفته باز مانده‌اند.",
         parameters: object({}),
       },
-      run: async (_args, ctx) => followUpSummary(ctx.user, ctx.todayJalali),
+      run: async (_args, ctx) => hasPermission(ctx.user, "proformas")
+        ? { ...await followUpSummary(ctx.user, ctx.todayJalali), asOf: ctx.todayJalali }
+        : { error: "این حساب اجازهٔ دیدن پیگیری‌های فروش را ندارد." },
     },
 
     {
