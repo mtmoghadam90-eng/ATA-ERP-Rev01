@@ -5698,6 +5698,32 @@ head("Printed proforma: the multi-page rules");
     products: [], showBrand: true,
   });
 
+  const { detailToProforma, proformaToWriteInput } = await import("../src/api/proformaAdapter");
+  const { mapItem } = await import("../src/server/services/proformaService");
+  const pricedItems = [
+    { ...item(1), originCountryCode: "CN" },
+    { ...item(2), originCountryCode: "DE" },
+    { ...item(3), originCountryCode: null },
+  ];
+  const originPreview = (showOriginFlags?: boolean) => renderProformaDocument({
+    proforma: { ...proforma, items: pricedItems, showOriginFlags } as never,
+    template, products: [], showBrand: false,
+  });
+  ok("an absent or unticked print option renders no flag", !originPreview().includes("/country-flags/") && !originPreview(false).includes("/country-flags/"));
+  const flagged = originPreview(true);
+  ok("selected countries print small flags next to the matching product names",
+    /INSTRUMENT 1<img src="\/country-flags\/cn\.svg" alt="چین" width="20"/.test(flagged)
+    && /INSTRUMENT 2<img src="\/country-flags\/de\.svg"/.test(flagged));
+  ok("an unknown legacy origin has no flag even when printing them is enabled", !/INSTRUMENT 3<img/.test(flagged));
+  eq("a new item with no explicitly supplied origin defaults to China", mapItem({ productName: "فلومتر" }, "دلار")?.originCountryCode, "CN");
+  eq("a recorded country normalizes to a valid ISO code", mapItem({ productName: "فلومتر", originCountryCode: " de " }, "دلار")?.originCountryCode, "DE");
+  eq("unknown or invalid origins do not become claims of manufacture", mapItem({ productName: "فلومتر", originCountryCode: "XX" }, "دلار")?.originCountryCode, null);
+  const adapted = detailToProforma({ ...proforma, items: pricedItems, showOriginFlags: true } as never);
+  const write = proformaToWriteInput(adapted);
+  eq("editing carries the checked print setting and each line's country back to the API",
+    JSON.stringify([write.showOriginFlags, write.items?.map((line) => line.originCountryCode)]), JSON.stringify([true, ["CN", "DE", null]]));
+  eq("a document read without the print setting stays unticked", detailToProforma({ ...proforma, items: [] } as never).showOriginFlags, false);
+
   /** The declarations inside one CSS rule, by selector. */
   const ruleBody = (selector: string): string => {
     const at = doc.indexOf(`${selector} {`);

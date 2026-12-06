@@ -15,6 +15,7 @@ export interface ProformaItemRow {
   productId: string | null;
   variantId: string | null;
   productName: string;
+  originCountryCode: string | null;
   productCode: string | null;
   brand: string | null;
   tagNumber: string | null;
@@ -111,6 +112,7 @@ export interface ProformaRow {
 }
 
 export interface ProformaDetail extends Omit<ProformaRow, "items"> {
+  showOriginFlags: boolean;
   contactCustomerId: string | null;
   contactPrefix: string | null;
   deliveryDateJalali: string | null;
@@ -139,6 +141,7 @@ export interface ProformaReferences {
 export interface ProformaWriteInput {
   proformaNumber?: string;
   proformaType?: string;
+  showOriginFlags?: boolean;
   customerId?: string;
   contactCustomerId?: string | null;
   contactPrefix?: string | null;

@@ -96,6 +96,7 @@ import { buildCustomerOptions, buildCustomerOptionsFromSubset } from "../utils/c
 import { useProjectJump } from "../api/useProjectJump";
 import ProjectCodeLink from "./ProjectCodeLink";
 import { renderProformaDocument } from "../utils/proformaDocument";
+import { DEFAULT_ORIGIN_COUNTRY, ORIGIN_COUNTRIES, originFlag } from "../utils/originCountries";
 import { getContactInfoError } from "../utils/customerValidation";
 import { getCodeError, cleanCode } from "../utils/documentCodes";
 import type { DuplicateMatch } from "../utils/customerDuplicates";
@@ -1007,6 +1008,7 @@ export default function ProformasView({
   // Form states for creating/editing proforma
   const [proformaType, setProformaType] =
     useState<Proforma["proformaType"]>("FINANCIAL");
+  const [showOriginFlags, setShowOriginFlags] = useState(false);
   const [customerId, setCustomerId] = useState("");
   const [contactCustomerId, setContactCustomerId] = useState("");
   const [contactPrefix, setContactPrefix] = useState("");
@@ -1357,6 +1359,7 @@ export default function ProformasView({
     setContactPrefix("");
     setProjectId("");
     setProformaType("FINANCIAL");
+    setShowOriginFlags(false);
     setProformaNumber("");
     setIssueDate(getTodayShamsi());
     setExpiryDate(addDaysToShamsi(getTodayShamsi(), 30));
@@ -1366,6 +1369,7 @@ export default function ProformasView({
       {
         productId: products[0]?.id || "",
         productName: products[0]?.displayName || "",
+        originCountryCode: DEFAULT_ORIGIN_COUNTRY,
         productCode: products[0]?.code || "",
         brand: products[0]?.brand || "",
         quantity: 1,
@@ -1427,6 +1431,7 @@ export default function ProformasView({
 
     setEditingProforma(pf);
     setProformaType(pf.proformaType || "FINANCIAL");
+    setShowOriginFlags(pf.showOriginFlags === true);
     setCustomerId(pf.customerId);
     setContactCustomerId(pf.contactCustomerId || "");
     latestPrefixSubject.current = "";
@@ -1467,6 +1472,7 @@ export default function ProformasView({
       productId: item.productId,
       variantId: item.variantId,
       productName: item.productName,
+      originCountryCode: item.originCountryCode ?? null,
       productCode: item.productCode,
       brand: item.brand,
       tagNumber: item.tagNumber,
@@ -1654,6 +1660,7 @@ export default function ProformasView({
         productId: line.productId === 'generic' ? '' : line.productId,
         variantId: line.variantId,
         productName: prod?.displayName || line.name,
+        originCountryCode: DEFAULT_ORIGIN_COUNTRY,
         productCode: (variant?.sku ?? prod?.code) || '',
         brand: prod?.brand || '',
         quantity: line.quantity,
@@ -1738,6 +1745,7 @@ export default function ProformasView({
         productId: product?.id ?? "",
         variantId: variant?.id,
         productName: item.productName,
+        originCountryCode: DEFAULT_ORIGIN_COUNTRY,
         productCode: item.sku || item.productCode || "",
         brand: item.brand || product?.brand || "",
         quantity: 1,
@@ -1805,6 +1813,7 @@ export default function ProformasView({
     return {
         productId: firstProd.id,
         productName: firstProd.displayName,
+        originCountryCode: DEFAULT_ORIGIN_COUNTRY,
         productCode: firstProd.code,
         brand: firstProd.brand,
         quantity: qty,
@@ -2309,6 +2318,7 @@ export default function ProformasView({
       productId: prodId,
       variantId: undefined, // Reset variant if product changes
       productName: prod.displayName,
+      originCountryCode: newItems[index].originCountryCode,
       productCode: prod.code,
       brand: prod.brand,
       supplyMethod: prod.supplyType === "ORDER" ? "ORDER" : "INVENTORY",
@@ -2616,6 +2626,7 @@ export default function ProformasView({
         ...editingProforma,
         proformaNumber: cleanCode(proformaNumber) || editingProforma.proformaNumber,
         proformaType,
+        showOriginFlags,
         customerId,
         customerName,
         contactCustomerId: isLegal ? contactCustomerId : undefined,
@@ -2649,6 +2660,7 @@ export default function ProformasView({
       addProforma({
         proformaNumber: cleanCode(proformaNumber),
         proformaType,
+        showOriginFlags,
         customerId,
         customerName,
         contactCustomerId: isLegal ? contactCustomerId : undefined,
@@ -4986,7 +4998,16 @@ export default function ProformasView({
                   <h4 className="font-bold text-xs text-slate-700">
                     اقلام پیشنهاد تجهیزات ابزاردقیق
                   </h4>
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="flex items-center gap-1.5 cursor-pointer select-none text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200/80 px-2.5 py-1.5 rounded-lg border border-slate-200 transition">
+                      <input
+                        type="checkbox"
+                        checked={showOriginFlags}
+                        onChange={(e) => setShowOriginFlags(e.target.checked)}
+                        className="rounded border-slate-300 text-sky-500 focus:ring-sky-500 w-4 h-4 cursor-pointer"
+                      />
+                      <span>نمایش پرچم کشور سازنده در خروجی</span>
+                    </label>
                     <label className="flex items-center gap-1.5 cursor-pointer select-none text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200/80 px-2.5 py-1.5 rounded-lg border border-slate-200 transition">
                       <input
                         type="checkbox"
@@ -5258,7 +5279,7 @@ export default function ProformasView({
                         in prose and not an amount somebody copies out
                         (`formatMoney`'s rule, from the other side).
                       */}
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span
                           data-item-row-number={idx + 1}
                           className="inline-flex items-center justify-center min-w-[1.5rem] h-6 px-1.5 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-500"
@@ -5266,6 +5287,18 @@ export default function ProformasView({
                           {(idx + 1).toLocaleString("fa-IR")}
                         </span>
                         <span className="text-[10px] font-semibold text-slate-400">ردیف</span>
+                        <label className="mr-auto flex items-center gap-2 text-xs font-medium text-slate-600">
+                          کشور سازنده
+                          <select
+                            aria-label={`کشور سازنده ردیف ${idx + 1}`}
+                            value={item.originCountryCode ?? ""}
+                            onChange={(e) => handleItemFieldChange(idx, "originCountryCode", e.target.value || null)}
+                            className="w-32 max-w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-sky-500"
+                          >
+                            <option value="">نامشخص</option>
+                            {ORIGIN_COUNTRIES.map(({ code, name }) => <option key={code} value={code}>{name}</option>)}
+                          </select>
+                        </label>
                       </div>
                       {/*
                         The goods first, across the whole row.
@@ -5283,6 +5316,10 @@ export default function ProformasView({
                         <div className="w-full min-w-0">
                           <div className="flex flex-col gap-2 w-full min-w-0">
                             <div className="flex gap-1.5 items-center w-full min-w-0">
+                              {item.productName && (() => {
+                                const flag = originFlag(item.originCountryCode);
+                                return flag && <img src={flag.url} alt={flag.name} title={flag.name} width={20} height={14} className="h-3.5 w-5 shrink-0 rounded-sm border border-slate-200 object-cover" />;
+                              })()}
                               {!item.productId ? (
                                 <div className="flex-1 flex flex-col gap-1.5 w-full min-w-0">
                                   <input
