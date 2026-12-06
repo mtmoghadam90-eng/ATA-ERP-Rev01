@@ -451,6 +451,8 @@ export function registerMessagingRoutes(app: express.Express, deps: RouteDeps): 
         typeof req.query.customerId === "string" ? req.query.customerId : null,
         typeof req.query.projectId === "string" ? req.query.projectId : null,
         typeof req.query.proformaId === "string" ? req.query.proformaId : null,
+        undefined,
+        { channel: isChannel(req.query.channel) ? req.query.channel : null },
       );
       res.json({ success: true, variables: values });
     } catch (err) {

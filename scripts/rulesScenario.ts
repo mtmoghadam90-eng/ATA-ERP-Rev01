@@ -3358,7 +3358,7 @@ head("Template variables: the palette and the values agree");
     // A `select` on the project that reached into its proformas would be the
     // same fault one step earlier, so read the project's own block too.
     const projectBlock = body.slice(
-      body.indexOf("if (projectId)"), body.indexOf("if (customerId)"));
+      body.indexOf("if (projectId)"), body.indexOf("const customer = customerId"));
     ok("...nor pulled in with the project", !/proforma/i.test(projectBlock));
 
     // And the three callers that can name one really do, or the value is a
@@ -3502,7 +3502,7 @@ head("Message templates use the named project expert and module responsible");
     moduleResponsibles: { proformas: "مسئول فروش" },
   }) as never;
   const resolve = (texts: string[], projectId: string | null = "project") =>
-    messageVariables(null, projectId, null, texts, db as never, settings);
+    messageVariables(null, projectId, null, texts, { db: db as never, readSettings: settings });
 
   const body = "{contactFirstName} عزیز،\nسلام\nمن {projectExpertName} کارشناس پروژه {projectName} شما با شماره پیگیری {projectTrackingNumber} هستم.\nدر صورت نیاز با {companyPhone} داخلی {projectExpertExtension} تماس بگیرید.";
   const module = "{moduleResponsible.proformas.name} — داخلی {moduleResponsible.proformas.extension}";
@@ -25130,12 +25130,32 @@ head("{addressee} names the family name only");
 {
   const { messageAddressee } = await import("../src/utils/honorific");
   eq("a man: honorific and family name", messageAddressee("مرد", { firstName: "علی", lastName: "رضایی" }), "جناب آقای مهندس رضایی");
+  eq("a stored title variant is valid and a compound surname stays whole", messageAddressee("آقاي", { firstName: "محمد جواد", lastName: "آخوند زاده" }), "جناب آقای مهندس آخوند زاده");
   eq("a woman: the same", messageAddressee("زن", { firstName: "مریم", lastName: "کاظمی نسب" }), "سرکار خانم مهندس کاظمی نسب");
-  eq("no honorific keeps the whole name", messageAddressee(null, { firstName: "علی", lastName: "رضایی" }), "علی رضایی");
+  eq("unknown gender keeps the surname without guessing an honorific", messageAddressee(null, { firstName: "علی", lastName: "رضایی" }), "رضایی");
   eq("no stored family name keeps the whole name", messageAddressee("مرد", { firstName: "علی رضایی", lastName: "" }), "جناب آقای مهندس علی رضایی");
   eq("a company keeps its name", messageAddressee("", { companyName: "شرکت نمونه" }), "شرکت نمونه");
-  const ms = readFileSync("src/server/services/messaging/messageService.ts", "utf8");
-  ok("the message variables use it", /values\.addressee = messageAddressee\(addressee\.gender, addressee\);/.test(ms));
+
+  const { messageVariables } = await import("../src/server/services/messaging/messageService");
+  const customer = { companyName: "محمد جواد آخوند زاده", firstName: "محمد جواد", lastName: "آخوند زاده", customerType: "حقیقی", mobile: "09121234567", gender: null, notes: "عنوان: آقای" };
+  const contact = { companyName: "مریم احمدی", firstName: "مریم", lastName: "احمدی", customerType: "حقیقی", mobile: null, email: "test@example.com", gender: "زن" };
+  const db = {
+    project: { findUnique: async () => ({ customerId: "customer", messagingContactId: "contact", messagingChannel: "SMS" }) },
+    customer: { findUnique: async ({ where }: { where: { id: string } }) => where.id === "contact" ? contact : customer },
+  };
+  const body = "{{addressee}} درخواست شما ثبت شد.";
+  const options = { db: db as never, readSettings: async () => ({}) as never };
+  const sms = await messageVariables(null, "project", null, [body], options);
+  eq("automation SMS: uses the reachable recipient and their stored title", renderTemplate(body, sms), "جناب آقای مهندس آخوند زاده درخواست شما ثبت شد.");
+  eq("automation SMS: the full-name tag still uses the same recipient", sms.contactName, "محمد جواد آخوند زاده");
+  const email = await messageVariables(null, "project", null, [body], { ...options, channel: CHANNELS.EMAIL });
+  eq("automation email: names the configured contact when she is reachable", email.addressee, "سرکار خانم مهندس احمدی");
+  customer.notes = "";
+  eq("automation SMS: with neither gender nor explicit title the given name is still omitted", (await messageVariables(null, "project", null, [body], options)).addressee, "آخوند زاده");
+  customer.customerType = "حقوقی";
+  customer.companyName = "شرکت نمونه";
+  customer.notes = "عنوان: آقای";
+  eq("automation SMS: an imported company stays a company", (await messageVariables(null, "project", null, [body], options)).addressee, "شرکت نمونه");
 }
 
 head("A project exempted from automated messages is saved as exempted");

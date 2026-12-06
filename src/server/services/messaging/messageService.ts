@@ -8,12 +8,13 @@ import { loadSettings } from "../../settings";
 import {
   ALL_CHANNELS, ALL_SMS_CONFIG_FIELDS, ALL_SMS_SECRET_FIELDS, BALE_MODES, baleModeOf,
   CHANNELS, Channel, MAX_SEND_ATTEMPTS, MESSAGE_STATUS, MessageAudience, QuietHours,
-  isChannel,
+  isChannel, RECIPIENT_PROBLEM_LABELS,
   isCustomerFacing, nextSendableTime, quietHoursFor, renderTemplate, resolveRecipient, retryDelayMs,
   MODULE_MESSAGE_VARIABLES, messageVariableRefusal, shouldRetry, templateVariables,
 } from "../../../utils/messaging";
 import { BaleChatsResult, BaleConfig, baleRecentChats, SendResult, sendThrough } from "./drivers";
-import { messageAddressee, namePrefixFor } from "../../../utils/honorific";
+import { genderOf, messageAddressee, namePrefixFor } from "../../../utils/honorific";
+import { genderFromNotes } from "../../../utils/customerImport";
 import { WHATSAPP_PER_PASS, whatsappGapMs } from "../../../utils/whatsapp";
 import { TELEGRAM_PER_PASS, telegramGapMs } from "../../../utils/telegram";
 import { replannedTime } from "../../../utils/messageReplan";
@@ -573,6 +574,34 @@ export interface AddressedSendInput {
   createdByName?: string | null;
 }
 
+const MESSAGE_CONTACT_SELECT = {
+  companyName: true, firstName: true, lastName: true, customerType: true, gender: true, notes: true,
+  mobile: true, email: true, baleChatId: true, doNotContact: true,
+} as const;
+type MessageContact = Prisma.CustomerGetPayload<{ select: typeof MESSAGE_CONTACT_SELECT }>;
+
+function contactNameOf(contact: MessageContact): string {
+  return `${contact.firstName ?? ""} ${contact.lastName ?? ""}`.trim() || contact.companyName;
+}
+
+async function resolveCustomerMessageRecipient(
+  contact: MessageContact | null,
+  customer: MessageContact | null,
+  channelOverride: Channel | null | undefined,
+  projectChannel: string | null | undefined,
+) {
+  const channel = channelOverride ?? (isChannel(projectChannel) ? projectChannel : CHANNELS.SMS);
+  const baleMode = channel === CHANNELS.BALE
+    ? baleModeOf((await providerConfig(CHANNELS.BALE))?.config)
+    : null;
+  const baleByPhone = baleMode === BALE_MODES.SAFIR;
+  const candidate = (person: MessageContact | null) => person && { ...person, name: contactNameOf(person) };
+  return {
+    ...resolveRecipient([candidate(contact), candidate(customer)], channel, { baleByPhone }),
+    baleMode,
+  };
+}
+
 export async function queueForCustomer(
   input: AddressedSendInput,
 ): Promise<{ queued: boolean; reason?: string; suppressed?: boolean; messageId?: string }> {
@@ -613,56 +642,16 @@ export async function queueForCustomer(
   const customerId = input.customerId ?? project?.customerId ?? null;
   if (!customerId) return { queued: false, reason: "مشتری این پیام مشخص نیست." };
 
-  const select = {
-    id: true, companyName: true, firstName: true, lastName: true,
-    mobile: true, email: true, baleChatId: true, doNotContact: true,
-  } as const;
-
-  const customer = await db.customer.findUnique({ where: { id: customerId }, select });
+  const customer = await db.customer.findUnique({ where: { id: customerId }, select: MESSAGE_CONTACT_SELECT });
   if (!customer) return { queued: false, reason: "مشتری یافت نشد." };
 
   const contact = project?.messagingContactId
-    ? await db.customer.findUnique({ where: { id: project.messagingContactId }, select })
+    ? await db.customer.findUnique({ where: { id: project.messagingContactId }, select: MESSAGE_CONTACT_SELECT })
     : null;
 
-  const nameOf = (c: typeof customer | null) => {
-    if (!c) return null;
-    const person = `${c.firstName ?? ""} ${c.lastName ?? ""}`.trim();
-    return person || c.companyName || null;
-  };
-
-  const asCandidate = (c: typeof customer | null) => (c ? {
-    name: nameOf(c),
-    mobile: c.mobile,
-    email: c.email,
-    baleChatId: c.baleChatId,
-    doNotContact: c.doNotContact,
-  } : null);
-
-  const channel = input.channel
-    ?? (isChannel(project?.messagingChannel) ? project.messagingChannel : null)
-    ?? CHANNELS.SMS;
-
-  // The named contact first, the customer's own details as the fallback.
-  /*
-   * Bale through Safir is addressed by the mobile, the bot by a chat id — and
-   * which one is a fact about the provider row, so it is read here rather than
-   * guessed. Read only for Bale: for every other channel the answer cannot
-   * change the address, and a query per queued message for nothing is a cost.
-   */
-  const baleMode = channel === CHANNELS.BALE
-    ? baleModeOf((await providerConfig(CHANNELS.BALE))?.config)
-    : null;
-  const baleByPhone = baleMode === BALE_MODES.SAFIR;
-
-  const { recipient, problem } = resolveRecipient(
-    [asCandidate(contact), asCandidate(customer)],
-    channel,
-    { baleByPhone },
-  );
+  const { recipient, problem, baleMode } = await resolveCustomerMessageRecipient(contact, customer, input.channel, project?.messagingChannel);
 
   if (!recipient) {
-    const { RECIPIENT_PROBLEM_LABELS } = await import("../../../utils/messaging");
     return { queued: false, reason: problem ? RECIPIENT_PROBLEM_LABELS[problem] : undefined };
   }
 
@@ -1220,7 +1209,7 @@ export async function sendManual(
   const bodyTemplate = input.body || template?.body || "";
   const subjectTemplate = input.subject || template?.subject || "";
   const texts = [bodyTemplate, subjectTemplate];
-  const variables = await messageVariables(input.customerId, input.projectId, input.proformaId, texts);
+  const variables = await messageVariables(input.customerId, input.projectId, input.proformaId, texts, { channel });
   const refusal = messageVariableRefusal(texts, variables);
   if (refusal) return { queued: false, reason: refusal };
 
@@ -1281,8 +1270,11 @@ export async function messageVariables(
   projectId?: string | null,
   proformaId?: string | null,
   templates?: readonly (string | null | undefined)[],
-  db = getDb(),
-  readSettings = loadSettings,
+  { db = getDb(), readSettings = loadSettings, channel }: {
+    db?: ReturnType<typeof getDb>;
+    readSettings?: typeof loadSettings;
+    channel?: Channel | null;
+  } = {},
 ): Promise<Record<string, unknown>> {
   const values: Record<string, unknown> = {};
   const used = templates ? new Set(templates.flatMap(templateVariables)) : null;
@@ -1303,14 +1295,15 @@ export async function messageVariables(
    * them. The text has to agree with the envelope — «جناب آقای مهندس رضایی»
    * arriving on somebody else's phone is worse than no honorific at all.
    */
-  let addressee: { firstName?: string | null; lastName?: string | null; companyName?: string | null; gender?: string | null } | null = null;
+  let contact: MessageContact | null = null;
+  let projectChannel: string | null = null;
 
   if (projectId) {
     const project = await db.project.findUnique({
       where: { id: projectId },
       select: {
         code: true, name: true, status: true, customerId: true,
-        messagingContactId: true, salesExpert: true, customerInquiryNumber: true,
+        messagingContactId: true, messagingChannel: true, salesExpert: true, customerInquiryNumber: true,
         customer: { select: { companyName: true } },
       },
     });
@@ -1321,28 +1314,24 @@ export async function messageVariables(
       values.projectExpertName = project.salesExpert?.trim();
       values.projectTrackingNumber = project.customerInquiryNumber?.trim();
       values.customerName = project.customer?.companyName ?? "";
+      projectChannel = project.messagingChannel;
       if (!customerId) customerId = project.customerId;
 
       if (project.messagingContactId) {
-        addressee = await db.customer.findUnique({
+        contact = await db.customer.findUnique({
           where: { id: project.messagingContactId },
-          select: { companyName: true, firstName: true, lastName: true, gender: true },
+          select: MESSAGE_CONTACT_SELECT,
         });
       }
     }
   }
 
-  if (customerId) {
-    const customer = await db.customer.findUnique({
+  const customer = customerId
+    ? await db.customer.findUnique({
       where: { id: customerId },
-      select: { companyName: true, firstName: true, lastName: true, gender: true },
-    });
-    if (customer) {
-      const person = `${customer.firstName ?? ""} ${customer.lastName ?? ""}`.trim();
-      values.customerName = customer.companyName || person;
-      if (!addressee) addressee = customer;
-    }
-  }
+      select: MESSAGE_CONTACT_SELECT,
+    }) : null;
+  if (customer) values.customerName = customer.companyName || contactNameOf(customer);
 
   /*
    * The quotation this message is about, and **only** when one is named.
@@ -1364,19 +1353,19 @@ export async function messageVariables(
     if (proforma) values.proformaNumber = proforma.proformaNumber;
   }
 
+  // For incomplete contact details a preview can still display the intended
+  // name. When both records exist, use the chosen channel to select the person.
+  const addressee = contact && customer
+    ? (await resolveCustomerMessageRecipient(contact, customer, channel, projectChannel)).candidate ?? contact
+    : contact ?? customer;
   if (addressee) {
-    const person = `${addressee.firstName ?? ""} ${addressee.lastName ?? ""}`.trim();
-    const name = person || addressee.companyName || "";
-    values.contactName = name;
+    const isCompany = addressee.customerType === "حقوقی";
+    const gender = isCompany ? null
+      : genderOf(addressee.gender) ? addressee.gender : genderFromNotes(addressee.notes);
+    values.contactName = contactNameOf(addressee);
     values.contactFirstName = addressee.firstName?.trim();
-    /*
-     * Blank for a company and for a person whose gender was never recorded,
-     * which is most of the list — hence `addressee`, where the two are joined
-     * with the space in between only when there is something on both sides.
-     */
-    values.namePrefix = namePrefixFor(addressee.gender);
-    // The honorific and the family name only: «جناب آقای مهندس رضایی».
-    values.addressee = messageAddressee(addressee.gender, addressee);
+    values.namePrefix = namePrefixFor(gender);
+    values.addressee = isCompany ? addressee.companyName : messageAddressee(gender, addressee);
   }
 
   const extensionNames = new Map<string, string>();
