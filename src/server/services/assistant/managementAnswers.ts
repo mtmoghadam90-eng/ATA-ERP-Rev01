@@ -41,7 +41,7 @@ export function formatRecordPage(tool: string, value: unknown): string | null {
   ).filter(Boolean);
   return [
     `**نتایج جست‌وجوی ${label}**`,
-    value.total ? `تعداد نتایج مطابق فیلتر جست‌وجو: ${n(value.total)}.` : "رکوردی مطابق جست‌وجو پیدا نشد.",
+    value.total ? `${n(value.total)} رکورد با فیلتر جست‌وجو مطابقت دارد.` : "رکوردی مطابق جست‌وجو پیدا نشد.",
     rows.length ? rows.map((row) => `- ${row}`).join("\n") : "",
     value.total > rows.length ? `${n(rows.length)} نتیجه از صفحهٔ دریافت‌شده نمایش داده شد.` : "",
   ].filter(Boolean).join("\n\n");
@@ -55,8 +55,8 @@ export function formatMetricReport(report: MetricReport, args: Record<string, un
     return n(amount) + suffix;
   };
   const show = (row: MetricRow) => [row.label, value(row.value), row.sample, row.gap ?? "—"];
-  const scope = `مبنای گزارش: ${def.basis}. بازه: ${period(report.period.from, report.period.to)}.`
-    + (report.customer ? ` مشتری: ${text(report.customer)}.` : "");
+  const scope = `مبنای محاسبه، ${def.basis} است. بازهٔ گزارش ${period(report.period.from, report.period.to)} است.`
+    + (report.customer ? ` گزارش به مشتری «${text(report.customer)}» محدود است.` : "");
   const ranked = [...report.rows].sort((a, b) => {
     if (report.groupBy === "month" || report.groupBy === "status") return a.label.localeCompare(b.label, "fa");
     if (a.value === null) return b.value === null ? a.label.localeCompare(b.label, "fa") : 1;
@@ -73,8 +73,9 @@ export function formatMetricReport(report: MetricReport, args: Record<string, un
     `**${def.label}**`,
     scope,
     table(["بازه یا گروه", "مقدار", "تعداد در مبنا", "دادهٔ ناقص"], rows.map(show)),
-    report.comparison ? `تفاوت دورهٔ اول با دورهٔ دوم: **${value(report.comparison.difference, true)}**.` : "",
-    report.comparison?.relativePercent != null ? `درصد تغییر نسبت به دورهٔ دوم: **${n(report.comparison.relativePercent)}٪**.` : "",
+    report.comparison ? (report.comparison.difference === null ? "تفاوت دو دوره از داده‌های موجود قابل محاسبه نیست."
+      : `تفاوت دورهٔ اول با دورهٔ دوم **${value(report.comparison.difference, true)}** است.`) : "",
+    report.comparison?.relativePercent != null ? `درصد تغییر نسبت به دورهٔ دوم **${n(report.comparison.relativePercent)}٪** است.` : "",
     ranked.length > displayed.length ? `${n(displayed.length)} گروه از ${n(ranked.length)} گروه نمایش داده شد. ردیف کل شامل همهٔ گروه‌هاست.` : "",
     report.total.gap ? "مقادیر مالی بر اساس بخش قابل محاسبهٔ داده‌ها هستند." : "",
     report.groupBy === "channel" ? "کانال از مقدار ثبت‌شده در پروندهٔ پروژه خوانده شده است. مقادیر پیش‌فرض ثبت‌شده هم شمرده می‌شوند." : "",
@@ -87,7 +88,8 @@ type LossReasons = Exclude<Awaited<ReturnType<typeof projectLossReport>>, { erro
 };
 
 export function formatLossReasons(report: LossReasons): string {
-  const scope = `بازه: ${period(report.from, report.to)}.` + (report.customer ? ` مشتری: ${text(report.customer)}.` : "");
+  const scope = `بازهٔ گزارش ${period(report.from, report.to)} است.` +
+    (report.customer ? ` گزارش به مشتری «${text(report.customer)}» محدود است.` : "");
   if (!report.totalProjects) return `در این گزارش پروژه‌ای با وضعیت «باخته» وجود ندارد. ${scope}`;
   const leader = report.reasons[0];
   if (!leader) return `برای هیچ‌یک از **${n(report.totalProjects)} پروژهٔ باخته** دلیلی در گزارش پیدا نشد. ${scope}`;
@@ -96,7 +98,7 @@ export function formatLossReasons(report: LossReasons): string {
     : `پرتکرارترین دلیل باخت **«${text(leader.reason)}»** بوده، با **${n(leader.count)} پروژه** (${n(leader.share)}٪).`;
   return [
     headline,
-    `مبنا: **${n(report.totalProjects)} پروژهٔ باخته**. ${scope}`,
+    `گزارش **${n(report.totalProjects)} پروژهٔ باخته** را در بر می‌گیرد. ${scope}`,
     table(["دلیل باخت", "تعداد پروژه", "سهم از کل"], report.reasons.map((row) => [row.reason, row.count, `${n(row.share)}٪`])),
     report.missingReasons ? `برای **${n(report.missingReasons)} پروژه** دلیلی در گزارش پیدا نشد.` : "",
     report.distinctReasons > report.reasons.length
@@ -111,12 +113,12 @@ export function formatDemand(report: DemandReport, args: Record<string, unknown>
   return [
     "**تقاضای کالا**",
     text(report.measured),
-    `ترتیب: ${args.order === "lowest" ? "کمترین" : "بیشترین"} ${criteria}.`,
+    `جدول از ${args.order === "lowest" ? "کمترین" : "بیشترین"} ${criteria} مرتب شده است.`,
     report.rows.length ? table(
       [DEMAND_GROUPING_LABELS[report.grouping], "تعداد سند", "تعداد ردیف", "تعداد واحد", "تعداد مشتری یا تأمین‌کننده"],
       report.rows.map((row) => [row.label, row.requests, row.lines, row.quantity, row.parties]),
     ) : "رکوردی مطابق این محدوده پیدا نشد.",
-    `تعداد اسناد در مبنا: ${n(report.totals.documents)}. گروه‌های نمایش‌داده‌شده: ${n(report.rows.length)} از ${n(report.totals.groups)}.`,
+    `گزارش از ${n(report.totals.documents)} سند تهیه شده و ${n(report.rows.length)} گروه از ${n(report.totals.groups)} گروه را نشان می‌دهد.`,
   ].join("\n\n");
 }
 
@@ -131,9 +133,9 @@ export function formatActivityTime(report: {
   const rows = report.byCategory.slice(0, 20);
   return [
     "**زمان انجام دسته‌بندی‌های فعالیت**",
-    `بازه بر اساس تاریخ شروع: ${period(report.range.from, report.range.to)}. ${report.note}`,
-    `تعداد نمونهٔ قابل محاسبه: ${n(report.completedStagesMeasured)} از ${n(report.stagesInRange)} مرحله.`,
-    report.overallAverageDays === null ? "در این بازه میانگین قابل محاسبه نیست." : `میانگین کل: **${n(report.overallAverageDays)} روز**.`,
+    `تاریخ شروع مراحل در بازهٔ ${period(report.range.from, report.range.to)} بررسی شد. ${report.note}`,
+    `زمان ${n(report.completedStagesMeasured)} مرحله از ${n(report.stagesInRange)} مرحله قابل محاسبه بود.`,
+    report.overallAverageDays === null ? "در این بازه میانگین قابل محاسبه نیست." : `میانگین کل **${n(report.overallAverageDays)} روز** است.`,
     rows.length ? table(["دسته‌بندی", "تعداد", "میانگین (روز)", "میانه (روز)"], rows.map((row) =>
       [row.category, row.completedCount, row.averageDays, row.medianDays])) : "",
     report.byCategory.length > rows.length ? `${n(rows.length)} دسته‌بندی از ${n(report.byCategory.length)} دسته‌بندی نمایش داده شد.` : "",
