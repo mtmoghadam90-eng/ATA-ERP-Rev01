@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { getDb } from "../db";
 import { dateToJalali } from "../dates";
-import { getProformaOutcome, getWonItems } from "../proformaStatus";
+import { getProformaOutcome, getWonItems, notTechnical } from "../proformaStatus";
 import { addDaysToShamsi, addWorkingDaysToShamsi, getTodayShamsi } from "../../dateUtils";
 
 /**
@@ -54,7 +54,7 @@ export interface WonItem {
 export interface ProjectSummary {
   /** Won lines across the project's proformas, for the supply panel. */
   wonItems: WonItem[];
-  /** Latest proforma's final amount, and the currency it was quoted in. */
+  /** Latest priced proforma's final amount and currency. */
   pipelineValue: string;
   pipelineCurrency: string;
   /** First receipt against the project — the clock most delivery terms run from. */
@@ -192,7 +192,7 @@ export async function summarizeProjects(
 
   const [proformas, receipts, deliveries] = await Promise.all([
     db.proforma.findMany({
-      where: { projectId: { in: ids } },
+      where: { projectId: { in: ids }, ...notTechnical() },
       select: {
         id: true, projectId: true, proformaNumber: true, status: true,
         isCancelled: true, currency: true,

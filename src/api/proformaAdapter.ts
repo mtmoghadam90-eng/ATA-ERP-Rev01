@@ -2,6 +2,7 @@ import type { Proforma, ProformaItem } from "../types";
 import type { ProformaDetail, ProformaRow, ProformaWriteInput } from "./proformas";
 import { assertComplete, markComplete, markPartial } from "./partial";
 import { deviationEntries } from "../utils/deviations";
+import { PROFORMA_TECHNICAL_TYPE } from "../utils/moduleStatuses";
 
 /**
  * Translation between the proformas API and the `Proforma` shape the view was
@@ -182,6 +183,7 @@ export function detailToProforma(detail: ProformaDetail): Proforma {
  */
 export function proformaToWriteInput(proforma: Partial<Proforma>): ProformaWriteInput {
   assertComplete(proforma, "پیش‌فاکتور");
+  const technical = proforma.proformaType === PROFORMA_TECHNICAL_TYPE;
   return {
     proformaNumber: proforma.proformaNumber,
     proformaType: proforma.proformaType,
@@ -195,7 +197,7 @@ export function proformaToWriteInput(proforma: Partial<Proforma>): ProformaWrite
     competitorId: proforma.competitorId ?? null,
     // Zero is «not recorded», never «they quoted nothing» — the server stores
     // null for it and the gap would otherwise be an infinity.
-    competitorAmount: proforma.competitorAmount || null,
+    competitorAmount: technical ? null : proforma.competitorAmount || null,
     currency: proforma.currency,
     issueDate: proforma.issueDate ?? null,
     expiryDate: proforma.expiryDate ?? null,
@@ -203,12 +205,12 @@ export function proformaToWriteInput(proforma: Partial<Proforma>): ProformaWrite
     // Only when the form carries one: absent lets the server stamp it on the
     // save that first marks the document sent.
     ...(proforma.sentDate ? { sentDate: proforma.sentDate } : {}),
-    discountPercent: proforma.discountPercent,
-    discountAmount: proforma.discountAmount,
-    taxPercent: proforma.taxPercent,
-    taxAmount: proforma.taxAmount,
-    extraCosts: proforma.extraCosts,
-    historicalExchangeRate: proforma.historicalExchangeRate,
+    discountPercent: technical ? 0 : proforma.discountPercent,
+    discountAmount: technical ? 0 : proforma.discountAmount,
+    taxPercent: technical ? 0 : proforma.taxPercent,
+    taxAmount: technical ? 0 : proforma.taxAmount,
+    extraCosts: technical ? 0 : proforma.extraCosts,
+    historicalExchangeRate: technical ? undefined : proforma.historicalExchangeRate,
     notes: proforma.notes ?? null,
     sentMethod: proforma.sentMethod ?? null,
     sentRecipients: proforma.sentRecipients,
@@ -230,10 +232,10 @@ export function proformaToWriteInput(proforma: Partial<Proforma>): ProformaWrite
       tagNumber: item.tagNumber || null,
       quantity: item.quantity,
       unit: item.unit || null,
-      unitPriceRial: item.unitPriceRIYAL,
-      unitCost: item.unitCost ?? null,
-      costSource: item.costSource ?? null,
-      priceCalc: item.priceCalc ?? null,
+      unitPriceRial: technical ? 0 : item.unitPriceRIYAL,
+      unitCost: technical ? null : item.unitCost ?? null,
+      costSource: technical ? null : item.costSource ?? null,
+      priceCalc: technical ? null : item.priceCalc ?? null,
       supplyMethod: item.supplyMethod ?? null,
       status: item.status ?? null,
       lossReason: item.lossReason ?? null,

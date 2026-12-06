@@ -41,6 +41,16 @@ export interface ProformaTotals {
   finalAmount: number;
 }
 
+export const UNPRICED_PROFORMA_TOTALS: Readonly<ProformaTotals> = {
+  totalAmount: 0,
+  discountPercent: 0,
+  discountAmount: 0,
+  taxPercent: 0,
+  taxAmount: 0,
+  extraCosts: 0,
+  finalAmount: 0,
+};
+
 const num = (value: unknown): number => {
   const n = Number(value);
   return Number.isFinite(n) ? n : 0;

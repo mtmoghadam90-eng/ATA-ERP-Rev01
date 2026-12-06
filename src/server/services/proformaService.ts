@@ -27,7 +27,7 @@ import { processWorkflowRules } from "./workflowService";
 import { ACTIVITY_CATEGORY, logProjectFact, settleRecordHistory } from "./projectActivityLog";
 import { applyStockDelta } from "./productService";
 import { scheduleCustomerValueRecalculation } from "./customerValueRecalc";
-import { ProformaTotals, computeProformaTotals } from "../../utils/proformaTotals";
+import { ProformaTotals, computeProformaTotals, UNPRICED_PROFORMA_TOTALS } from "../../utils/proformaTotals";
 import { COST_SOURCES, CostSource, LineCost, lineNeedsCost } from "../../utils/costOfGoods";
 import { preserveLineCosts } from "../costs";
 import { canSeeCosts } from "../auth";
@@ -220,11 +220,33 @@ const LIST_SELECT = {
   _count: { select: { items: true } },
 } satisfies Prisma.ProformaSelect;
 
-/** Attaches the derived outcome so callers never re-implement the rules. */
-function withOutcome<T extends { items?: { status?: string | null; supplyMethod?: string | null }[]; status?: string | null; isCancelled?: boolean | null }>(
+/** Attaches the derived outcome and normalizes money on older technical proposals. */
+export function withOutcome<T extends { proformaType?: string | null; items?: { status?: string | null; supplyMethod?: string | null }[]; status?: string | null; isCancelled?: boolean | null }>(
   row: T,
 ): T & { outcomeStatus: ProformaOutcome } {
-  return { ...row, outcomeStatus: getProformaOutcome(row) };
+  const outcomeStatus = getProformaOutcome(row);
+  if (row.proformaType !== PROFORMA_TECHNICAL_TYPE) return { ...row, outcomeStatus };
+  return {
+    ...unpricedProjection(row, UNPRICED_DOCUMENT_MONEY),
+    items: row.items?.map((item) => unpricedProjection(item, UNPRICED_ITEM_MONEY)),
+    outcomeStatus,
+  };
+}
+
+const UNPRICED_DOCUMENT_MONEY = {
+  ...UNPRICED_PROFORMA_TOTALS, historicalExchangeRate: null, competitorAmount: null,
+};
+const UNPRICED_ITEM_MONEY = {
+  unitPriceRial: 0, totalPriceRial: 0, unitCost: null, costCurrency: null, costSource: null, priceCalc: null,
+};
+
+/** Preserve the list/detail projection and the API's decimal serialization. */
+function unpricedProjection<T extends object>(record: T, money: Record<string, number | null>): T {
+  const result = { ...record } as Record<string, unknown>;
+  for (const [field, value] of Object.entries(money)) {
+    if (Object.hasOwn(record, field)) result[field] = value === null ? null : new Prisma.Decimal(value);
+  }
+  return result as T;
 }
 
 export async function listProformas(
@@ -521,20 +543,16 @@ export function assertDeviationsComplete(items: ProformaItemInput[]): void {
  * currency, the same one its price is in — so a line that names no currency of
  * its own inherits the document's rather than being guessed at later.
  */
-function itemMapper(currency: string) {
-  return (row: ProformaItemInput) => mapItem(row, currency);
+function itemMapper(currency: string, technical: boolean) {
+  return (row: ProformaItemInput) => mapItem(row, currency, technical);
 }
 
-function mapItem(row: ProformaItemInput, currency: string): Record<string, unknown> | null {
+export function mapItem(row: ProformaItemInput, currency: string, technical = false): Record<string, unknown> | null {
   const productName = toNullableString(row?.productName, 400);
   if (!productName) return null;
 
   const quantity = toNumber(row.quantity, 1);
   const unitPrice = toNumber(row.unitPriceRial, 0);
-  const cost = normalizeLineCost(row, currency);
-  // Recompute rather than trust the client's arithmetic: a stale or tampered
-  // line total would flow straight into the invoice total.
-  const totalPrice = quantity * unitPrice;
   const productId = toNullableString(row.productId, 36);
 
   return {
@@ -550,16 +568,12 @@ function mapItem(row: ProformaItemInput, currency: string): Record<string, unkno
     // product's unit may be changed afterwards — or the line may not come from
     // the catalogue at all.
     unit: toNullableString(row.unit, 30),
-    unitPriceRial: unitPrice,
-    totalPriceRial: totalPrice,
-    unitCost: cost.unitCost,
-    costCurrency: cost.costCurrency,
-    costSource: cost.costSource,
-    // The calculator's working for this line. Stored as sent (an object or a
-    // JSON string) — it is what the modal reopens on, and nothing on the
-    // server reads a figure out of it: the line's price and cost are their
-    // own columns.
-    priceCalc: toJsonColumn(row.priceCalc),
+    ...(technical ? UNPRICED_ITEM_MONEY : {
+      unitPriceRial: unitPrice,
+      totalPriceRial: quantity * unitPrice,
+      ...normalizeLineCost(row, currency),
+      priceCalc: toJsonColumn(row.priceCalc),
+    }),
     supplyMethod: toNullableString(row.supplyMethod, 20),
     status: toNullableString(row.status, 30),
     lossReason: toNullableString(row.lossReason, 300),
@@ -846,15 +860,17 @@ export async function createProforma(input: ProformaInput, user: AuthUser, today
       (await scrubProductRefs(tx, input.items)) ?? [], user, [],
     ) as ProformaItemInput[];
 
+    const data = scalarData(input);
+    const technical = data.proformaType === PROFORMA_TECHNICAL_TYPE;
     const createCurrency = String(input.currency ?? "ریال");
-    if (canSeeCosts(user)) assertLinesCosted(items, createCurrency, input.proformaType);
+    if (canSeeCosts(user) && !technical) assertLinesCosted(items, createCurrency, input.proformaType);
     assertDeviationsComplete(items);
     // A revision names the document it revises, and a document may have one.
     await assertVersionChain(tx, input.previousVersionId);
 
     const createData: Record<string, unknown> = {
-      ...scalarData(input),
-      ...computeTotals(items, input),
+      ...data,
+      ...(technical ? UNPRICED_DOCUMENT_MONEY : computeTotals(items, input)),
       creatorUserId: input.creatorUserId ?? user.id,
     };
     stampSentDate(createData, null, todayJalali);
@@ -865,7 +881,7 @@ export async function createProforma(input: ProformaInput, user: AuthUser, today
 
     await syncChildren({
       delegate: tx.proformaItem, parentWhere: { proformaId: proforma.id },
-      rows: items, map: itemMapper(createCurrency),
+      rows: items, map: itemMapper(createCurrency, technical),
     });
 
     // Load full proforma with items to reconcile stock
@@ -893,7 +909,9 @@ export async function createProforma(input: ProformaInput, user: AuthUser, today
         action: "CREATE",
         module: "پیش‌فاکتورها",
         entityId: proforma.id,
-        description: `ایجاد پیش‌فاکتور جدید شماره ${proforma.proformaNumber} به مبلغ کل ${formatMoney(Number(proforma.finalAmount ?? 0))} ${proforma.currency || 'ریال'}`,
+        description: proforma.proformaType === PROFORMA_TECHNICAL_TYPE
+          ? `ایجاد پیشنهاد فنی شماره ${proforma.proformaNumber}`
+          : `ایجاد پیش‌فاکتور جدید شماره ${proforma.proformaNumber} به مبلغ کل ${formatMoney(Number(proforma.finalAmount ?? 0))} ${proforma.currency || 'ریال'}`,
         afterState: proforma,
       },
       user,
@@ -1012,6 +1030,8 @@ export async function updateProforma(
     const beforeLabels = await readLabels(tx, before?.customerId, before?.projectId);
 
     const data: Record<string, unknown> = scalarData(input);
+    const proformaType = String(data.proformaType ?? before?.proformaType ?? "FINANCIAL");
+    const technical = proformaType === PROFORMA_TECHNICAL_TYPE;
 
     // A partial save need not resend the currency, and a line's cost is
     // recorded in it — so fall back to what the document already is rather than
@@ -1027,15 +1047,17 @@ export async function updateProforma(
       user,
       before?.items ?? [],
     );
-    if (items !== undefined && canSeeCosts(user)) {
-      assertLinesCosted(items, documentCurrency, input.proformaType ?? before?.proformaType);
+    if (items !== undefined && canSeeCosts(user) && !technical) {
+      assertLinesCosted(items, documentCurrency, proformaType);
     }
     if (items !== undefined) assertDeviationsComplete(items as ProformaItemInput[]);
 
-    // Totals depend on the lines, so they can only be recomputed when the lines
-    // are part of this request. Otherwise the stored totals already match the
-    // stored lines and must be left alone.
-    if (items !== undefined) {
+    // A priced document only recomputes totals when lines are supplied. A
+    // technical document has no prices to carry over, even in a partial save.
+    const clearStoredPrices = items === undefined && (technical || before?.proformaType === PROFORMA_TECHNICAL_TYPE);
+    if (technical || clearStoredPrices) {
+      Object.assign(data, UNPRICED_DOCUMENT_MONEY);
+    } else if (items !== undefined) {
       Object.assign(data, computeTotals(items, input));
     }
 
@@ -1049,8 +1071,11 @@ export async function updateProforma(
     if (items !== undefined) {
       await syncChildren({
         delegate: tx.proformaItem, parentWhere: { proformaId: id },
-        rows: items, map: itemMapper(documentCurrency),
+        rows: items, map: itemMapper(documentCurrency, technical),
       });
+    } else if (clearStoredPrices) {
+      // A status-only edit keeps item IDs, including any links to the lines.
+      await tx.proformaItem.updateMany({ where: { proformaId: id }, data: UNPRICED_ITEM_MONEY });
     }
 
     // Load full updated proforma with items for stock reconciliation
@@ -1521,7 +1546,7 @@ export async function setItemOutcomes(
      * quotation — exactly the order `syncProjectStage` is called in for the
      * same reason.
      */
-    if (competitor) {
+    if (competitor && existing.proformaType !== PROFORMA_TECHNICAL_TYPE) {
       const data: Record<string, unknown> = {};
       if ("competitorId" in competitor) {
         data.competitorId = toNullableString(competitor.competitorId, 36);

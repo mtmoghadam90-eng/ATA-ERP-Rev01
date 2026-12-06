@@ -336,7 +336,7 @@ export default function SalesFollowUpTab({ active, settings, categoryCompletion 
                       )}
                     </td>
                     <td className="p-3 font-mono font-bold text-slate-800 whitespace-nowrap">
-                      {formatMoney(row.finalAmount)} {row.currency}
+                      {row.proformaType === 'TECHNICAL' ? 'بدون مبلغ' : `${formatMoney(row.finalAmount)} ${row.currency}`}
                     </td>
                     <td className="p-3 font-mono text-slate-600 whitespace-nowrap">
                       {row.sentDateJalali ?? row.issueDateJalali ?? '—'}

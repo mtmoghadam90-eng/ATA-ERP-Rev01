@@ -1,7 +1,7 @@
 import { toPersianDigits } from "../../numUtils";
 import { formatMoney } from "../../numUtils";
 import { getProformaOutcome } from "../proformaStatus";
-import { PROFORMA_SENT_STATUS } from "../../utils/moduleStatuses";
+import { PROFORMA_SENT_STATUS, PROFORMA_TECHNICAL_TYPE } from "../../utils/moduleStatuses";
 
 /**
  * What actually changed in a proforma, written out for the project timeline.
@@ -33,6 +33,7 @@ export interface ChangeItem {
 }
 
 export interface ChangeSnapshot {
+  proformaType?: string | null;
   status?: string | null;
   isCancelled?: boolean | null;
   currency?: string | null;
@@ -114,7 +115,7 @@ function byName(items: ChangeItem[] | null | undefined): Map<string, ChangeItem>
   return map;
 }
 
-function itemClauses(before: ChangeItem[], after: ChangeItem[]): string[] {
+function itemClauses(before: ChangeItem[], after: ChangeItem[], priced: boolean): string[] {
   const clauses: string[] = [];
   const was = byName(before);
   const now = byName(after);
@@ -144,7 +145,7 @@ function itemClauses(before: ChangeItem[], after: ChangeItem[]): string[] {
         + ` به ${formatMoney(num(item.quantity))} تغییر کرد`,
       );
     }
-    if (num(previous.unitPriceRial) !== num(item.unitPriceRial)) {
+    if (priced && num(previous.unitPriceRial) !== num(item.unitPriceRial)) {
       clauses.push(
         `بهای واحد ${`«${name}»`} از ${formatMoney(num(previous.unitPriceRial))}`
         + ` به ${formatMoney(num(item.unitPriceRial))} تغییر کرد`,
@@ -169,6 +170,7 @@ export function describeProformaChanges(
 ): string[] {
   if (!before) return [];
   const clauses: string[] = [];
+  const priced = after.proformaType !== PROFORMA_TECHNICAL_TYPE;
 
   if (!before.isCancelled && after.isCancelled) clauses.push("سند لغو شد");
   if (before.isCancelled && !after.isCancelled) clauses.push("لغو سند برداشته شد");
@@ -195,7 +197,7 @@ export function describeProformaChanges(
 
   // The lines first, then the conclusion they add up to: what happened, and
   // then what it made the document.
-  clauses.push(...itemClauses(before.items ?? [], after.items ?? []));
+  clauses.push(...itemClauses(before.items ?? [], after.items ?? [], priced));
 
   // The outcome is reported only when the lines are what decided it —
   // otherwise it is the send status again, under another name.
@@ -206,19 +208,19 @@ export function describeProformaChanges(
   }
 
   const currency = text(after.currency) || text(before.currency);
-  if (text(before.currency) !== text(after.currency)) {
+  if (priced && text(before.currency) !== text(after.currency)) {
     clauses.push(`ارز سند از «${text(before.currency) || "نامشخص"}» به «${text(after.currency) || "نامشخص"}» تغییر کرد`);
   }
-  if (num(before.finalAmount) !== num(after.finalAmount)) {
+  if (priced && num(before.finalAmount) !== num(after.finalAmount)) {
     clauses.push(
       `مبلغ نهایی از ${formatMoney(num(before.finalAmount))}`
       + ` به ${formatMoney(num(after.finalAmount))} ${currency || "ریال"} تغییر کرد`,
     );
   }
-  if (num(before.discountPercent) !== num(after.discountPercent)) {
+  if (priced && num(before.discountPercent) !== num(after.discountPercent)) {
     clauses.push(`درصد تخفیف از ${formatMoney(num(before.discountPercent))} به ${formatMoney(num(after.discountPercent))} تغییر کرد`);
   }
-  if (num(before.taxPercent) !== num(after.taxPercent)) {
+  if (priced && num(before.taxPercent) !== num(after.taxPercent)) {
     clauses.push(`درصد مالیات از ${formatMoney(num(before.taxPercent))} به ${formatMoney(num(after.taxPercent))} تغییر کرد`);
   }
 
@@ -317,13 +319,14 @@ export function proformaCreatedSentence(p: ChangeSnapshot & {
   itemCount: number;
   customerName?: string | null;
 }): string {
-  const head = `پیش‌فاکتور شماره ${p.proformaNumber} شامل ${count(p.itemCount)} قلم کالا`
+  const technical = p.proformaType === PROFORMA_TECHNICAL_TYPE;
+  const head = `${technical ? "پیشنهاد فنی" : "پیش‌فاکتور"} شماره ${p.proformaNumber} شامل ${count(p.itemCount)} قلم کالا`
     + (text(p.customerName) ? ` برای «${text(p.customerName)}»` : "")
     + " توسط {actor} صادر شد";
   const details: string[] = [];
   if (text(p.issueDateJalali)) details.push(`تاریخ صدور: ${text(p.issueDateJalali)}`);
   if (text(p.expiryDateJalali)) details.push(`اعتبار تا ${text(p.expiryDateJalali)}`);
-  if (num(p.finalAmount) > 0) details.push(`مبلغ نهایی: ${formatMoney(num(p.finalAmount))} ${text(p.currency) || "ریال"}`);
+  if (!technical && num(p.finalAmount) > 0) details.push(`مبلغ نهایی: ${formatMoney(num(p.finalAmount))} ${text(p.currency) || "ریال"}`);
   const sentence = head + (details.length ? ` (${details.join("، ")})` : "");
   if (text(p.status) === PROFORMA_SENT_STATUS) {
     const how = sentDescription(p);

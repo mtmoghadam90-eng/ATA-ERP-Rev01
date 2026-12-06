@@ -6071,8 +6071,8 @@ head("Proforma issue date sort spans projects and pages");
   const rows = [
     { id: "date-1", proformaNumber: "PF-OLD", issueDateJalali: "1405/07/01", projectId: projectA.id, project: projectA },
     { id: "date-2", proformaNumber: "PF-MIDDLE", issueDateJalali: "1405/08/01", projectId: projectB.id, project: projectB },
-    { id: "date-3", proformaNumber: "PF-NEW", issueDateJalali: "1405/09/01", projectId: projectA.id, project: projectA },
-    { id: "date-4", proformaNumber: "PF-LATEST", issueDateJalali: "1405/10/01", projectId: null, project: null },
+    { id: "date-3", proformaNumber: "PF-NEW", issueDateJalali: "1405/09/01", projectId: projectA.id, project: projectA, proformaType: "FINANCIAL", finalAmount: "1250" },
+    { id: "date-4", proformaNumber: "PF-LATEST", issueDateJalali: "1405/10/01", projectId: null, project: null, proformaType: "TECHNICAL", finalAmount: "4079.81" },
   ].map((row) => ({ status: "پیش‌نویس", outcomeStatus: "پیش‌نویس", currency: "ریال", items: [], ...row }));
   const reads: { sort: string | null; order: string | null; page: number }[] = [];
   g.fetch = async (input: string) => {
@@ -6102,6 +6102,10 @@ head("Proforma issue date sort spans projects and pages");
     await sort("desc");
     ok("newest first displays a single ordered list including quotes without a project",
       reads.at(-1)?.sort === "issueDate" && numbers() === "PF-LATEST,PF-NEW");
+    const displayedRows = [...host.querySelectorAll('tbody tr')];
+    ok("a technical proposal hides even a legacy amount and exchange conversion",
+      !!displayedRows[0]?.textContent?.includes('بدون مبلغ') && !displayedRows[0]?.textContent?.includes('4,079.81'));
+    ok("the same list still shows the financial quotation's amount", !!displayedRows[1]?.textContent?.includes('1,250'));
     const next = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.trim() === "بعدی");
     await act(async () => next?.click());
     ok("continuing to page two preserves the selected issue date order",

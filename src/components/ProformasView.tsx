@@ -119,7 +119,7 @@ import {
 } from "../utils/productConfig";
 import { ensureVariantForAttributes, updateProductById as applyProductChange } from "../api/productVariants";
 import { priceInWarehouseCurrency } from "../utils/finance";
-import { computeProformaTotals } from "../utils/proformaTotals";
+import { computeProformaTotals, UNPRICED_PROFORMA_TOTALS } from "../utils/proformaTotals";
 import type { useCategoryCompletion } from "../api/useCategoryCompletion";
 import { REQUEST_REVIEW_CATEGORY } from "../utils/requestReview";
 import { PROJECT_STATUSES } from "../utils/moduleStatuses";
@@ -2472,7 +2472,7 @@ export default function ProformasView({
    * 968.22. Two calculations of one thing is how the form and the document come
    * to disagree — see `src/utils/proformaTotals.ts`.
    */
-  const formTotals = computeProformaTotals({
+  const formTotals = proformaType === "TECHNICAL" ? UNPRICED_PROFORMA_TOTALS : computeProformaTotals({
     lineTotals: items.map((item) => item.quantity * item.unitPriceRIYAL),
     discountPercent,
     taxPercent,
@@ -3550,31 +3550,19 @@ export default function ProformasView({
                           </td>
                           {/* Amount */}
                           <td className="p-4 text-left font-mono font-bold text-slate-950 text-sm">
-                            <div>
-                              {formatCurrency(pf.finalAmount, pf.currency)}
-                            </div>
-                            {!pf.currency || pf.currency === "ریال" ? (
-                              <span className="text-[9px] text-slate-400 font-normal block mt-0.5">
-                                {formatToman(pf.finalAmount)}
-                              </span>
+                            {pf.proformaType === "TECHNICAL" ? (
+                              <span className="font-sans text-xs font-medium text-slate-500">بدون مبلغ</span>
                             ) : (
-                              <span className="text-[9px] text-slate-400 font-normal block mt-0.5">
-                                {(() => {
-                                  const engCurrency =
-                                    mapPersianCurrencyToEnglish(
-                                      pf.currency || "ریال",
-                                    );
-                                  const rateObj = engCurrency
-                                    ? exchangeRates.find(
-                                        (r) => r.currency === engCurrency,
-                                      )
-                                    : undefined;
-                                  const rate = rateObj
-                                    ? rateObj.rateToRIYAL
-                                    : 1;
-                                  return `تسعیر: ${formatMoney(pf.finalAmount * rate)} ریال`;
-                                })()}
-                              </span>
+                              <>
+                                <div>{formatCurrency(pf.finalAmount, pf.currency)}</div>
+                                <span className="text-[9px] text-slate-400 font-normal block mt-0.5">
+                                  {!pf.currency || pf.currency === "ریال" ? formatToman(pf.finalAmount) : (() => {
+                                    const code = mapPersianCurrencyToEnglish(pf.currency);
+                                    const rate = exchangeRates.find((row) => row.currency === code)?.rateToRIYAL ?? 1;
+                                    return `تسعیر: ${formatMoney(pf.finalAmount * rate)} ریال`;
+                                  })()}
+                                </span>
+                              </>
                             )}
                           </td>
                           {/* Status Badge */}
