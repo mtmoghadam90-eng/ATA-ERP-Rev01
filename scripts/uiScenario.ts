@@ -6086,6 +6086,18 @@ head("Proforma issue date sort spans projects and pages");
       const ordered = order === "asc" ? rows : [...rows].reverse();
       payload = { ...payload, rows: ordered.slice((page - 1) * 2, page * 2), total: 4, page, totalPages: 2 };
     }
+    if (url.pathname === "/api/proformas/date-4") {
+      payload = {
+        proforma: {
+          ...rows[3],
+          showOriginFlags: false,
+          items: [
+            { id: "line-cn", productName: "Flow meter", originCountryCode: "CN", quantity: 1 },
+            { id: "line-de", productName: "Pressure transmitter", originCountryCode: "DE", quantity: 1 },
+          ],
+        },
+      };
+    }
     return { ok: true, status: 200, json: async () => payload };
   };
   const host = document.body.appendChild(document.createElement("div"));
@@ -6106,6 +6118,21 @@ head("Proforma issue date sort spans projects and pages");
     ok("a technical proposal hides even a legacy amount and exchange conversion",
       !!displayedRows[0]?.textContent?.includes('بدون مبلغ') && !displayedRows[0]?.textContent?.includes('4,079.81'));
     ok("the same list still shows the financial quotation's amount", !!displayedRows[1]?.textContent?.includes('1,250'));
+    const printOption = () => [...host.querySelectorAll('label')]
+      .find((label) => label.textContent?.trim() === 'نمایش پرچم کشور سازنده در خروجی')?.querySelector('input');
+    const preview = () => host.querySelector('iframe[title="پیش‌نمایش سند"]')?.getAttribute('srcdoc');
+    const openPreview = displayedRows[0]?.querySelector<HTMLButtonElement>('button[title="مشاهده و چاپ"]');
+    await act(async () => openPreview?.click());
+    ok('the print preview starts with country flags off', printOption()?.checked === false &&
+      !!preview()?.includes('Flow meter') && !preview()?.includes('/country-flags/'));
+    await act(async () => printOption()?.click());
+    ok('enabling country flags updates the print preview with each line’s country',
+      printOption()?.checked === true && !!preview()?.includes('/country-flags/cn.svg') && !!preview()?.includes('/country-flags/de.svg'));
+    await act(async () => printOption()?.click());
+    ok('turning country flags off removes them from the print preview',
+      printOption()?.checked === false && !!preview() && !preview()?.includes('/country-flags/'));
+    const closePreview = [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'بستن پیش‌نمایش');
+    await act(async () => closePreview?.click());
     const next = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.trim() === "بعدی");
     await act(async () => next?.click());
     ok("continuing to page two preserves the selected issue date order",
@@ -6119,12 +6146,9 @@ head("Proforma issue date sort spans projects and pages");
     const newQuote = [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'صدور پیش‌فاکتور جدید');
     await act(async () => newQuote?.click());
     const country = host.querySelector<HTMLSelectElement>('select[aria-label="کشور سازنده ردیف 1"]');
-    const printOption = () => [...host.querySelectorAll('label')]
-      .find((label) => label.textContent?.trim() === 'نمایش پرچم کشور سازنده در خروجی')?.querySelector('input');
-    ok('a new proforma line defaults to China while print flags start disabled', country?.value === 'CN' && printOption()?.checked === false);
+    ok('a new proforma line defaults to China and the form has no print option', country?.value === 'CN' && !printOption());
     if (country) await act(async () => { country.value = 'DE'; handlers(country).onChange?.({ target: country }); });
-    await act(async () => printOption()?.click());
-    ok('the form allows changing the country and opting into print flags', country?.value === 'DE' && printOption()?.checked === true);
+    ok('the form still allows changing the country', country?.value === 'DE');
   } finally {
     act(() => root.unmount());
     host.remove();
