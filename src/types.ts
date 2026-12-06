@@ -326,6 +326,7 @@ export interface ProformaItem {
   productId: string;
   variantId?: string;
   productName: string;
+  originCountryCode?: string | null;
   productCode: string;
   brand: string;
   quantity: number;
@@ -411,6 +412,7 @@ export interface Proforma {
   id: string;
   proformaNumber: string; // Auto-generated based on template
   proformaType?: 'FINANCIAL' | 'TECHNICAL' | 'AFTER_SALES';
+  showOriginFlags?: boolean;
   customerId: string;
   customerName: string;
   contactCustomerId?: string; // مخاطب انتخاب شده (مشتری حقیقی مرتبط)

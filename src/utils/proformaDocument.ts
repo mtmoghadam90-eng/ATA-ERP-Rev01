@@ -6,6 +6,7 @@ import { namePrefixFor } from "./honorific";
 import { proformaDocumentTitle } from "./moduleStatuses";
 import { filledDeviationEntries, hasDeviations } from "./deviations";
 import { PRINT_FONT_FACE } from "./printFont";
+import { originFlag } from "./originCountries";
 
 /**
  * The proforma, as a standalone A4 document.
@@ -220,6 +221,7 @@ export function renderProformaDocument(input: ProformaDocumentInput): string {
   const itemsRows = pf.items
     .map((item, index) => {
       const prod = products.find((p) => p.id === item.productId);
+      const flag = pf.showOriginFlags === true ? originFlag(item.originCountryCode) : null;
       const imgToRender =
         item.selectedImage && item.selectedImage !== "none"
           ? item.selectedImage
@@ -251,7 +253,7 @@ export function renderProformaDocument(input: ProformaDocumentInput): string {
              an RTL cell put them at the opposite side of the text they
              belong to. -->
         <div style="font-weight: bold; color: #1e293b; padding-bottom: 6px; margin-bottom: 6px; border-bottom: 1px solid #f1f5f9; text-align: left; direction: ltr;">
-          ${escapeHtml(item.productName ?? "")}${overrideShowBrand && item.brand ? ` <span style="color: #4f46e5; font-size: 11px;">(${escapeHtml(item.brand)})</span>` : ""}
+          ${escapeHtml(item.productName ?? "")}${overrideShowBrand && item.brand ? ` <span style="color: #4f46e5; font-size: 11px;">(${escapeHtml(item.brand)})</span>` : ""}${flag ? `<img src="${flag.url}" alt="${escapeHtml(flag.name)}" width="20" height="14" style="display:inline-block;vertical-align:-2px;margin-inline-start:6px;object-fit:cover;border-radius:2px;" />` : ""}
           <!--
             The tag number is on its own line under the name, not trailing it.
             A tag identifies *this* instrument on *this* P&ID — «PT-1042» — so

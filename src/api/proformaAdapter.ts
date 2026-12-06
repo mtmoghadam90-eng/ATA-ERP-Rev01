@@ -3,6 +3,7 @@ import type { ProformaDetail, ProformaRow, ProformaWriteInput } from "./proforma
 import { assertComplete, markComplete, markPartial } from "./partial";
 import { deviationEntries } from "../utils/deviations";
 import { PROFORMA_TECHNICAL_TYPE } from "../utils/moduleStatuses";
+import { normalizeOriginCountry } from "../utils/originCountries";
 
 /**
  * Translation between the proformas API and the `Proforma` shape the view was
@@ -120,6 +121,7 @@ export function rowToProforma(row: ProformaRow): Proforma {
 export function detailToProforma(detail: ProformaDetail): Proforma {
   return markComplete({
     ...rowToProforma({ ...detail, items: [] } as unknown as ProformaRow),
+    showOriginFlags: detail.showOriginFlags === true,
     contactCustomerId: detail.contactCustomerId ?? undefined,
     contactName: detail.contact?.companyName ?? undefined,
     contactPrefix: detail.contactPrefix ?? undefined,
@@ -137,6 +139,7 @@ export function detailToProforma(detail: ProformaDetail): Proforma {
       productId: item.productId ?? "",
       variantId: item.variantId ?? undefined,
       productName: item.productName,
+      originCountryCode: normalizeOriginCountry(item.originCountryCode),
       productCode: item.productCode ?? "",
       brand: item.brand ?? "",
       tagNumber: item.tagNumber ?? undefined,
@@ -187,6 +190,7 @@ export function proformaToWriteInput(proforma: Partial<Proforma>): ProformaWrite
   return {
     proformaNumber: proforma.proformaNumber,
     proformaType: proforma.proformaType,
+    showOriginFlags: proforma.showOriginFlags,
     customerId: proforma.customerId,
     contactCustomerId: proforma.contactCustomerId ?? null,
     contactPrefix: proforma.contactPrefix ?? null,
@@ -227,6 +231,7 @@ export function proformaToWriteInput(proforma: Partial<Proforma>): ProformaWrite
       productId: item.productId || null,
       variantId: item.variantId || null,
       productName: item.productName,
+      originCountryCode: item.originCountryCode,
       productCode: item.productCode || null,
       brand: item.brand || null,
       tagNumber: item.tagNumber || null,

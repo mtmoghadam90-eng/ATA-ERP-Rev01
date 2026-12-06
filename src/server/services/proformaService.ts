@@ -31,6 +31,7 @@ import { ProformaTotals, computeProformaTotals, UNPRICED_PROFORMA_TOTALS } from 
 import { COST_SOURCES, CostSource, LineCost, lineNeedsCost } from "../../utils/costOfGoods";
 import { preserveLineCosts } from "../costs";
 import { canSeeCosts } from "../auth";
+import { DEFAULT_ORIGIN_COUNTRY, normalizeOriginCountry } from "../../utils/originCountries";
 
 /**
  * Proforma data access.
@@ -330,6 +331,7 @@ export interface ProformaItemInput {
   productId?: string | null;
   variantId?: string | null;
   productName?: string;
+  originCountryCode?: string | null;
   productCode?: string | null;
   brand?: string | null;
   tagNumber?: string | null;
@@ -405,6 +407,7 @@ export async function assertVersionChain(
 export interface ProformaInput {
   proformaNumber?: string;
   proformaType?: string;
+  showOriginFlags?: boolean;
   customerId?: string;
   contactCustomerId?: string | null;
   contactPrefix?: string | null;
@@ -543,8 +546,17 @@ export function assertDeviationsComplete(items: ProformaItemInput[]): void {
  * currency, the same one its price is in — so a line that names no currency of
  * its own inherits the document's rather than being guessed at later.
  */
-function itemMapper(currency: string, technical: boolean) {
-  return (row: ProformaItemInput) => mapItem(row, currency, technical);
+function itemMapper(
+  currency: string, technical: boolean, storedItems: { id: string; originCountryCode: string | null }[] = [],
+) {
+  const previousOrigins = new Map(storedItems.map((item) => [item.id, item.originCountryCode]));
+  return (row: ProformaItemInput) => {
+    // Older clients did not send a country. An ID that belongs to this quote
+    // keeps its stored value, including null for rows written before the field.
+    const originCountryCode = row.originCountryCode === undefined && row.id
+      ? previousOrigins.get(row.id) : row.originCountryCode;
+    return mapItem({ ...row, originCountryCode }, currency, technical);
+  };
 }
 
 export function mapItem(row: ProformaItemInput, currency: string, technical = false): Record<string, unknown> | null {
@@ -559,6 +571,8 @@ export function mapItem(row: ProformaItemInput, currency: string, technical = fa
     productId,
     variantId: toNullableString(row.variantId, 36),
     productName,
+    originCountryCode: row.originCountryCode === undefined
+      ? DEFAULT_ORIGIN_COUNTRY : normalizeOriginCountry(row.originCountryCode),
     productCode: toNullableString(row.productCode, 60),
     brand: toNullableString(row.brand, 150),
     tagNumber: normalizeTagNumbers(row.tagNumber),
@@ -631,6 +645,7 @@ function scalarData(input: ProformaInput): Record<string, unknown> {
 
   if ("proformaNumber" in input) set("proformaNumber", toNullableString(input.proformaNumber, 60));
   if ("proformaType" in input) set("proformaType", toNullableString(input.proformaType, 20) ?? "FINANCIAL");
+  if (typeof input.showOriginFlags === "boolean") set("showOriginFlags", input.showOriginFlags);
   if ("customerId" in input) set("customerId", input.customerId);
   if ("contactCustomerId" in input) set("contactCustomerId", toNullableString(input.contactCustomerId, 36));
   if ("contactPrefix" in input) set("contactPrefix", toNullableString(input.contactPrefix, 100));
@@ -1071,7 +1086,7 @@ export async function updateProforma(
     if (items !== undefined) {
       await syncChildren({
         delegate: tx.proformaItem, parentWhere: { proformaId: id },
-        rows: items, map: itemMapper(documentCurrency, technical),
+        rows: items, map: itemMapper(documentCurrency, technical, before?.items),
       });
     } else if (clearStoredPrices) {
       // A status-only edit keeps item IDs, including any links to the lines.

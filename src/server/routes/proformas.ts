@@ -20,7 +20,7 @@ import {
  */
 
 const WRITABLE: (keyof ProformaInput)[] = [
-  "proformaNumber", "proformaType", "customerId", "contactCustomerId", "contactPrefix",
+  "proformaNumber", "proformaType", "showOriginFlags", "customerId", "contactCustomerId", "contactPrefix",
   "projectId", "status", "isCancelled", "lossReason", "currency",
   // Who contested it and what they quoted. On the document rather than the
   // line: the loss is decided line by line, but who took the business is a fact

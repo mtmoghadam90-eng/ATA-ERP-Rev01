@@ -780,6 +780,7 @@ model Proforma {
   id             String @id @default(uuid()) @db.NVarChar(36)
   proformaNumber String @unique @db.NVarChar(60)
   proformaType   String @default("FINANCIAL") @db.NVarChar(20)
+  showOriginFlags Boolean @default(false)
 
   customerId String   @db.NVarChar(36)
   customer   Customer @relation("ProformaCustomer", fields: [customerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -903,6 +904,8 @@ model ProformaItem {
   productCode String? @db.NVarChar(60)
   brand       String? @db.NVarChar(150)
   tagNumber   String? @db.NVarChar(Max)
+  /// ISO alpha-2. Older lines without a recorded origin stay unknown.
+  originCountryCode String? @db.NVarChar(2)
 
   quantity       Decimal @default(1) @db.Decimal(18, 3)
   /// عدد | دستگاه | متر | … — from settings.dropdownItems.units, per line.

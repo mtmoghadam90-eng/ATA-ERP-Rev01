@@ -6116,6 +6116,15 @@ head("Proforma issue date sort spans projects and pages");
       reads.at(-1)?.sort === "issueDate" && numbers() === "PF-OLD,PF-MIDDLE");
     await sort("project");
     ok("selecting project grouping restores the accordions", host.textContent!.includes("باز کردن همه") && !numbers());
+    const newQuote = [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'صدور پیش‌فاکتور جدید');
+    await act(async () => newQuote?.click());
+    const country = host.querySelector<HTMLSelectElement>('select[aria-label="کشور سازنده ردیف 1"]');
+    const printOption = () => [...host.querySelectorAll('label')]
+      .find((label) => label.textContent?.trim() === 'نمایش پرچم کشور سازنده در خروجی')?.querySelector('input');
+    ok('a new proforma line defaults to China while print flags start disabled', country?.value === 'CN' && printOption()?.checked === false);
+    if (country) await act(async () => { country.value = 'DE'; handlers(country).onChange?.({ target: country }); });
+    await act(async () => printOption()?.click());
+    ok('the form allows changing the country and opting into print flags', country?.value === 'DE' && printOption()?.checked === true);
   } finally {
     act(() => root.unmount());
     host.remove();

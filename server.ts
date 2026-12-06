@@ -678,6 +678,12 @@ registerCampaignRoutes(app, routeDeps);
     }
   });
 
+  // Same-origin flag images also work in printed documents on offline networks.
+  app.use("/country-flags", express.static(path.join(process.cwd(), "node_modules", "flag-icons", "flags", "4x3"), {
+    index: false, redirect: false, maxAge: "1w",
+  }));
+  app.use("/country-flags", (_req, res) => { res.status(404).end(); });
+
   // Vite middleware for development, serving index.html / dist in production
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
