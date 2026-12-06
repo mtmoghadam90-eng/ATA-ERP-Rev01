@@ -384,11 +384,13 @@ export async function executeRule(
          * screen and attached to a rule ships «{namePrefix}» to the customer:
          * `renderTemplate` leaves a placeholder standing when no key backs it,
          * which is right, and there was no key. The payload wins where the two
-         * overlap, since it is closer to the event.
+         * overlap, since it is closer to the event. Recipient variables are
+         * owned by the addressing step, which knows the actual send channel.
          */
         const bodyTemplate = template?.body || config.bodyTemplate || "";
         const subjectTemplate = template?.subject || config.subjectTemplate || "";
         const templateTexts = [bodyTemplate, subjectTemplate];
+        const channel = isChannel(config.channel) ? config.channel : null;
         const values: Record<string, unknown> = await messageVariables(
           enrichedPayload.customerId ?? null,
           enrichedPayload.projectId ?? null,
@@ -401,11 +403,13 @@ export async function executeRule(
            */
           enrichedPayload.proformaId ?? null,
           templateTexts,
+          { channel },
         );
         // Only what the payload actually has. A plain spread would let a key
         // present-but-empty on the payload blank out the resolved value, and
         // `renderTemplate` substitutes a present key however empty it is.
         for (const [key, value] of Object.entries(enrichedPayload)) {
+          if (["addressee", "namePrefix", "contactName", "contactFirstName"].includes(key) && Object.hasOwn(values, key)) continue;
           if (value !== undefined && value !== null && value !== "") values[key] = value;
         }
 
@@ -548,7 +552,7 @@ export async function executeRule(
           const outcome = await queueForCustomer({
             customerId: enrichedPayload.customerId ?? null,
             projectId: enrichedPayload.projectId ?? null,
-            channel: isChannel(config.channel) ? config.channel : null,
+            channel,
             subject: renderTemplate(subjectTemplate, values) || null,
             body,
             scheduledAt: when,

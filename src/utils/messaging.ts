@@ -695,8 +695,9 @@ export type RecipientProblem =
   | "NO_ADDRESS"
   | "NO_CHANNEL";
 
-export interface RecipientResult {
+export interface RecipientResult<T extends RecipientCandidate = RecipientCandidate> {
   recipient: ResolvedRecipient | null;
+  candidate?: T;
   problem: RecipientProblem | null;
 }
 
@@ -965,14 +966,14 @@ export function internationalDigits(raw: string | null | undefined): string | nu
 export const looksLikeMobile = (value: string | null | undefined): boolean =>
   /^(\+?98|0)?9\d{9}$/.test(String(value ?? "").replace(/[\s-]/g, ""));
 
-export function resolveRecipient(
-  candidates: (RecipientCandidate | null | undefined)[],
+export function resolveRecipient<T extends RecipientCandidate>(
+  candidates: (T | null | undefined)[],
   channel: Channel | null | undefined,
   options: { baleByPhone?: boolean } = {},
-): RecipientResult {
+): RecipientResult<T> {
   if (!isChannel(channel)) return { recipient: null, problem: "NO_CHANNEL" };
 
-  const people = candidates.filter(Boolean) as RecipientCandidate[];
+  const people = candidates.filter((person): person is T => person != null);
   if (people.length === 0) return { recipient: null, problem: "NO_CONTACT" };
 
   /*
@@ -990,6 +991,7 @@ export function resolveRecipient(
     if (address) {
       return {
         recipient: { channel, address, name: person.name?.trim() || null },
+        candidate: person,
         problem: null,
       };
     }

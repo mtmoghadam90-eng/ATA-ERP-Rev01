@@ -45,9 +45,9 @@ export const STAFF_HONORIFICS = {
 export function genderOf(
   gender: string | null | undefined,
 ): "MALE" | "FEMALE" | null {
-  const value = String(gender ?? "").trim();
-  if (value === "مرد" || value === "آقا") return "MALE";
-  if (value === "زن" || value === "خانم") return "FEMALE";
+  const value = String(gender ?? "").trim().replace(/[يى]/g, "ی").toLowerCase();
+  if (value === "مرد" || value === "آقا" || value === "آقای" || value === "male") return "MALE";
+  if (value === "زن" || value === "خانم" || value === "female") return "FEMALE";
   return null;
 }
 
@@ -91,20 +91,15 @@ export function addresseeOf(
  * alone — «جناب آقای مهندس رضایی», never «جناب آقای مهندس علی رضایی», which is
  * how a letter here is addressed.
  *
- * The family name is the stored `lastName` and is never guessed out of a
- * joined name. Without an honorific the whole name stays — a bare «رضایی عزیز»
- * reads as curt — and without a `lastName` the whole name stays too, as does a
- * company's name.
+ * Use the stored `lastName` even when the honorific is unavailable. If it is
+ * missing, preserve the name on file, including an undivided legacy name.
  */
 export function messageAddressee(
   gender: string | null | undefined,
   record: { firstName?: string | null; lastName?: string | null; companyName?: string | null },
 ): string {
   const lastName = String(record.lastName ?? "").trim();
-  const person = `${String(record.firstName ?? "").trim()} ${lastName}`.trim();
-  const name = person || String(record.companyName ?? "").trim();
-  if (person && lastName && namePrefixFor(gender)) return addresseeOf(gender, lastName);
-  return addresseeOf(gender, name);
+  return addresseeOf(gender, lastName || record.firstName?.trim() || record.companyName);
 }
 
 /**
