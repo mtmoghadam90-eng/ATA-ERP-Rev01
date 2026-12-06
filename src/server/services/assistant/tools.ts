@@ -26,6 +26,7 @@ import { dashboardSummary } from "../dashboardService";
 import { productDemand } from "../demandService";
 import { summarizeProjectFinance } from "../projectFinance";
 import { businessHealthCheck, customerOpportunities, processBottlenecks } from "../advisorService";
+import { projectLossReport } from "../projectLossReport";
 import { DURATION_MEASURES, processDurations, type DurationMeasure, type DurationQuery } from "./processDurations";
 import { saveDurationReport } from "./durationReports";
 import { dateToJalali, jalaliToDate } from "../../dates";
@@ -138,6 +139,29 @@ export const durationTool = {
   },
 } satisfies AssistantTool;
 
+export const projectLossReasonsTool = {
+  definition: {
+    name: "project_loss_reasons",
+    description:
+      "رتبه‌بندی دلیل‌های ثبت‌شدهٔ باخت پروژه‌ها بر اساس تعداد پروژه، مثل «پرتکرارترین علت باخت پروژه‌ها چه بوده؟». "
+      + "همهٔ پروژه‌های باختهٔ قابل‌دسترسی شمرده می‌شوند. هر پروژه یک بار حساب می‌شود. "
+      + "پروژه‌های بدون دلیل جداگانه شمرده می‌شوند. فقط در صورت درخواست کاربر فیلتر بگذار. "
+      + "در گزارش دارای بازه، پروژه‌های بدون تاریخ ثبت باخت وارد شمارش نمی‌شوند.",
+    parameters: object({
+      fromDate: { type: "string", description: "شروع بازهٔ تاریخ ثبت باخت، شمسی YYYY/MM/DD (اختیاری)" },
+      toDate: { type: "string", description: "پایان بازهٔ تاریخ ثبت باخت، شمسی YYYY/MM/DD (اختیاری)" },
+      customerId: { type: "string", description: "شناسهٔ مشتری از search_customers (اختیاری)" },
+    }),
+  },
+  run: async (args, ctx) => {
+    const report = await projectLossReport({
+      fromDate: str(args.fromDate), toDate: str(args.toDate), customerId: str(args.customerId),
+    }, ctx.user);
+    if ("error" in report) return report;
+    return { ...report, distinctReasons: report.reasons.length, reasons: report.reasons.slice(0, 10) };
+  },
+} satisfies AssistantTool;
+
 export function durationAdjustment(args: Record<string, unknown>): Pick<DurationQuery, 'maxDays' | 'excludeOutliers'> | { error: string } {
   const { maxDays, excludeOutliers } = args;
   if ((maxDays !== undefined && (typeof maxDays !== 'number' || !Number.isSafeInteger(maxDays) || maxDays < 0))
@@ -151,6 +175,7 @@ export function durationAdjustment(args: Record<string, unknown>): Pick<Duration
 
 export function assistantTools(): AssistantTool[] {
   return [
+    projectLossReasonsTool,
     {
       definition: {
         name: "dashboard_summary",
@@ -181,7 +206,7 @@ export function assistantTools(): AssistantTool[] {
         name: "search_projects",
         description:
           "جستجوی پروژه‌ها (فرصت‌های فروش) با نام، کد یا نام کارفرما."
-          + " هر ردیف وضعیت، تاریخ‌ها و ارقام کلیدی پروژه را دارد.",
+          + " برای گزارش پرتکرارترین دلایل باخت از project_loss_reasons و برای پروندهٔ کامل از get_project استفاده کن.",
         parameters: object({
           ...PAGE_ARGS,
           status: { type: "string", description: "فیلتر وضعیت، مثلاً «برنده (موفق)»" },
@@ -190,7 +215,13 @@ export function assistantTools(): AssistantTool[] {
       run: async (args, ctx) => {
         const q = listQuery(args, ["createdAt", "code", "name", "status"]);
         if (str(args.status)) q.filters.status = str(args.status);
-        return listProjects(q, ctx.user);
+        const result = await listProjects(q, ctx.user, { withSummary: false });
+        return {
+          ...result,
+          rows: result.rows.map(({
+            id, code, name, status, lossReason, customer, owner, creationDateJalali, opportunityDateJalali, estimatedValueRial,
+          }) => ({ id, code, name, status, lossReason, customer, owner, creationDateJalali, opportunityDateJalali, estimatedValueRial })),
+        };
       },
     },
 

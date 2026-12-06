@@ -24084,6 +24084,108 @@ head("Assistant: the model requests a data category, then reads the matching ERP
   ok('initial round sends only the discovery and directly available reports', scopes[0]?.includes('request_erp_data') && !scopes[0].includes('project_profit'));
   ok('second round exposes finance tools without unrelated catalogue tools', scopes[1]?.includes('project_profit') && !scopes[1].includes('search_products'));
   eq('the final model turn receives the result returned by ERP', answer.reply, 'سود محاسبه شد.');
+
+  const oversizedTools = assistantTools().map((tool) => tool.definition.name === 'search_projects' ? {
+    ...tool, run: async () => ({ rows: [{ notes: 'x'.repeat(25_000) }] }),
+  } : tool);
+  const oversized = await runAssistantTurn({
+    history: [{ role: 'user', content: 'پروژه‌ها را پیدا کن' }], user: { id: 'analyst' },
+    config: { ...DEFAULT_ASSISTANT_CONFIG, enabled: true, maxToolCalls: 2 }, apiKey: 'fixture-only',
+  }, oversizedTools, async (request) => {
+    const last = request.messages.at(-1);
+    if (last?.role !== 'tool') return {
+      ok: true, toolCalls: [{ id: 'projects', name: 'search_projects', arguments: '{}' }],
+    };
+    return { ok: true, content: JSON.parse(last.content).truncated ? 'درخواست صفحهٔ کوچک‌تر' : 'نتیجه رسید' };
+  });
+  ok('an oversized payload sends recovery guidance and appears as an incomplete step',
+    oversized.reply === 'درخواست صفحهٔ کوچک‌تر' && oversized.steps?.[0]?.ok === false);
+}
+
+head("Assistant: rank the recorded reasons of lost projects across the full cohort");
+{
+  const { projectLossReport } = await import('../src/server/services/projectLossReport');
+  const { runAssistantTurn } = await import('../src/server/services/assistant/assistantService');
+  const { assistantTools } = await import('../src/server/services/assistant/tools');
+  const calls: { method: string; args: Record<string, unknown> }[] = [];
+  const quote = (id: string, proformaType: string, date: string, reason: string) => ({
+    id, proformaType, createdAt: new Date(date), items: [{ status: ITEM_LOST, lossReason: reason }],
+  });
+  const db = { project: {
+    groupBy: async (args: Record<string, unknown>) => {
+      calls.push({ method: "groupBy", args });
+      return [
+        { lossReason: "قیمت بالا", _count: { _all: 399 } },
+        { lossReason: "  قيمت بالا ", _count: { _all: 101 } },
+        { lossReason: "زمان تحویل", _count: { _all: 400 } },
+        { lossReason: null, _count: { _all: 701 } },
+        { lossReason: " ", _count: { _all: 1 } },
+      ];
+    },
+    findMany: async (args: Record<string, unknown>) => {
+      calls.push({ method: "findMany", args });
+      return [{ id: "legacy", proformas: [
+        quote("old", "FINANCIAL", "2026-09-10", "تأمین‌کننده"),
+        quote("new", "FINANCIAL", "2026-09-15", "قیمت بالا"),
+        quote("technical", "TECHNICAL", "2026-09-16", "مشخصات فنی"),
+      ] }];
+    },
+  } } as unknown as NonNullable<Parameters<typeof projectLossReport>[2]>;
+  const user = { id: "analyst", permissions: { projects: true, proformas: true } };
+  const report = await projectLossReport({}, user, db);
+  if ("error" in report) throw new Error(report.error);
+  eq("the SQL grouping has no page limit and includes undated losses",
+    JSON.stringify(calls[0]?.args), JSON.stringify({ by: ["lossReason"], where: { status: "باخته" }, _count: { _all: true } }));
+  eq("the full cohort counts over a thousand projects", report.totalProjects, 1602);
+  eq("Persian spelling variants are grouped and the deciding financial quote supplies the legacy reason",
+    JSON.stringify(report.reasons), JSON.stringify([
+      { reason: "قیمت بالا", count: 501, share: 31 },
+      { reason: "زمان تحویل", count: 400, share: 25 },
+    ]));
+  eq("unrecorded reasons remain outside the ranking even when they outnumber the leading reason", report.missingReasons, 701);
+  eq("the existing revision rule counts a recovered project once", report.recoveredFromQuotes, 1);
+  const limited = await projectLossReport({ fromDate: "۱۴۰۵/۰۹/۰۱", toDate: "1405/09/15", customerId: "buyer" },
+    { ...user, permissions: { projects: true, proformas: false } }, db);
+  ok("the window uses the recorded Jalali loss date and the customer's exact id",
+    JSON.stringify(calls.at(-1)?.args.where) === JSON.stringify({
+      status: "باخته", customerId: "buyer", statusChangedAtJalali: { gte: "1405/09/01", lte: "1405/09/15" },
+    }));
+  ok("without proforma access, the assistant does not inspect their line reasons",
+    "recoveredFromQuotes" in limited && limited.recoveredFromQuotes === 0 && calls.at(-1)?.method === "groupBy");
+  const completedCalls = calls.length;
+  const denied = await projectLossReport({}, { id: "other", permissions: { projects: false } }, db);
+  const invalid = await projectLossReport({ fromDate: "1405/09/15", toDate: "1405/09/01" }, user, db);
+  ok("forbidden access and invalid dates both stop before any query", "error" in denied && "error" in invalid && calls.length === completedCalls);
+
+  const mockTools = assistantTools().map((tool) => tool.definition.name === "project_loss_reasons" ? {
+    ...tool,
+    run: async (args, context) => {
+      const result = await projectLossReport(args, context.user, db);
+      return "error" in result ? result : { ...result, distinctReasons: result.reasons.length };
+    },
+  } : tool);
+  const base = { user, config: { ...DEFAULT_ASSISTANT_CONFIG, enabled: true }, apiKey: "fixture-only" };
+  const answer = await runAssistantTurn({
+    ...base, history: [{ role: "user", content: "پر تکرارترین دلیل باخت پروژه ها چی بوده" }],
+  }, mockTools, async () => { throw new Error("The unfiltered report should not depend on the provider."); });
+  ok("the exact dashboard question produces the trusted ranking, a Markdown table and coverage",
+    answer.ok && !!answer.reply?.includes("**«قیمت بالا»**") && answer.reply.includes("۵۰۱") &&
+    answer.reply.includes("| دلیل باخت |") && answer.reply.includes("۷۰۱") && answer.steps?.[0]?.tool === "project_loss_reasons");
+
+  const scopes: string[][] = [];
+  const filtered = await runAssistantTurn({
+    ...base, history: [{ role: "user", content: "پرتکرارترین دلیل باخت پروژه‌ها از ۱ تا ۱۵ آذر چه بود؟" }],
+  }, mockTools, async (request) => {
+    scopes.push(request.tools?.map((tool) => tool.name) ?? []);
+    if (scopes.length === 1) return {
+      ok: true, toolCalls: [{ id: "reasons", name: "project_loss_reasons", arguments: '{"fromDate":"1405/09/01","toDate":"1405/09/15"}' }],
+    };
+    const last = request.messages.at(-1);
+    return { ok: true, content: last?.role === "tool" && last.content.includes('"count":501') ? 'گزارش بازه آماده است.' : 'داده نرسید.' };
+  });
+  ok("the model can request the same aggregate with flexible filters in its first round",
+    scopes[0]?.includes("project_loss_reasons") && filtered.reply === "گزارش بازه آماده است." &&
+    filtered.steps?.[0]?.arguments.includes("1405/09/15"));
 }
 
 head("Code-splitting: a screen loads when it is opened, and a stale tab survives a deploy");

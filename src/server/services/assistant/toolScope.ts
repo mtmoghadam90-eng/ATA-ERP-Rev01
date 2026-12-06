@@ -10,7 +10,7 @@ const DATA_DOMAINS = {
   advice: { title: 'گلوگاه، کارهای عقب‌افتاده و پیشنهاد برای مشتری', tools: ['business_health_check', 'process_bottlenecks', 'customer_opportunities'] },
 };
 
-export const initialReadTools = ['dashboard_summary', 'process_durations', 'search_customers'];
+export const initialReadTools = ['dashboard_summary', 'process_durations', 'project_loss_reasons', 'search_customers'];
 
 export const requestDataTool: ChatToolDefinition = {
   name: 'request_erp_data',
