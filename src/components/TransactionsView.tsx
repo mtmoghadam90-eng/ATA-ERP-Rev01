@@ -525,7 +525,7 @@ export default function TransactionsView({
     // are won, whatever stage the document itself is recorded at.
     const outcome = pf.outcomeStatus ?? pf.status;
     const isSale = outcome === 'تأیید شده (برنده)' || outcome === 'نیمه برنده';
-    return isSale && pf.currency && pf.currency !== 'ریال' && (!pf.historicalExchangeRate || pf.historicalExchangeRate <= 0);
+    return pf.proformaType !== 'TECHNICAL' && isSale && pf.currency && pf.currency !== 'ریال' && (!pf.historicalExchangeRate || pf.historicalExchangeRate <= 0);
   });
 
   const incompleteTransactions = transactions.filter(t => {
@@ -926,7 +926,7 @@ export default function TransactionsView({
     if (type === 'دریافت' && projectId && !proformaId) {
       const approvedPfs = proformas.filter(pf => {
         const outcome = pf.outcomeStatus ?? pf.status;
-        return pf.projectId === projectId
+        return pf.proformaType !== 'TECHNICAL' && pf.projectId === projectId
           && (outcome === 'تأیید شده (برنده)' || outcome === 'نیمه برنده');
       });
       if (approvedPfs.length > 0) {
@@ -2239,7 +2239,8 @@ export default function TransactionsView({
                         ...proformas
                           .map(pf => ({
                             value: pf.id,
-                            label: `${pf.proformaNumber} (${pf.currency || 'ریال'}) - مبلغ: ${formatMoney(pf.finalAmount)}`
+                            label: pf.proformaType === 'TECHNICAL' ? `${pf.proformaNumber} (پیشنهاد فنی، بدون مبلغ)`
+                              : `${pf.proformaNumber} (${pf.currency || 'ریال'}) - مبلغ: ${formatMoney(pf.finalAmount)}`
                           }))
                       ]}
                       placeholder="-- انتخاب پیش‌فاکتور --"

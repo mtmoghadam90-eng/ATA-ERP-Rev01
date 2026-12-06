@@ -2524,6 +2524,34 @@ head("Cost of goods: what the server stores and what it refuses");
   ok("a technical proforma is exempt", !threw([{ productName: "فلومتر" }], "TECHNICAL"));
 }
 
+head("Technical proposals: catalogue prices are discarded on write and on legacy reads");
+{
+  const { mapItem, withOutcome } = await import("../src/server/services/proformaService");
+  const { proformaToWriteInput } = await import("../src/api/proformaAdapter");
+  const { getWonItemsCurrencyAmount, getWonItemsPreTaxCurrencyAmount } = await import("../src/utils/finance");
+  const { describeProformaChanges } = await import("../src/server/services/proformaChanges");
+  const same = (label: string, actual: unknown[], expected: unknown[]) => eq(label, JSON.stringify(actual), JSON.stringify(expected));
+  const product = { productName: "فلومتر", productId: "product", variantId: "sku", quantity: 2,
+    unitPriceRial: 2039.905, unitCost: 1250, priceCalc: { cost: 1250 }, techSpecs: "Vortex", status: "برنده" };
+  const techLine = mapItem(product, "دلار", true);
+  const financeLine = mapItem(product, "دلار");
+  same("technical line rejects both the inherited selling price and its derived total", [techLine?.unitPriceRial, techLine?.totalPriceRial], [0, 0]);
+  same("technical line does not keep warehouse cost or calculator data", [techLine?.unitCost, techLine?.priceCalc], [null, null]);
+  same("technical line keeps the catalogue link, quantity and specification", [techLine?.productId, techLine?.variantId, techLine?.quantity, techLine?.techSpecs], ["product", "sku", 2, "Vortex"]);
+  eq("financial line still uses the normal multiplication", financeLine?.totalPriceRial, 4079.81);
+
+  const legacy = { proformaType: "TECHNICAL", proformaNumber: "PF-T1", finalAmount: 4079.81, taxAmount: 38,
+    historicalExchangeRate: 2_900_000, items: [{ ...product, totalPriceRial: 4079.81 }] };
+  const read = withOutcome(legacy);
+  same("legacy API details represent unpriced amounts with decimal zero", [String(read.finalAmount), String(read.taxAmount), String(read.items[0].unitPriceRial)], ["0", "0", "0"]);
+  same("legacy read hides exchange rate without altering the original record", [read.historicalExchangeRate, legacy.finalAmount], [null, 4079.81]);
+  ok("technical documents do not get a price clause in the project log",
+    !proformaCreatedSentence({ ...legacy, itemCount: 1 }).includes("مبلغ") && !describeProformaChanges(legacy, { ...legacy, finalAmount: 0, items: [techLine as never] }).some((clause) => /مبلغ|بهای واحد/.test(clause)));
+  const duplicate = proformaToWriteInput({ ...legacy, items: [{ ...product, unitPriceRIYAL: product.unitPriceRial }] } as never);
+  same("copy and edit of a technical proposal do not send prices from the browser", [duplicate.items?.[0].unitPriceRial, duplicate.items?.[0].unitCost, duplicate.taxAmount], [0, null, 0]);
+  same("legacy technical offers cannot contribute to profit or amounts due", [getWonItemsPreTaxCurrencyAmount(legacy as never), getWonItemsCurrencyAmount(legacy as never)], [0, 0]);
+}
+
 
 /*
  * A rank is a verdict on a relationship, and half of it is about money that has

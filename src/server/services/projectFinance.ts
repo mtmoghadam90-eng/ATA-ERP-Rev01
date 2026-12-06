@@ -1,4 +1,5 @@
 import { getDb } from "../db";
+import { notTechnical } from "../proformaStatus";
 import { calculateProjectFinance } from "../../utils/finance";
 import type { ExchangeRate, Project, Proforma, Transaction } from "../../types";
 
@@ -64,7 +65,7 @@ export async function summarizeProjectFinance(
       },
     }),
     db.proforma.findMany({
-      where: { projectId: { in: projectIds } },
+      where: { projectId: { in: projectIds }, ...notTechnical() },
       select: {
         id: true, projectId: true, proformaNumber: true, status: true, isCancelled: true,
         currency: true, finalAmount: true, totalAmount: true,
@@ -202,6 +203,7 @@ export async function findMissingExchangeRates() {
   const [proformas, transactions] = await Promise.all([
     db.proforma.findMany({
       where: {
+        ...notTechnical(),
         currency: { not: "ریال" },
         OR: [{ historicalExchangeRate: null }, { historicalExchangeRate: { lte: 0 } }],
       },

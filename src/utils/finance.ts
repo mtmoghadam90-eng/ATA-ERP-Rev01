@@ -17,6 +17,7 @@ export function safeDivide(num: number, denom: number): number {
 }
 import { Proforma, Transaction, ExchangeRate, Project } from '../types';
 import { computeProformaTotals, roundMoney } from './proformaTotals';
+import { PROFORMA_TECHNICAL_TYPE } from './moduleStatuses';
 
 // Helper to map Persian currency names to English codes
 export const mapCurrencyToEnglish = (persian: string | undefined): 'USD' | 'EUR' | 'AED' | 'CNY' | 'IRR' => {
@@ -93,6 +94,7 @@ export const getProformaLiteralStatus = (pf: Proforma): 'پیش‌نویس' | '�
 
 // Helper to check if a proforma counts as a won/sales proforma
 export const isSalesProforma = (pf: Proforma): boolean => {
+  if (pf.proformaType === PROFORMA_TECHNICAL_TYPE) return false;
   const status = getProformaLiteralStatus(pf);
   return status === 'تأیید شده (برنده)' || status === 'نیمه برنده';
 };
@@ -119,6 +121,7 @@ export function getWonItemsPreTaxCurrencyAmount(pf: Proforma): number {
 
 // Amount due from the customer, including VAT. Keep this for settlements.
 export const getWonItemsCurrencyAmount = (pf: Proforma): number => {
+  if (pf.proformaType === PROFORMA_TECHNICAL_TYPE) return 0;
   const status = getProformaLiteralStatus(pf);
   if (status !== 'تأیید شده (برنده)' && status !== 'نیمه برنده') return 0;
   

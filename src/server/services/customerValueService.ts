@@ -2,7 +2,8 @@ import { Prisma } from "@prisma/client";
 import { getDb } from "../db";
 import { loadSettings } from "../settings";
 import { dateToJalali } from "../dates";
-import { getProformaOutcome } from "../proformaStatus";
+import { getProformaOutcome, notTechnical } from "../proformaStatus";
+import { PROFORMA_TECHNICAL_TYPE } from "../../utils/moduleStatuses";
 import { getWonItemsPreTaxCurrencyAmount } from "../../utils/finance";
 import { landedUnitCostOf, parseCalcFields } from "../../utils/costOfGoods";
 import {
@@ -45,7 +46,7 @@ import {
  * see `saleDateOf`.
  */
 export const SALE_SELECT = {
-  id: true, customerId: true, status: true, isCancelled: true, currency: true,
+  id: true, customerId: true, proformaType: true, status: true, isCancelled: true, currency: true,
   finalAmount: true, totalAmount: true,
   discountPercent: true, discountAmount: true, taxPercent: true, taxAmount: true,
   extraCosts: true, historicalExchangeRate: true,
@@ -73,6 +74,7 @@ const money = (value: unknown): number => Number(value ?? 0);
 function toFinanceShape(row: SaleRow): never {
   return {
     id: row.id,
+    proformaType: row.proformaType,
     status: row.status,
     isCancelled: row.isCancelled,
     currency: row.currency,
@@ -116,6 +118,7 @@ export function saleDateOf(row: { issueDate: Date; project?: { winningDate: Date
 }
 
 export function isSale(row: SaleRow): boolean {
+  if (row.proformaType === PROFORMA_TECHNICAL_TYPE) return false;
   const outcome = getProformaOutcome(row);
   return outcome === "تأیید شده (برنده)" || outcome === "نیمه برنده";
 }
@@ -415,6 +418,7 @@ export async function collectRawFigures(
    * those are read in full.
    */
   const candidates = await db.proforma.findMany({
+    where: notTechnical(),
     select: {
       id: true, customerId: true, issueDate: true,
       status: true, isCancelled: true,

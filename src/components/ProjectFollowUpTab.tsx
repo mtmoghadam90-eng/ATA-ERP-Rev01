@@ -423,9 +423,13 @@ export default function ProjectFollowUpTab({
                   </span>
                 )}
               </div>
-              <span className="text-xs font-bold text-slate-700 font-mono" dir="ltr">
-                {formatMoney(Number(quote.finalAmount))} <span className="text-[10px] text-slate-400">{quote.currency}</span>
-              </span>
+              {quote.proformaType === 'TECHNICAL' ? (
+                <span className="text-xs text-slate-500">بدون مبلغ</span>
+              ) : (
+                <span className="text-xs font-bold text-slate-700 font-mono" dir="ltr">
+                  {formatMoney(Number(quote.finalAmount))} <span className="text-[10px] text-slate-400">{quote.currency}</span>
+                </span>
+              )}
             </div>
 
             {/* What is planned, and the one button that changes it. */}

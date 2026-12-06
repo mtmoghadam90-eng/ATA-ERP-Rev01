@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { getDb } from "../db";
 import { AuthUser, hasPermission } from "../auth";
-import { getProformaOutcome } from "../proformaStatus";
+import { getProformaOutcome, notTechnical } from "../proformaStatus";
 import {
   CompetitorStanding, competitorNameRefusal, competitorStandings,
 } from "../../utils/competitors";
@@ -173,6 +173,7 @@ export async function competitorReport(
   const db = getDb();
   const issued = jalaliRangeFilter(range.from, range.to);
   const where: Prisma.ProformaWhereInput = {
+    ...notTechnical(),
     competitorId: { not: null },
     ...(issued ? { issueDate: issued } : {}),
   };
