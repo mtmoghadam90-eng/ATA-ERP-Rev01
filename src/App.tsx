@@ -11,6 +11,7 @@ import { ShieldAlert, Bell, Inbox, Menu, Calendar, CheckCircle2, Clock, User, Su
 import type { ActivityJump } from './utils/notificationJump';
 import TaskCalendarModal from './components/TaskCalendarModal';
 import HeaderPriceCalculator from './components/HeaderPriceCalculator';
+import WhatsNew from './components/WhatsNew';
 import { getTodayShamsi, toShamsiStr } from './dateUtils';
 import { describeReminder } from './utils/reminderRepeat';
 import ShamsiDatePicker from './components/ShamsiDatePicker';
@@ -80,7 +81,7 @@ export default function App() {
     // A tab opened on one of the application's own links (`appLinks.ts`).
     return readUrlRequest(window.location.search).view;
   });
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
   /*
    * The address bar says which screen is open, so a refresh stays on it and a
    * copied address opens it. `replaceState` rather than `pushState`: the back
@@ -725,7 +726,7 @@ export default function App() {
       {/* Main Panel Content Area */}
       <main className="flex-1 flex flex-col h-screen overflow-hidden">
         {!isStandalone && (
-          <header className="bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between z-10 shrink-0">
+          <header className="bg-white border-b border-slate-200 px-3 sm:px-6 py-3 flex items-center justify-between z-10 shrink-0">
             <div className="flex items-center gap-3">
               <button
                 onClick={() => setSidebarOpen(!sidebarOpen)}
@@ -736,7 +737,7 @@ export default function App() {
               </button>
               <div className="font-bold text-slate-800 text-sm md:text-base hidden sm:block">سیستم مدیریت منابع سازمانی</div>
             </div>
-            <div className="flex items-center gap-5 mr-auto">
+            <div className="flex items-center gap-2 sm:gap-5 mr-auto">
                <button 
                  onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
                  className="text-slate-500 hover:text-amber-500 transition p-1"
@@ -808,6 +809,7 @@ export default function App() {
                    </span>
                  )}
                </button>
+               <WhatsNew key={store.currentUser.id} userId={store.currentUser.id} />
             </div>
           </header>
         )}
