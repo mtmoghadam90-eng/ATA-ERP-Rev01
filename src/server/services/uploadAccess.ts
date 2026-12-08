@@ -2,6 +2,7 @@ import { hasPermission, type AuthUser } from "../auth";
 import { getDb } from "../db";
 import { loadSettings } from "../settings";
 import { isUploadUrl, readUploadInfo, resolveUploadPath } from "../uploadsDir";
+import { SPEC_IMAGE_FOLDER, specImageUrls } from "../../utils/specImages";
 import { visibilityClause as taskVisibility } from "./taskService";
 import { MEETING_TASK_RELATION, meetingItemTrail, visibilityClause as meetingVisibility } from "./meetingService";
 
@@ -185,6 +186,9 @@ export async function accessibleUpload(url: string, user: AuthUser) {
   const proformas = async () => has("proformas") && (await Promise.all([
     matches(db.proforma.findMany(fields(url, "customValues"))),
     matches(db.proformaItem.findMany(fields(url, "selectedImage"))),
+    url.startsWith(`/uploads/${SPEC_IMAGE_FOLDER}/`) && db.proformaItem.findMany({
+      where: { techSpecs: { contains: url } }, select: { techSpecs: true },
+    }).then((items) => items.some((item) => specImageUrls(item.techSpecs).includes(url))),
   ])).some(Boolean);
   const shipments = async () => has("packagingDelivery") && (await Promise.all([
     matches(db.packagingDelivery.findMany(fields(url, "photos", "customValues"))),
@@ -206,7 +210,7 @@ export async function accessibleUpload(url: string, user: AuthUser) {
   const preferred: Record<string, Source> = {
     "user-avatars": "people", "task-files": "tasks", "referral-files": "activities",
     "meeting-files": "meetings", "product-docs": "products", "supplier-docs": "suppliers",
-    "note-files": "notes", "satisfaction-letters": "projects",
+    "note-files": "notes", "satisfaction-letters": "projects", [SPEC_IMAGE_FOLDER]: "proformas",
   };
   const folder = url.split("/")[2];
   const seen = refsSeen.get(url) as Source | undefined;

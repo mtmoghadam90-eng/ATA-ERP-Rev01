@@ -1,3 +1,5 @@
+import { specImageUrl } from "./specImages";
+
 /**
  * A little formatting in fields that end up in a printed document.
  *
@@ -179,11 +181,26 @@ const HEAD_STYLE = `${CELL_STYLE} background-color: #f1f5f9; font-weight: bold;`
  * The styles are inline because the printed page is a standalone document with
  * no stylesheet of its own, exactly as the highlight mark is.
  */
-function applyTables(html: string, lineDirections: boolean): string {
+function renderSpecificationImage(line: string, url: string, index: number, selectable: boolean): string {
+  const alignment = line[0] === DIRECTION_MARKS.rtl ? "right" : "left";
+  const image = `<img src="${url}" alt="تصویر مشخصات فنی" style="display:inline-block;max-width:100%;max-height:${selectable ? 176 : 320}px;width:auto;height:auto;vertical-align:middle;object-fit:contain;" />`;
+  const content = selectable
+    ? `<button type="button" data-spec-image-line="${index}" class="inline-block max-w-full cursor-pointer rounded border border-slate-200 p-0.5 hover:border-sky-400 focus-visible:outline-sky-500" title="انتخاب تصویر برای تنظیم جهت سطر">${image}</button>`
+    : image;
+  return `<div style="text-align:${alignment};margin:5px 0;break-inside:avoid;">${content}</div>`;
+}
+
+function applyTables(html: string, lineDirections: boolean, specImages?: "print" | "selectable"): string {
   const lines = html.split("\n");
   const out: string[] = [];
   let i = 0;
   while (i < lines.length) {
+    const image = specImages && specImageUrl(lines[i]);
+    if (image) {
+      out.push(renderSpecificationImage(lines[i], image, i, specImages === "selectable"));
+      i += 1;
+      continue;
+    }
     const run: { cells: string[]; direction: "ltr" | "rtl" | null }[] = [];
     let j = i;
     while (j < lines.length) {
@@ -301,7 +318,10 @@ const TAGS: Record<RichMark["key"], [string, string]> = {
  * Specifications can isolate each line so punctuation is laid out within
  * that line. Other fields keep their newlines and use `white-space: pre-line`.
  */
-export function renderRichText(text: string | null | undefined, { lineDirections = false } = {}): string {
+export function renderRichText(
+  text: string | null | undefined,
+  { lineDirections = false, specImages }: { lineDirections?: boolean; specImages?: "print" | "selectable" } = {},
+): string {
   const source = String(text ?? "");
   let html = escapeHtml(lineDirections ? source.replace(/\r\n?/g, "\n") : source);
   for (const mark of RICH_MARKS) {
@@ -321,7 +341,7 @@ export function renderRichText(text: string | null | undefined, { lineDirections
    * which the inline passes can produce, so it cannot cut a tag in half.
    */
   html = applyColours(html);
-  html = applyTables(html, lineDirections);
+  html = applyTables(html, lineDirections, specImages);
   return html;
 }
 

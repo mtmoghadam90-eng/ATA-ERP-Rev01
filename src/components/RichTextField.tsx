@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  AlignLeft, AlignRight, Bold, ChevronDown, ChevronLeft, Highlighter, Italic, Palette, Table, Underline,
+  AlignLeft, AlignRight, Bold, ChevronDown, ChevronLeft, Highlighter, ImagePlus, Italic, Palette, Table, Underline,
 } from 'lucide-react';
 import {
   LTR_ISOLATE, RICH_COLOURS, RICH_MARKS, TABLE_SKELETON, insertBlock, renderRichText,
   lineDirectionPrefixLength, setLineDirection, tableFromPastedText, toggleMark, type LineDirection,
 } from '../utils/richText';
+import { SPEC_IMAGE_ACCEPT, specImageLine } from '../utils/specImages';
 
 /**
  * A plain textarea with a small formatting toolbar and a live preview.
@@ -53,6 +54,7 @@ interface Props {
    */
   required?: boolean;
   lineDirections?: boolean;
+  uploadSpecImages?: (files: File[]) => Promise<{ urls: string[]; errors: string[] }>;
   /**
    * Whether the print preview folds, and starts folded.
    *
@@ -74,8 +76,13 @@ interface Props {
 export default function RichTextField({
   value, onChange, rows = 2, maxRows = 40, placeholder, className = '',
   dir = 'ltr', required = false, collapsiblePreview = false, lineDirections = false,
+  uploadSpecImages,
 }: Props) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const uploadPending = useRef(false);
+  const [uploading, setUploading] = useState(false);
+  const [imageErrors, setImageErrors] = useState<string[]>([]);
   const text = lineDirections ? (value ?? '').replace(/\r\n?/g, '\n') : value ?? '';
   /*
    * Null until somebody presses it, so the *prop* decides until then.
@@ -195,6 +202,32 @@ export default function RichTextField({
     restoreCaret(el, next.selectionStart, next.selectionEnd);
   };
 
+  const addSpecImages = async (files: File[]) => {
+    const area = ref.current;
+    if (!uploadSpecImages || !area || uploadPending.current || !files.length) return;
+    const { value: original, selectionStart, selectionEnd } = area;
+    uploadPending.current = true;
+    setUploading(true);
+    setImageErrors([]);
+    try {
+      const { urls, errors } = await uploadSpecImages(files);
+      if (ref.current !== area) return;
+      setImageErrors(errors);
+      if (!urls.length) return;
+      const unchanged = area.value === original;
+      const start = unchanged ? selectionStart : area.selectionStart;
+      const end = unchanged ? selectionEnd : start;
+      const next = insertBlock(area.value, start, end, urls.map(specImageLine).join("\n"));
+      onChange(next.text);
+      restoreCaret(area, next.selectionStart, next.selectionEnd);
+    } catch (err) {
+      if (ref.current === area) setImageErrors([err instanceof Error ? err.message : "بارگذاری تصویر انجام نشد."]);
+    } finally {
+      uploadPending.current = false;
+      if (ref.current === area) setUploading(false);
+    }
+  };
+
   /**
    * A table copied out of Excel, Word or a datasheet.
    *
@@ -208,6 +241,20 @@ export default function RichTextField({
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const el = ref.current;
     if (!el) return;
+    if (uploadSpecImages && e.clipboardData) {
+      const files = Array.from(e.clipboardData.files ?? []).filter((file) => file.type.startsWith('image/'));
+      const images = files.length ? files : Array.from(e.clipboardData.items ?? [])
+        .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+        .flatMap((item) => {
+          const file = item.getAsFile();
+          return file ? [file] : [];
+        });
+      if (images.length) {
+        e.preventDefault();
+        void addSpecImages(images);
+        return;
+      }
+    }
     const asTable = tableFromPastedText(e.clipboardData?.getData('text/plain'));
     if (!asTable) return;
     e.preventDefault();
@@ -234,11 +281,23 @@ export default function RichTextField({
     restoreCaret(el, next.selectionStart, next.selectionEnd);
   };
 
-  const preview = renderRichText(text, { lineDirections });
+  const selectImageLine = (e: React.MouseEvent<HTMLDivElement>) => {
+    const button = (e.target as Element).closest<HTMLButtonElement>('button[data-spec-image-line]');
+    const area = ref.current;
+    if (!button || !area) return;
+    const lines = area.value.split('\n');
+    const line = Number(button.dataset.specImageLine);
+    if (lines[line] === undefined) return;
+    const start = line ? lines.slice(0, line).join('\n').length + 1 : 0;
+    area.setSelectionRange(start, start + lines[line].length);
+    area.focus({ preventScroll: true });
+  };
+
+  const preview = renderRichText(text, { lineDirections, specImages: uploadSpecImages ? 'selectable' : undefined });
   // `table` belongs here: a specification that is *only* a pasted table
   // would otherwise draw no preview at all, which reads as the paste having
   // done nothing.
-  const formatted = /<(strong|em|span|table)\b/.test(preview)
+  const formatted = /<(strong|em|span|table|img)\b/.test(preview)
     || (lineDirections && /[\u200e\u200f\u2066]/.test(text));
 
   return (
@@ -305,6 +364,33 @@ export default function RichTextField({
         >
           <Table size={12} />
         </button>
+        {uploadSpecImages && (
+          <>
+            <input
+              ref={fileInput}
+              type="file"
+              accept={SPEC_IMAGE_ACCEPT}
+              multiple
+              hidden
+              onChange={(e) => {
+                const files = Array.from(e.currentTarget.files ?? []);
+                e.currentTarget.value = '';
+                void addSpecImages(files);
+              }}
+            />
+            <button
+              type="button"
+              title="افزودن تصویر به مشخصات فنی"
+              disabled={uploading}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => fileInput.current?.click()}
+              className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-1 text-[10px] text-slate-600 hover:border-sky-300 hover:text-sky-700 disabled:opacity-50"
+            >
+              <ImagePlus size={12} />
+              {uploading ? 'در حال بارگذاری تصویر…' : 'افزودن تصویر'}
+            </button>
+          </>
+        )}
         {lineDirections && (
           <div className="flex items-center gap-1" role="group" aria-label="جهت سطر">
             {([
@@ -336,9 +422,10 @@ export default function RichTextField({
           </div>
         )}
         <span className="text-[9px] text-slate-400 mr-1">
-          جدول را می‌توانید از اکسل کپی و اینجا پیست کنید
+          {uploadSpecImages ? 'تصویر یا جدول اکسل را هم می‌توانید اینجا بچسبانید' : 'جدول را می‌توانید از اکسل کپی و اینجا پیست کنید'}
         </span>
       </div>
+      {imageErrors.length > 0 && <p role="alert" className="text-xs text-red-700">{imageErrors.join('، ')}</p>}
 
       <textarea
         ref={ref}
@@ -382,9 +469,13 @@ export default function RichTextField({
             <div
               className="text-xs text-slate-700 leading-relaxed"
               data-rich-preview
+              onClick={uploadSpecImages ? selectImageLine : undefined}
               style={{ whiteSpace: 'pre-line', direction: dir, textAlign: dir === 'ltr' ? 'left' : 'right' }}
               dangerouslySetInnerHTML={{ __html: preview }}
             />
+          )}
+          {uploadSpecImages && /<img\b/.test(preview) && (
+            <p className="mt-1 text-[10px] text-slate-500">تصویر را در پیش‌نمایش انتخاب کنید و جهت آن را از نوار ابزار تنظیم کنید.</p>
           )}
         </div>
       )}

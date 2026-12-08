@@ -202,6 +202,7 @@ import {
   LTR_ISOLATE, RICH_COLOURS, TABLE_SKELETON, insertBlock, renderRichText, stripRichMarks,
   setLineDirection, tableCells, tableFromPastedText, toggleMark,
 } from "../src/utils/richText";
+import { SPEC_IMAGE_FOLDER, specImageLine, specImageUrls, specsWithoutImages } from "../src/utils/specImages";
 import {
   MAX_ACTIVITY_ATTACHMENTS, attachmentColumns, normalizeAttachments, parseAttachments,
 } from "../src/utils/attachments";
@@ -5081,6 +5082,19 @@ head("Rich text: markers in, safe HTML out");
   ok("an aligned pipe row still renders as a table in the existing column order",
     renderRichText("Model | Range\n\u200f| X-123 | 4–20 mA |", { lineDirections: true })
       .includes('unicode-bidi: isolate;">X-123</td>'));
+  const imageUrl = `/uploads/${SPEC_IMAGE_FOLDER}/11111111-2222-4333-8444-555555555555.png`;
+  const image = specImageLine(imageUrl);
+  const withImage = `${persian}\n\u200f${image}\n${english}`;
+  const printedImage = renderRichText(withImage, { lineDirections: true, specImages: "print" });
+  ok("a technical image is rendered in order and aligned by the line direction mark",
+    printedImage.indexOf("SS316") < printedImage.indexOf(imageUrl) && printedImage.indexOf(imageUrl) < printedImage.indexOf("X-123")
+    && printedImage.includes(`text-align:right;margin:5px 0;break-inside:avoid;"><img src="${imageUrl}"`));
+  ok("automatically carried packing specifications keep the text without exposing image references",
+    specsWithoutImages(withImage) === mixed && specsWithoutImages(image) === null);
+  ok("references are exact and only raster files stored by the upload route render",
+    specImageUrls(withImage).join() === imageUrl &&
+    !renderRichText('[[تصویر https://example.com/a.png]]\n[[تصویر /uploads/proforma-spec-images/../../a.jpg]]\n<img src=x>',
+      { lineDirections: true, specImages: "print" }).includes("<img"));
 
   const output = "خروجی: 4–20 mA";
   const rangeStart = output.indexOf("4");
@@ -18150,6 +18164,7 @@ head("Competitors: who we lose to, and by how much");
   head("Uploads: authenticated downloads, safe content types, and the public brand image");
   const { realpath, mkdir, mkdtemp, writeFile, stat, rm } = await import("node:fs/promises");
   const { request: httpRequest } = await import("node:http");
+  const { default: sharp } = await import("sharp");
   const { basename, join } = await import("node:path");
   const { default: express } = await import("express");
   const { registerUploadDownloads, registerUploadWrites, sendBrandLogo } = await import("../src/server/routes/uploads");
@@ -18191,6 +18206,7 @@ head("Competitors: who we lose to, and by how much");
     if (parsed) res.sendStatus(200);
   });
   const server = app.listen(0, "127.0.0.1");
+  let specImagePath: string | undefined;
   try {
     await new Promise<void>((resolve, reject) => {
       server.once("listening", resolve);
@@ -18271,6 +18287,27 @@ head("Competitors: who we lose to, and by how much");
     eq("the body deadline returns a timeout", (await post("/deadline-test", "test input")).status, 408);
 
     const uploadUrl = `/api/upload?folder=${basename(folder)}`;
+    const specUploadUrl = `/api/upload?folder=${SPEC_IMAGE_FOLDER}`;
+    const pretendImage = new FormData();
+    pretendImage.append("file", new Blob(["<svg></svg>"], { type: "image/png" }), "fake.png");
+    eq("the specification image folder checks bytes rather than the declared filename or MIME",
+      (await post(specUploadUrl, pretendImage, { signedIn: true })).status, 415);
+    const diagram = new FormData();
+    const png = await sharp({ create: { width: 10, height: 6, channels: 3, background: "#ffffff" } }).png().toBuffer();
+    diagram.append("file", new Blob([new Uint8Array(png)], { type: "image/png" }), "نقشه.png");
+    const specUpload = await post(specUploadUrl, diagram, { signedIn: true });
+    eq("a technical drawing is accepted as an image upload", specUpload.status, 200);
+    const { url: drawing } = await specUpload.json() as { url: string };
+    if (drawing) {
+      specImagePath = join(UPLOADS_DIR, SPEC_IMAGE_FOLDER, basename(drawing));
+      const savedSpecs = `متریال: استیل\n\u200f${specImageLine(drawing)}`;
+      ok("saving a technical specification validates the embedded upload URL",
+        requestedUploadUrls({ items: [{ techSpecs: savedSpecs }] }).has(drawing));
+      eq("technical drawings stay behind the authenticated download", (await fetchFile(drawing)).status, 401);
+      const loaded = await fetchFile(drawing, true);
+      eq("the diagram is served as a PNG", loaded.headers.get("content-type"), "image/png");
+      await loaded.arrayBuffer();
+    }
     const atLimit = new Blob([new Uint8Array(MAX_UPLOAD_BYTES)]);
     const file = new FormData();
     file.append("file", atLimit, "پیوست.bin");
@@ -18300,6 +18337,10 @@ head("Competitors: who we lose to, and by how much");
     server.closeAllConnections();
     await new Promise<void>((resolve) => { server.close(() => resolve()); });
     await rm(folder, { recursive: true, force: true });
+    if (specImagePath) {
+      await rm(specImagePath, { force: true });
+      await rm(`${specImagePath}.upload-info.json`, { force: true });
+    }
   }
 }
 
@@ -22243,12 +22284,12 @@ head("A deadline reminds the assignee, and reports back to whoever asked");
  * figure, and the fixed columns hold exactly what they carry.
  */
 {
-  const small = (price: number, currency: string) => renderProformaDocument({
+  const small = (price: number, currency: string, total = price) => renderProformaDocument({
     proforma: {
       id: "pf-w", proformaNumber: "ATA-W", customerId: "c", customerName: "x",
       issueDate: "1405/07/01", expiryDate: "1405/08/01", currency, proformaType: "FINANCIAL",
       items: [{ id: "i", productId: null, productName: "P", techSpecs: "a", quantity: 1,
-        unit: "عدد", unitPriceRIYAL: price, totalPriceRIYAL: price, status: "جاری" }],
+        unit: "عدد", unitPriceRIYAL: price, totalPriceRIYAL: total, status: "جاری" }],
       totalAmount: price, discountPercent: 0, discountAmount: 0, taxPercent: 0,
       taxAmount: 0, finalAmount: price, notes: "", status: "ارسال شده",
     } as never,
@@ -22261,6 +22302,11 @@ head("A deadline reminds the assignee, and reports back to whoever asked");
     priceWidths(small(140, "دلار")).join(","), `${PRICE_COL_MIN_PX},${PRICE_COL_MIN_PX}`);
   ok("...while a rial figure still gets the room it needs on one line",
     priceWidths(small(1_250_000_000, "ریال")).every((w) => w >= 100));
+  const mixedWidths = priceWidths(small(140, "ریال", 1_250_000_000));
+  ok("a long total does not take width away from the specification in the unit-price column",
+    mixedWidths[0] === PRICE_COL_MIN_PX && mixedWidths[1] >= 100);
+  ok("a long unbroken model number can wrap in the specification column",
+    small(140, "دلار").includes('white-space: pre-line; overflow-wrap: anywhere; line-height: 1.5;'));
   ok("the photograph's cell holds the 92px picture and its padding exactly",
     ITEM_COL_PX.image === 92 + 2 * 6
     && small(140, "دلار").includes('<td style="padding: 6px; text-align: center; vertical-align: middle;">'));
@@ -25385,7 +25431,7 @@ head("A packing line carries the product's specification, read from the won prof
 
   const svc = readFileSync("src/server/services/deliveryService.ts", "utf8");
   ok("the won line's specification is read for the remaining lines", /techSpecs: true, quantity: true,/.test(svc)
-    && /techSpecs: item\.techSpecs \?\? null,/.test(svc));
+    && /const techSpecs = specsWithoutImages\(item\.techSpecs\);/.test(svc) && /\n\s+techSpecs,/.test(svc));
   ok("the packing line stores it", /techSpecs: toNullableString\(row\.techSpecs\),/.test(svc));
   ok("the column exists", /techSpecs     String\? @db\.NVarChar\(Max\)/.test(readFileSync("prisma/schema.prisma", "utf8")));
   const api = readFileSync("src/api/deliveries.ts", "utf8");

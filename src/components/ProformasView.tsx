@@ -55,6 +55,7 @@ import { getTodayShamsi, addDaysToShamsi } from "../dateUtils";
 import ShamsiDatePicker from "./ShamsiDatePicker";
 import { getProformaOutcomeStatus } from "../useERPStore";
 import { uploadFile } from "../imageUtils";
+import { SPEC_IMAGE_FOLDER } from "../utils/specImages";
 import ConfirmModal from "./ConfirmModal";
 import DeleteActivitiesOption from './DeleteActivitiesOption';
 import { productPickerLabel } from "../utils/productPickerLabel";
@@ -166,6 +167,8 @@ interface ProformasViewProps {
   packagingDeliveries?: any;
   categoryCompletion?: ReturnType<typeof useCategoryCompletion>;
 }
+type DraftProformaItem = Omit<ProformaItem, "id" | "totalPriceRIYAL"> & { id?: string; editorKey: number };
+
 export default function ProformasView({
   projectJump, onProjectJumpApplied, onOpenProject,
   initialTab, onInitialTabApplied,
@@ -586,6 +589,26 @@ export default function ProformasView({
 
   /** Which line is uploading, so its button can say so. */
   const [uploadingImageIndex, setUploadingImageIndex] = useState<number | null>(null);
+  const [specImageUploads, setSpecImageUploads] = useState(0);
+
+  const uploadSpecificationImages = async (files: File[]) => {
+    const urls: string[] = [];
+    const errors: string[] = [];
+    setSpecImageUploads((count) => count + 1);
+    try {
+      for (const file of files) {
+        try {
+          urls.push(await uploadFile(file, SPEC_IMAGE_FOLDER));
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "بارگذاری تصویر انجام نشد.";
+          errors.push(`${file.name} — ${message}`);
+        }
+      }
+    } finally {
+      setSpecImageUploads((count) => count - 1);
+    }
+    return { urls, errors };
+  };
 
   /**
    * Attaches a picture to one proforma line.
@@ -1041,9 +1064,8 @@ export default function ProformasView({
   const [notes, setNotes] = useState(
     settings?.proformaTemplates?.[0]?.termsAndConditions || "",
   );
-  const [items, setItems] = useState<
-    Omit<ProformaItem, "id" | "totalPriceRIYAL">[]
-  >([]);
+  const [items, setItems] = useState<DraftProformaItem[]>([]);
+  const editorKey = React.useRef(0);
   const [showConfigModal, setShowConfigModal] = useState<number | null>(null);
   const [configSelections, setConfigSelections] = useState<
     Record<string, string[]>
@@ -1366,6 +1388,7 @@ export default function ProformasView({
 
     const defaultItems = [
       {
+        editorKey: ++editorKey.current,
         productId: products[0]?.id || "",
         productName: products[0]?.displayName || "",
         originCountryCode: DEFAULT_ORIGIN_COUNTRY,
@@ -1463,6 +1486,7 @@ export default function ProformasView({
     recipientPicker.setTerm("");
 
     const loadedItems = pf.items.map((item) => ({
+      editorKey: ++editorKey.current,
       // The stored id travels with the line. It is what lets the server match
       // this line back on save — the only way a user who cannot see costs can
       // edit a document without erasing them.
@@ -1655,6 +1679,7 @@ export default function ProformasView({
       if (!toOrder && stock !== undefined && line.quantity > stock) overStock = true;
 
       return {
+        editorKey: ++editorKey.current,
         productId: line.productId === 'generic' ? '' : line.productId,
         variantId: line.variantId,
         productName: prod?.displayName || line.name,
@@ -1738,6 +1763,7 @@ export default function ProformasView({
     setItems([
       ...items,
       {
+        editorKey: ++editorKey.current,
         // A product the adviser could not resolve becomes a free-text line
         // rather than a made-up foreign key.
         productId: product?.id ?? "",
@@ -1758,7 +1784,7 @@ export default function ProformasView({
         deliveryPostfix: postfix,
         paymentTerm: payment,
         status: "جاری",
-      } as ProformaItem,
+      },
     ]);
   };
 
@@ -1773,7 +1799,7 @@ export default function ProformasView({
    * Answers null when the catalogue is empty, which is the one case with
    * nothing to seed from; every caller simply does nothing.
    */
-  const newItemLine = (): Omit<ProformaItem, "id" | "totalPriceRIYAL"> | null => {
+  const newItemLine = (): DraftProformaItem | null => {
     const firstProd = products[0];
     if (!firstProd) return null;
     // See `handleItemProductChange`: the line is seeded from this product, so
@@ -1809,6 +1835,7 @@ export default function ProformasView({
         : "پس از تایید پیش فاکتور و دریافت پیش پرداخت";
 
     return {
+        editorKey: ++editorKey.current,
         productId: firstProd.id,
         productName: firstProd.displayName,
         originCountryCode: DEFAULT_ORIGIN_COUNTRY,
@@ -1832,7 +1859,7 @@ export default function ProformasView({
         deliveryType: dtype,
         deliveryPostfix: postfix,
         paymentTerm: payment,
-    } as Omit<ProformaItem, "id" | "totalPriceRIYAL">;
+    };
   };
 
   /**
@@ -1868,10 +1895,10 @@ export default function ProformasView({
   const handleDuplicateItemLine = (index: number) => {
     const source = items[index];
     if (!source) return;
-    const { id: _id, ...copy } = source as typeof source & { id?: string };
+    const { id: _id, ...copy } = source;
     const newItems = [
       ...items.slice(0, index + 1),
-      { ...copy } as typeof source,
+      { ...copy, editorKey: ++editorKey.current },
       ...items.slice(index + 1),
     ];
     setItems(newItems);
@@ -2313,6 +2340,7 @@ export default function ProformasView({
     }
 
     newItems[index] = {
+      editorKey: newItems[index].editorKey,
       productId: prodId,
       variantId: undefined, // Reset variant if product changes
       productName: prod.displayName,
@@ -2492,6 +2520,7 @@ export default function ProformasView({
   // Handle Save (Add / Update)
   const handleSaveProforma = (e: React.FormEvent) => {
     e.preventDefault();
+    if (specImageUploads > 0) return;
     if (!customerId) {
       alert('لطفاً خریدار پیش‌فاکتور را انتخاب کنید.');
       return;
@@ -2553,7 +2582,7 @@ export default function ProformasView({
     const customerName = selectedCustObj?.companyName || "مشتری نامشخص";
     const projName = projects.find((p) => p.id === projectId)?.name || "";
     // Reconstruct items with subtotal price and correct item ID structure
-    const formattedItems: ProformaItem[] = items.map((item, i) => ({
+    const formattedItems: ProformaItem[] = items.map(({ editorKey: _editorKey, ...item }, i) => ({
       id: `pfi-${Date.now()}-${i}`,
       ...item,
       totalPriceRIYAL: item.quantity * item.unitPriceRIYAL,
@@ -5261,7 +5290,7 @@ export default function ProformasView({
                 <div className="space-y-3 pl-1">
                   {items.map((item, idx) => (
                     <div
-                      key={idx}
+                      key={item.editorKey}
                       className="bg-slate-50 p-3 rounded-xl border border-slate-150 space-y-3"
                     >
                       {/*
@@ -5924,9 +5953,12 @@ export default function ProformasView({
                           */
                           rows={12}
                           lineDirections
+                          uploadSpecImages={uploadSpecificationImages}
                           value={item.techSpecs || ""}
                           onChange={(next) =>
-                            handleItemFieldChange(idx, "techSpecs", next)
+                            setItems((current) => current.map((row) =>
+                              row.editorKey === item.editorKey ? { ...row, techSpecs: next } : row,
+                            ))
                           }
                           placeholder="مثال: سایز: ۲ اینچ، کلاس فشاری: PN16، متریال بدنه: WCB، خروجی: 4-20mA..."
                           className="w-full border border-slate-200 rounded-lg px-3 py-1.5 text-xs focus:ring-1 focus:ring-sky-500 focus:border-sky-500 outline-none bg-white leading-relaxed"
@@ -6345,9 +6377,10 @@ export default function ProformasView({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-sky-500 hover:bg-sky-600 text-white rounded-xl text-sm font-medium transition shadow-lg shadow-sky-500/15"
+                  disabled={specImageUploads > 0}
+                  className="px-5 py-2 bg-sky-500 hover:bg-sky-600 text-white rounded-xl text-sm font-medium transition shadow-lg shadow-sky-500/15 disabled:opacity-50"
                 >
-                  {editingProforma
+                  {specImageUploads > 0 ? "در حال بارگذاری تصاویر…" : editingProforma
                     ? "اعمال تغییرات پیش‌فاکتور"
                     : "ذخیره و ثبت پیش‌فاکتور خودکار"}
                 </button>

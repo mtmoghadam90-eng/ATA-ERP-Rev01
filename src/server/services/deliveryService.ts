@@ -1,4 +1,5 @@
 import { normalizeTagNumbers } from '../../utils/tagNumbers';
+import { specsWithoutImages } from '../../utils/specImages';
 import { Prisma } from "@prisma/client";
 import { getDb } from "../db";
 import { ListQuery, ListResult, buildResult, paginationArgs, searchClause } from "../listing";
@@ -600,11 +601,12 @@ export async function getDeliveryRemaining(
     // both are delivered to the customer, and both belong on a packing list.
     for (const item of getWonItems(pf, true)) {
       const key = keyOf(item.productId, item.variantId ?? null, item.productName);
+      const techSpecs = specsWithoutImages(item.techSpecs);
       const existing = lines.get(key);
       if (existing) {
         existing.promised += Number(item.quantity);
         existing.tagNumber ??= item.tagNumber;
-        existing.techSpecs ??= item.techSpecs;
+        existing.techSpecs ??= techSpecs;
         existing.unit ??= item.unit;
       } else {
         lines.set(key, {
@@ -614,7 +616,7 @@ export async function getDeliveryRemaining(
           productName: item.productName,
           unit: item.unit,
           tagNumber: item.tagNumber,
-          techSpecs: item.techSpecs ?? null,
+          techSpecs,
           promised: Number(item.quantity),
           shipped: 0,
           remaining: 0,
