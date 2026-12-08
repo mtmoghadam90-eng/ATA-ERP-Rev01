@@ -5746,6 +5746,11 @@ export default function ProformasView({
                               <div className="font-mono font-bold text-xs text-slate-700 py-1.5 text-left md:text-left">
                                 {formatMoney(item.quantity * item.unitPriceRIYAL)}{" "}
                                 {currency}
+                                {currency !== "ریال" && documentExchangeRate > 0 && (
+                                  <small className="mt-0.5 block text-[10px] font-normal text-slate-500">
+                                    {formatRialEquivalent(item.quantity * item.unitPriceRIYAL, documentExchangeRate)}
+                                  </small>
+                                )}
                               </div>
                             </div>
                           </>
