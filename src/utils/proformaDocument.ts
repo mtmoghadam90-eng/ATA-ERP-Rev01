@@ -86,9 +86,16 @@ export interface ProformaDocumentInput {
  * carry 3px of side padding rather than 10, because these are border-box
  * widths: at 10px a side the unit column held 26px, and «دستگاه» wrapped.
  */
-export const ITEM_COL_PX = { index: 28, image: 104, quantity: 42, unit: 52 } as const;
-/** The narrowest a money column may be: six monospace figures at 12px. */
-export const PRICE_COL_MIN_PX = 62;
+export const ITEM_COL_PX = { index: 28, image: 104, quantity: 42, unit: 48 } as const;
+export const PRICE_COL_MIN_PX = 54;
+
+function priceColumn(amounts: number[]) {
+  const chars = Math.max(1, ...amounts.map((amount) => formatMoney(amount).length));
+  const font = chars <= 10 ? 12 : chars <= 13 ? 11 : chars <= 17 ? 10 : 9;
+  // Monospace characters use about 60% of their font size. Leave room for
+  // cell padding and let each column follow its own longest formatted value.
+  return { font, width: Math.max(PRICE_COL_MIN_PX, Math.ceil(chars * font * 0.6) + 14) };
+}
 
 /**
  * The two lines of the buyer panel: «نام خریدار / شرکت» and «مخاطب».
@@ -145,40 +152,8 @@ export function renderProformaDocument(input: ProformaDocumentInput): string {
   const targetCurrency = pf.currency || "ریال";
   // The document no longer prints an exchange rate or a rial equivalent, so
   // nothing here needs today's rate — see the totals panel below.
-  /*
-   * The price columns are as wide as the longest amount on the document.
-   *
-   * Sized by eye, they were fine for a figure in a foreign currency — 1,620 —
-   * and wrong for the same document priced in rials, where 1,250,000,000 is
-   * thirteen characters and broke over two lines inside a fixed column. An
-   * amount split across two lines stops being a number you can read at a
-   * glance, so the column is measured from the longest figure instead.
-   *
-   * Monospace, so this is arithmetic rather than measurement: a character is
-   * 0.6 of the font size. Past ten characters the figure is set a size
-   * smaller rather than the column growing further — widening it enough for
-   * twelve digits would take the width straight back off the specification,
-   * which is the column that needs it.
-   */
-  const amountChars = Math.max(
-    6,
-    ...pf.items.flatMap((i) => [
-      formatMoney(i.unitPriceRIYAL).length,
-      formatMoney(i.totalPriceRIYAL).length,
-    ]),
-  );
-  const priceFontPx = amountChars <= 10 ? 12 : amountChars <= 13 ? 11 : 10;
-  // The column is as wide as its longest figure and no wider. It used to
-  // keep a 96px floor «for presence», which on a dollar quotation — where
-  // every figure is four characters — spent two 96px columns on «35» and
-  // «140» while the specification beside them wrapped every line of its
-  // table (reported: «برای ستون مشخصات فنی فضای کمی در نظر گرفتی… از فضای
-  // مبلغ کم کن»). The heading wraps onto two lines instead, which a
-  // heading can afford and a specification cannot.
-  const priceColWidth = Math.min(
-    128,
-    Math.max(PRICE_COL_MIN_PX, Math.round(amountChars * priceFontPx * 0.6) + 18),
-  );
+  const unitPrice = priceColumn(pf.items.map((item) => item.unitPriceRIYAL));
+  const totalPrice = priceColumn(pf.items.map((item) => item.totalPriceRIYAL));
 
   /*
    * The job this quotation belongs to, under the buyer panel.
@@ -274,17 +249,17 @@ export function renderProformaDocument(input: ProformaDocumentInput): string {
         <!-- On one line on purpose: 'white-space: pre-line' keeps newlines, so
              a line break between the tag and the value printed a blank line
              above every specification and left the name floating. -->
-        <div style="font-size: 11px; color: #475569; white-space: pre-line; line-height: 1.5; text-align: left; direction: ltr;">${item.techSpecs ? renderRichText(item.techSpecs, { lineDirections: true }) : "-"}</div>
+        <div style="font-size: 11px; color: #475569; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.5; text-align: left; direction: ltr;">${item.techSpecs ? renderRichText(item.techSpecs, { lineDirections: true, specImages: "print" }) : "-"}</div>
       </td>
       <td style="padding: 10px 3px; text-align: center; font-family: monospace; vertical-align: middle;">${item.quantity}</td>
-      <td style="padding: 10px 3px; text-align: center; vertical-align: middle;">${item.unit || prod?.unit || "عدد"}</td>
+      <td style="padding: 10px 3px; text-align: center; vertical-align: middle; overflow-wrap: anywhere;">${item.unit || prod?.unit || "عدد"}</td>
       ${
         pf.proformaType !== "TECHNICAL"
           ? `
       <!-- Bold: the figures are what the reader is looking for, and beside a
            block of specifications they were the lightest thing on the row. -->
-      <td style="padding: 10px 6px; text-align: left; font-family: monospace; font-size: ${priceFontPx}px; font-weight: bold; color: #0f172a; vertical-align: middle; white-space: nowrap;">${formatMoney(item.unitPriceRIYAL)}</td>
-      <td style="padding: 10px 6px; text-align: left; font-family: monospace; font-size: ${priceFontPx}px; font-weight: bold; color: #0f172a; vertical-align: middle; white-space: nowrap;">${formatMoney(item.totalPriceRIYAL)}</td>
+      <td style="padding: 10px 4px; text-align: left; font-family: monospace; font-size: ${unitPrice.font}px; font-weight: bold; color: #0f172a; vertical-align: middle; white-space: nowrap;">${formatMoney(item.unitPriceRIYAL)}</td>
+      <td style="padding: 10px 4px; text-align: left; font-family: monospace; font-size: ${totalPrice.font}px; font-weight: bold; color: #0f172a; vertical-align: middle; white-space: nowrap;">${formatMoney(item.totalPriceRIYAL)}</td>
       `
           : ""
       }
@@ -1093,8 +1068,8 @@ export function renderProformaDocument(input: ProformaDocumentInput): string {
                               ${
                                 pf.proformaType !== "TECHNICAL"
                                   ? `
-                              <th style="width: ${priceColWidth}px;">بهای واحد (${targetCurrency})</th>
-                              <th style="width: ${priceColWidth}px;">بهای کل (${targetCurrency})</th>
+                              <th style="width: ${unitPrice.width}px;">بهای واحد (${targetCurrency})</th>
+                              <th style="width: ${totalPrice.width}px;">بهای کل (${targetCurrency})</th>
                               `
                                   : ""
                               }

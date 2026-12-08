@@ -41,6 +41,7 @@ import MessagingView from "../src/components/MessagingView";
 import ProductConfiguratorModal from "../src/components/ProductConfiguratorModal";
 import RichTextField from "../src/components/RichTextField";
 import { RICH_COLOURS, RICH_MARKS, TABLE_SKELETON } from "../src/utils/richText";
+import { SPEC_IMAGE_FOLDER, specImageLine } from "../src/utils/specImages";
 import AssistantPanel from "../src/components/AssistantPanel";
 import NumberField from "../src/components/NumberField";
 import InquiryPriceHistoryTab from "../src/components/InquiryPriceHistoryTab";
@@ -6075,6 +6076,11 @@ head("Proforma issue date sort spans projects and pages");
     { id: "date-4", proformaNumber: "PF-LATEST", issueDateJalali: "1405/10/01", projectId: null, project: null, proformaType: "TECHNICAL", finalAmount: "4079.81" },
   ].map((row) => ({ status: "پیش‌نویس", outcomeStatus: "پیش‌نویس", currency: "ریال", items: [], ...row }));
   const reads: { sort: string | null; order: string | null; page: number }[] = [];
+  const drawingUrl = `/uploads/${SPEC_IMAGE_FOLDER}/11111111-2222-4333-8444-555555555555.png`;
+  const chosenUrl = `/uploads/${SPEC_IMAGE_FOLDER}/22222222-3333-4444-8555-666666666666.jpg`;
+  let finishUpload = () => {};
+  const uploadGate = new Promise<void>((resolve) => { finishUpload = resolve; });
+  let uploads = 0;
   g.fetch = async (input: string) => {
     const url = new URL(input, "http://localhost");
     let payload: Record<string, unknown> = { success: true, rows: [], total: 0, page: 1, totalPages: 1, rates: [] };
@@ -6092,11 +6098,17 @@ head("Proforma issue date sort spans projects and pages");
           ...rows[3],
           showOriginFlags: false,
           items: [
-            { id: "line-cn", productName: "Flow meter", originCountryCode: "CN", quantity: 1 },
+            { id: "line-cn", productName: "Flow meter", originCountryCode: "CN", quantity: 1,
+              techSpecs: `Scale diagram\n\u200f${specImageLine(drawingUrl)}` },
             { id: "line-de", productName: "Pressure transmitter", originCountryCode: "DE", quantity: 1 },
           ],
         },
       };
+    }
+    if (url.pathname === "/api/upload" && url.searchParams.get("folder") === SPEC_IMAGE_FOLDER) {
+      const first = ++uploads === 1;
+      if (first) await uploadGate;
+      payload = { success: true, url: first ? drawingUrl : chosenUrl };
     }
     return { ok: true, status: 200, json: async () => payload };
   };
@@ -6125,6 +6137,9 @@ head("Proforma issue date sort spans projects and pages");
     await act(async () => openPreview?.click());
     ok('the print preview starts with country flags off', printOption()?.checked === false &&
       !!preview()?.includes('Flow meter') && !preview()?.includes('/country-flags/'));
+    ok('the real proforma preview prints the saved specification picture on the selected side',
+      !!preview()?.includes('text-align:right;margin:5px 0;break-inside:avoid;"><img src="http://localhost' + drawingUrl) &&
+      !preview()?.includes('[[تصویر '));
     await act(async () => printOption()?.click());
     ok('enabling country flags updates the print preview with each line’s country',
       printOption()?.checked === true && !!preview()?.includes('/country-flags/cn.svg') && !!preview()?.includes('/country-flags/de.svg'));
@@ -6149,6 +6164,43 @@ head("Proforma issue date sort spans projects and pages");
     ok('a new proforma line defaults to China and the form has no print option', country?.value === 'CN' && !printOption());
     if (country) await act(async () => { country.value = 'DE'; handlers(country).onChange?.({ target: country }); });
     ok('the form still allows changing the country', country?.value === 'DE');
+    const specs = host.querySelector<HTMLTextAreaElement>('textarea[placeholder^="مثال: سایز"]')!;
+    const editSpecs = (value: string) => act(() => { specs.value = value; handlers(specs).onChange?.({ target: specs }); });
+    editSpecs("Model: P200");
+    specs.setSelectionRange(specs.value.length, specs.value.length);
+    const clipboardImage = new File(["mock pixels"], "clipboard.png", { type: "image/png" });
+    let intercepted = false;
+    await act(async () => {
+      handlers(specs).onPaste?.({
+        clipboardData: { files: [clipboardImage], getData: () => "" },
+        preventDefault: () => { intercepted = true; },
+      });
+    });
+    ok('an image paste uploads to the specification folder and the pending upload blocks a premature save',
+      intercepted && uploads === 1 && [...host.querySelectorAll<HTMLButtonElement>('button[type="submit"]')]
+        .some((button) => button.disabled && button.textContent?.includes("در حال بارگذاری تصاویر")));
+    editSpecs("Model: P200\nBody: 316");
+    specs.setSelectionRange(specs.value.length, specs.value.length);
+    await act(async () => finishUpload());
+    ok('finishing the upload inserts the image while keeping text typed during the upload',
+      specs.value === `Model: P200\nBody: 316\n${specImageLine(drawingUrl)}`);
+    const selectImage = () => host.querySelector<HTMLButtonElement>('button[data-spec-image-line]')?.click();
+    const align = async (label: string) => {
+      await act(async () => {
+        selectImage();
+        host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)?.click();
+      });
+      return host.querySelector<HTMLImageElement>('[data-rich-preview] img')?.parentElement?.parentElement?.style.textAlign;
+    };
+    ok('clicking the image and using the existing right and left buttons aligns its preview',
+      await align('راست‌چین سطر') === 'right' && await align('چپ‌چین سطر') === 'left');
+    specs.setSelectionRange(specs.value.length, specs.value.length);
+    const fileControl = host.querySelector<HTMLInputElement>('input[type="file"][multiple]')!;
+    Object.defineProperty(fileControl, 'files', { value: [new File(["mock pixels"], "diagram.jpg", { type: "image/jpeg" })] });
+    await act(async () => { handlers(fileControl).onChange?.({ currentTarget: fileControl }); });
+    ok('a user can add a second image with the file picker',
+      uploads === 2 && specs.value.includes(specImageLine(chosenUrl)) &&
+      host.querySelectorAll('[data-rich-preview] img').length === 2);
   } finally {
     act(() => root.unmount());
     host.remove();

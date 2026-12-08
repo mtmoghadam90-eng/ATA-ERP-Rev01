@@ -6,6 +6,7 @@ import type express from "express";
 import multer from "multer";
 import sharp from "sharp";
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from "../../utils/uploadLimits";
+import { SPEC_IMAGE_FOLDER } from "../../utils/specImages";
 import { UPLOADS_DIR, resolveUploadPath, saveUploadInfo } from "../uploadsDir";
 import { authenticateBeforeBody, createRequestSlots, readRequestBody, refuseBody, type AuthenticateRequest } from "../requestBodies";
 import { accessibleUpload } from "../services/uploadAccess";
@@ -124,7 +125,12 @@ export function registerUploadWrites(app: express.Express, authenticate: Authent
         return;
       }
 
+      const folder = String(req.query.folder ?? "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
       const mime = await fileRasterMime(file.path);
+      if (folder === SPEC_IMAGE_FOLDER && !mime) {
+        refuseBody(req, res, 415, "برای مشخصات فنی یک فایل تصویری مانند PNG یا JPG انتخاب کنید.");
+        return;
+      }
       let image: Buffer | undefined;
       let extension = path.extname(file.originalname).toLowerCase();
       if (!/^\.[a-z0-9]{1,16}$/.test(extension)) extension = "";
@@ -142,7 +148,6 @@ export function registerUploadWrites(app: express.Express, authenticate: Authent
         }
       }
       if (res.destroyed) return;
-      const folder = String(req.query.folder ?? "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
       const name = `${randomUUID()}${extension}`;
       const relative = folder ? `${folder}/${name}` : name;
       const target = path.join(UPLOADS_DIR, relative);
