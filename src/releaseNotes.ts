@@ -8,6 +8,20 @@ interface ReleaseNote {
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    id: 5,
+    date: '2026-12-08',
+    changes: [
+      {
+        title: 'مبلغ پیش‌فاکتور قبل از مالیات در فهرست',
+        description: 'در فهرست پیش‌فاکتورها، مبلغ کل پیش از مالیات بر ارزش افزوده و معادل ریالی همان مبلغ نمایش داده می‌شود.',
+      },
+      {
+        title: 'مالیات پیش‌فرض هنگام تبدیل پیش‌فاکتور فنی',
+        description: 'هنگام تبدیل پیش‌فاکتور فنی به مالی، فرم از نرخ پیش‌فرض ۱۰ درصد شروع می‌کند. می‌توانید درصد مالیات همان سند را در فرم تغییر دهید.',
+      },
+    ],
+  },
+  {
     id: 4,
     date: '2026-12-08',
     changes: [

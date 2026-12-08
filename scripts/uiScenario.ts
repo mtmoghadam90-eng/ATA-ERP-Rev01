@@ -6070,11 +6070,14 @@ head("Proforma issue date sort spans projects and pages");
   const projectA = { id: "sort-a", name: "پروژه الف", code: "111", status: "جدید", customer: { id: "buyer", companyName: "خریدار" } };
   const projectB = { id: "sort-b", name: "پروژه ب", code: "222", status: "جدید" };
   const rows = [
-    { id: "date-1", proformaNumber: "PF-OLD", issueDateJalali: "1405/07/01", projectId: projectA.id, project: projectA },
+    { id: "date-1", proformaNumber: "PF-OLD", issueDateJalali: "1405/07/01", projectId: projectA.id, project: projectA,
+      finalAmount: "1100", taxAmount: "100" },
     { id: "date-2", proformaNumber: "PF-MIDDLE", issueDateJalali: "1405/08/01", projectId: projectB.id, project: projectB },
     { id: "date-3", proformaNumber: "PF-NEW", issueDateJalali: "1405/09/01", projectId: projectA.id, project: projectA,
-      proformaType: "FINANCIAL", finalAmount: "1250", currency: "دلار", historicalExchangeRate: "900000" },
-    { id: "date-4", proformaNumber: "PF-LATEST", issueDateJalali: "1405/10/01", projectId: null, project: null, proformaType: "TECHNICAL", finalAmount: "4079.81" },
+      proformaType: "FINANCIAL", finalAmount: "1375", taxAmount: "125", taxPercent: "10",
+      currency: "دلار", historicalExchangeRate: "900000" },
+    { id: "date-4", proformaNumber: "PF-LATEST", issueDateJalali: "1405/10/01", projectId: null, project: null,
+      proformaType: "TECHNICAL", finalAmount: "4079.81", taxPercent: "0" },
   ].map((row) => ({ status: "پیش‌نویس", outcomeStatus: "پیش‌نویس", currency: "ریال", items: [], ...row }));
   const reads: { sort: string | null; order: string | null; page: number }[] = [];
   const drawingUrl = `/uploads/${SPEC_IMAGE_FOLDER}/11111111-2222-4333-8444-555555555555.png`;
@@ -6146,8 +6149,10 @@ head("Proforma issue date sort spans projects and pages");
     const displayedRows = [...host.querySelectorAll('tbody tr')];
     ok("a technical proposal hides even a legacy amount and exchange conversion",
       !!displayedRows[0]?.textContent?.includes('بدون مبلغ') && !displayedRows[0]?.textContent?.includes('4,079.81'));
-    ok("the same list still shows the financial quotation's amount", !!displayedRows[1]?.textContent?.includes('1,250'));
-    ok("the list uses the quote's saved basis even when the automatic market rate differs",
+    ok("the financial quotation shows the amount excluding VAT under the new heading",
+      host.textContent?.includes("مبلغ کل قبل از مالیات") && !!displayedRows[1]?.textContent?.includes("1,250 دلار") &&
+      !displayedRows[1]?.textContent?.includes("1,375 دلار"));
+    ok("the conversion uses the untaxed amount at the quote's saved rate",
       !!displayedRows[1]?.textContent?.includes("تسعیر مبنا 1,125,000,000 ریال"));
     const printOption = () => [...host.querySelectorAll('label')]
       .find((label) => label.textContent?.trim() === 'نمایش پرچم کشور سازنده در خروجی')?.querySelector('input');
@@ -6184,8 +6189,8 @@ head("Proforma issue date sort spans projects and pages");
       rateInput.value = "۱٬۰۰۰٬۰۰۰";
       handlers(rateInput).onChange?.({ target: rateInput });
     });
-    ok("typing a different basis immediately updates the form's rial equivalent",
-      host.textContent?.includes("تسعیر مبنا 1,250,000,000 ریال"));
+    ok("the form's final rial equivalent still includes VAT at the newly entered rate",
+      rateInput.closest("form")?.textContent?.includes("تسعیر مبنا 1,375,000,000 ریال"));
     ok("the row equivalent also follows the edited basis",
       lineEquivalent()?.textContent?.trim() === "تسعیر مبنا 1,250,000,000 ریال");
     await submitQuote();
@@ -6194,8 +6199,8 @@ head("Proforma issue date sort spans projects and pages");
       !!host.querySelectorAll("tbody tr")[1]?.textContent?.includes("تسعیر مبنا 1,250,000,000 ریال"));
     await act(async () => host.querySelectorAll("tbody tr")[1]
       ?.querySelector<HTMLButtonElement>('button[title="مشاهده و چاپ"]')?.click());
-    ok("the customer document keeps its foreign amounts without the internal equivalent",
-      !!preview()?.includes("Pressure transmitter") && !preview()?.includes("1,250,000,000"));
+    ok("the customer document keeps the billed total with VAT and no internal equivalent",
+      !!preview()?.includes("1,375 دلار") && !!preview()?.includes("Pressure transmitter") && !preview()?.includes("1,250,000,000"));
     await act(async () => [...host.querySelectorAll('button')]
       .find((button) => button.textContent?.trim() === "بستن پیش‌نمایش")?.click());
     await edit(host.querySelectorAll("tbody tr")[1]);
@@ -6213,6 +6218,9 @@ head("Proforma issue date sort spans projects and pages");
     await act(async () => next?.click());
     ok("continuing to page two preserves the selected issue date order",
       reads.at(-1)?.page === 2 && reads.at(-1)?.order === "desc" && numbers() === "PF-MIDDLE,PF-OLD");
+    ok("a rial document also shows the amount before VAT and the corresponding toman value",
+      host.querySelectorAll("tbody tr")[1]?.textContent?.includes("1,000 ریال") &&
+      host.querySelectorAll("tbody tr")[1]?.textContent?.includes("100 تومان"));
     await sort("asc");
     ok("changing direction requests the first page sorted by the issue date",
       reads.at(-1)?.page === 1 && reads.at(-1)?.order === "asc" &&
@@ -6225,6 +6233,8 @@ head("Proforma issue date sort spans projects and pages");
     await switchKind("پیش‌فاکتور مالی");
     ok("converting a technical quote opens the financial form with an automatic number",
       numberField.value === "" && host.textContent?.includes("شماره هنگام ثبت بر اساس نوع سند تعیین می‌شود"));
+    ok("a technical copy opens for financial pricing with 10 percent VAT",
+      host.querySelector<HTMLInputElement>("#proforma-tax-percent")?.value === "10");
     await switchKind("پیش‌فاکتور فنی");
     ok("returning to the original type restores the existing number", numberField.value === "PF-LATEST");
     await switchKind("پیش‌فاکتور مالی");
@@ -6232,6 +6242,7 @@ head("Proforma issue date sort spans projects and pages");
     ok("the type-change save asks the server to number the converted copy",
       writes.at(-1)?.path === "/api/proformas/date-4" && writes.at(-1)?.body.proformaNumber === "" &&
       writes.at(-1)?.body.proformaType === "FINANCIAL");
+    ok("the converted quote saves the 10 percent VAT rate", writes.at(-1)?.body.taxPercent === 10);
     await sort("project");
     ok("selecting project grouping restores the accordions", host.textContent!.includes("باز کردن همه") && !numbers());
     const newQuote = [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'صدور پیش‌فاکتور جدید');

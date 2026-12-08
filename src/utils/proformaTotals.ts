@@ -41,6 +41,8 @@ export interface ProformaTotals {
   finalAmount: number;
 }
 
+export const DEFAULT_PROFORMA_VAT_PERCENT = 10;
+
 export const UNPRICED_PROFORMA_TOTALS: Readonly<ProformaTotals> = {
   totalAmount: 0,
   discountPercent: 0,

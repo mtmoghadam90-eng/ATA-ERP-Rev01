@@ -166,6 +166,7 @@ const LIST_SELECT = {
   expiryDateJalali: true,
   totalAmount: true,
   finalAmount: true,
+  taxAmount: true,
   // The rate the document was priced at. On the row because the transactions
   // screen fills a receipt's settlement rate from the proforma being paid, and
   // a picker only ever holds rows — reading it off one that did not carry the

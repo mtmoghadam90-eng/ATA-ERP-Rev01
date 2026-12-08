@@ -64,6 +64,7 @@ export interface ProformaRow {
   expiryDateJalali: string | null;
   totalAmount: string;
   finalAmount: string;
+  taxAmount: string;
   /** The rate the document was priced at; a receipt's settlement rate starts here. */
   historicalExchangeRate: string | null;
   creatorUserId: string | null;
@@ -119,7 +120,6 @@ export interface ProformaDetail extends Omit<ProformaRow, "items"> {
   discountPercent: string;
   discountAmount: string;
   taxPercent: string;
-  taxAmount: string;
   extraCosts: string;
   historicalExchangeRate: string | null;
   notes: string | null;
