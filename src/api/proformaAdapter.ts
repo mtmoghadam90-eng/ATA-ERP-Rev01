@@ -75,6 +75,7 @@ export function rowToProforma(row: ProformaRow): Proforma {
     currency: row.currency as Proforma["currency"],
     totalAmount: money(row.totalAmount),
     finalAmount: money(row.finalAmount),
+    taxAmount: money(row.taxAmount),
     // The rate the document was priced at. On the row so a picker can offer it
     // — the transactions screen fills a receipt's settlement rate from it.
     historicalExchangeRate: row.historicalExchangeRate
@@ -113,7 +114,6 @@ export function rowToProforma(row: ProformaRow): Proforma {
     discountPercent: 0,
     discountAmount: 0,
     taxPercent: 0,
-    taxAmount: 0,
     notes: "",
   } as Proforma);
 }
@@ -129,7 +129,6 @@ export function detailToProforma(detail: ProformaDetail): Proforma {
     discountPercent: money(detail.discountPercent),
     discountAmount: money(detail.discountAmount),
     taxPercent: money(detail.taxPercent),
-    taxAmount: money(detail.taxAmount),
     extraCosts: money(detail.extraCosts),
     historicalExchangeRate: detail.historicalExchangeRate
       ? money(detail.historicalExchangeRate) : undefined,

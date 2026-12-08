@@ -120,8 +120,8 @@ import {
   attributesFromSelections, describeProductSpec, mergeSpecText, selectionsFromSpecText, specLinesFrom,
 } from "../utils/productConfig";
 import { ensureVariantForAttributes, updateProductById as applyProductChange } from "../api/productVariants";
-import { mapCurrencyToEnglish, priceInWarehouseCurrency } from "../utils/finance";
-import { computeProformaTotals, UNPRICED_PROFORMA_TOTALS } from "../utils/proformaTotals";
+import { mapCurrencyToEnglish, priceInWarehouseCurrency, roundCurrency } from "../utils/finance";
+import { computeProformaTotals, DEFAULT_PROFORMA_VAT_PERCENT, UNPRICED_PROFORMA_TOTALS } from "../utils/proformaTotals";
 import type { useCategoryCompletion } from "../api/useCategoryCompletion";
 import { REQUEST_REVIEW_CATEGORY } from "../utils/requestReview";
 import { PROJECT_STATUSES, proformaKindOf, shouldRenumberProforma } from "../utils/moduleStatuses";
@@ -1081,7 +1081,7 @@ export default function ProformasView({
   const pricingExchangeRate = documentExchangeRate || marketRateFor(currency);
   const pricingRateFor = (source: string) => source === currency ? pricingExchangeRate : marketRateFor(source);
   const [discountPercent, setDiscountPercent] = useState<number>(0);
-  const [taxPercent, setTaxPercent] = useState<number>(10); // Standard Iranian VAT is 10% since 1403
+  const [taxPercent, setTaxPercent] = useState(DEFAULT_PROFORMA_VAT_PERCENT);
   const [notes, setNotes] = useState(
     settings?.proformaTemplates?.[0]?.termsAndConditions || "",
   );
@@ -1436,7 +1436,7 @@ export default function ProformasView({
     setCurrency("ریال");
     setHistoricalExchangeRate(0);
     setDiscountPercent(0);
-    setTaxPercent(10);
+    setTaxPercent(DEFAULT_PROFORMA_VAT_PERCENT);
     const initialNotes =
       settings?.proformaTemplates?.[0]?.termsAndConditions || "";
     // A new quotation complies until somebody ticks a deviation, so it opens
@@ -1487,7 +1487,7 @@ export default function ProformasView({
     setCurrency(pf.currency || "ریال");
     setHistoricalExchangeRate(pf.historicalExchangeRate || 0);
     setDiscountPercent(pf.discountPercent);
-    setTaxPercent(pf.taxPercent);
+    setTaxPercent(pf.proformaType === "TECHNICAL" ? DEFAULT_PROFORMA_VAT_PERCENT : pf.taxPercent);
 
     // Initialize sending details if they exist in pf
     if (pf.sentMethod) {
@@ -2940,6 +2940,22 @@ export default function ProformasView({
   };
   const formatCurrency = (num: number, cur?: Proforma["currency"]) =>
     `${formatMoney(num)} ${cur || "ریال"}`;
+  const renderListAmount = (pf: Proforma) => {
+    if (pf.proformaType === "TECHNICAL") {
+      return <span className="font-sans text-xs font-medium text-slate-500">بدون مبلغ</span>;
+    }
+    const beforeTax = roundCurrency(pf.finalAmount - pf.taxAmount);
+    return (
+      <>
+        <div>{formatCurrency(beforeTax, pf.currency)}</div>
+        <span className="text-[9px] text-slate-400 font-normal block mt-0.5">
+          {!pf.currency || pf.currency === "ریال" ? formatToman(beforeTax) : formatRialEquivalent(
+            beforeTax, positiveRate(pf.historicalExchangeRate), marketRateFor(pf.currency),
+          )}
+        </span>
+      </>
+    );
+  };
   const activeTemplate = settings?.proformaTemplates?.[0] || {
     name: "قالب پیش‌فرض رسمی",
     companyName: "ابزار تامین ارشیا (سهامی خاص)",
@@ -3452,7 +3468,7 @@ export default function ProformasView({
                         <th className={isDateList ? "p-4" : "p-4 w-44"}>شماره نسخه/سند</th>
                         <th className={isDateList ? "p-4" : "p-4 w-44"} aria-sort={groupByProject || list.order === "desc" ? "descending" : "ascending"}>تاریخ صدور / انقضا</th>
                         <th className={isDateList ? "p-4" : "p-4 min-w-[200px]"}>مشتری/اقلام</th>
-                        <th className={`p-4 text-left ${isDateList ? "" : "w-52"}`}>مبلغ کل نهایی</th>
+                        <th className={`p-4 text-left ${isDateList ? "" : "w-52"}`}>مبلغ کل قبل از مالیات</th>
                         <th className={`p-4 text-center ${isDateList ? "" : "w-36"}`}>وضعیت ارسال</th>
                         <th className={`p-4 text-center ${isDateList ? "" : "w-32"}`}>
                           وضعیت پیش‌فاکتور
@@ -3550,18 +3566,7 @@ export default function ProformasView({
                           </td>
                           {/* Amount */}
                           <td className="p-4 text-left font-mono font-bold text-slate-950 text-sm">
-                            {pf.proformaType === "TECHNICAL" ? (
-                              <span className="font-sans text-xs font-medium text-slate-500">بدون مبلغ</span>
-                            ) : (
-                              <>
-                                <div>{formatCurrency(pf.finalAmount, pf.currency)}</div>
-                                <span className="text-[9px] text-slate-400 font-normal block mt-0.5">
-                                  {!pf.currency || pf.currency === "ریال" ? formatToman(pf.finalAmount) : formatRialEquivalent(
-                                    pf.finalAmount, positiveRate(pf.historicalExchangeRate), marketRateFor(pf.currency),
-                                  )}
-                                </span>
-                              </>
-                            )}
+                            {renderListAmount(pf)}
                           </td>
                           {/* Status Badge */}
                           <td className="p-4 text-center">
@@ -6265,11 +6270,12 @@ export default function ProformasView({
                     </div>
                     {/* Tax percentage input */}
                     <div className="flex justify-between items-center flex-wrap gap-2">
-                      <span className="text-slate-500">
+                      <label htmlFor="proforma-tax-percent" className="text-slate-500">
                         مالیات بر ارزش افزوده (VAT):
-                      </span>
+                      </label>
                       <div className="flex items-center gap-1.5 flex-wrap justify-end">
                         <input
+                          id="proforma-tax-percent"
                           type="number"
                           min={0}
                           max={100}
