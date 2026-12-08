@@ -8,6 +8,20 @@ interface ReleaseNote {
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    id: 3,
+    date: '2026-12-08',
+    changes: [
+      {
+        title: 'تسعیر با نرخ مبنای پیش‌فاکتور',
+        description: 'اگر در فرم پیش‌فاکتور ارزی نرخ مبنا را دستی وارد کنید، معادل ریالی با همان نرخ محاسبه می‌شود. فهرست هم مبلغ ریالی را با نرخ مبنای ذخیره‌شدهٔ هر سند نشان می‌دهد.',
+      },
+      {
+        title: 'شماره‌گذاری هنگام تغییر نوع پیش‌فاکتور',
+        description: 'با تغییر نوع یک پیش‌فاکتور، مثلاً تبدیل کپی سند فنی به مالی، هنگام ثبت شماره‌ای از قالب نوع جدید اختصاص داده می‌شود. شمارهٔ دستی که خودتان وارد کرده‌اید قابل استفاده است.',
+      },
+    ],
+  },
+  {
     id: 2,
     date: '2026-12-08',
     changes: [

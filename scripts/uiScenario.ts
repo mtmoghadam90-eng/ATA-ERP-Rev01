@@ -6067,12 +6067,13 @@ head("Proforma issue date sort spans projects and pages");
 {
   const { default: ProformasView } = await import("../src/components/ProformasView");
   const original = g.fetch;
-  const projectA = { id: "sort-a", name: "پروژه الف", code: "111", status: "جدید" };
+  const projectA = { id: "sort-a", name: "پروژه الف", code: "111", status: "جدید", customer: { id: "buyer", companyName: "خریدار" } };
   const projectB = { id: "sort-b", name: "پروژه ب", code: "222", status: "جدید" };
   const rows = [
     { id: "date-1", proformaNumber: "PF-OLD", issueDateJalali: "1405/07/01", projectId: projectA.id, project: projectA },
     { id: "date-2", proformaNumber: "PF-MIDDLE", issueDateJalali: "1405/08/01", projectId: projectB.id, project: projectB },
-    { id: "date-3", proformaNumber: "PF-NEW", issueDateJalali: "1405/09/01", projectId: projectA.id, project: projectA, proformaType: "FINANCIAL", finalAmount: "1250" },
+    { id: "date-3", proformaNumber: "PF-NEW", issueDateJalali: "1405/09/01", projectId: projectA.id, project: projectA,
+      proformaType: "FINANCIAL", finalAmount: "1250", currency: "دلار", historicalExchangeRate: "900000" },
     { id: "date-4", proformaNumber: "PF-LATEST", issueDateJalali: "1405/10/01", projectId: null, project: null, proformaType: "TECHNICAL", finalAmount: "4079.81" },
   ].map((row) => ({ status: "پیش‌نویس", outcomeStatus: "پیش‌نویس", currency: "ریال", items: [], ...row }));
   const reads: { sort: string | null; order: string | null; page: number }[] = [];
@@ -6081,7 +6082,8 @@ head("Proforma issue date sort spans projects and pages");
   let finishUpload = () => {};
   const uploadGate = new Promise<void>((resolve) => { finishUpload = resolve; });
   let uploads = 0;
-  g.fetch = async (input: string) => {
+  const writes: { path: string; body: Record<string, unknown> }[] = [];
+  g.fetch = async (input: string, init?: RequestInit) => {
     const url = new URL(input, "http://localhost");
     let payload: Record<string, unknown> = { success: true, rows: [], total: 0, page: 1, totalPages: 1, rates: [] };
     if (url.pathname === "/api/proformas") {
@@ -6092,15 +6094,30 @@ head("Proforma issue date sort spans projects and pages");
       const ordered = order === "asc" ? rows : [...rows].reverse();
       payload = { ...payload, rows: ordered.slice((page - 1) * 2, page * 2), total: 4, page, totalPages: 2 };
     }
+    if (url.pathname === "/api/exchange-rates") {
+      payload.rates = [{ id: "usd", currency: "USD", name: "دلار", rateToRial: "1200000" }];
+    }
+    if (init?.method === "PUT") {
+      writes.push({ path: url.pathname, body: JSON.parse(String(init.body)) });
+    }
+    if (url.pathname === "/api/proformas/date-3") {
+      const requestedRate = writes.at(-1)?.path === url.pathname ? writes.at(-1)?.body.historicalExchangeRate : undefined;
+      if (requestedRate !== undefined) rows[2].historicalExchangeRate = String(requestedRate);
+      payload = { proforma: {
+        ...rows[2], customerId: "buyer",
+        items: [{ id: "line-priced", productName: "Pressure transmitter", quantity: 1,
+          unitPriceRial: "1250", totalPriceRial: "1250", paymentTerm: "نقدی" }],
+      } };
+    }
     if (url.pathname === "/api/proformas/date-4") {
       payload = {
         proforma: {
-          ...rows[3],
+          ...rows[3], customerId: "buyer",
           showOriginFlags: false,
           items: [
-            { id: "line-cn", productName: "Flow meter", originCountryCode: "CN", quantity: 1,
+            { id: "line-cn", productName: "Flow meter", originCountryCode: "CN", quantity: 1, paymentTerm: "نقدی",
               techSpecs: `Scale diagram\n\u200f${specImageLine(drawingUrl)}` },
-            { id: "line-de", productName: "Pressure transmitter", originCountryCode: "DE", quantity: 1 },
+            { id: "line-de", productName: "Pressure transmitter", originCountryCode: "DE", quantity: 1, paymentTerm: "نقدی" },
           ],
         },
       };
@@ -6130,6 +6147,8 @@ head("Proforma issue date sort spans projects and pages");
     ok("a technical proposal hides even a legacy amount and exchange conversion",
       !!displayedRows[0]?.textContent?.includes('بدون مبلغ') && !displayedRows[0]?.textContent?.includes('4,079.81'));
     ok("the same list still shows the financial quotation's amount", !!displayedRows[1]?.textContent?.includes('1,250'));
+    ok("the list uses the quote's saved basis even when the automatic market rate differs",
+      !!displayedRows[1]?.textContent?.includes("تسعیر مبنا 1,125,000,000 ریال"));
     const printOption = () => [...host.querySelectorAll('label')]
       .find((label) => label.textContent?.trim() === 'نمایش پرچم کشور سازنده در خروجی')?.querySelector('input');
     const preview = () => host.querySelector('iframe[title="پیش‌نمایش سند"]')?.getAttribute('srcdoc');
@@ -6148,6 +6167,34 @@ head("Proforma issue date sort spans projects and pages");
       printOption()?.checked === false && !!preview() && !preview()?.includes('/country-flags/'));
     const closePreview = [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'بستن پیش‌نمایش');
     await act(async () => closePreview?.click());
+    const edit = (row: Element) => act(async () => row.querySelector<HTMLButtonElement>('button[title="ویرایش"]')?.click());
+    const submitQuote = () => act(async () => {
+      const form = host.querySelector('#proforma-number')?.closest('form');
+      form?.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await edit(displayedRows[1]);
+    const rateInput = host.querySelector<HTMLInputElement>('#proforma-exchange-rate')!;
+    ok("editing restores the saved exchange rate", rateInput.value === "900,000");
+    await act(async () => {
+      rateInput.value = "۱٬۰۰۰٬۰۰۰";
+      handlers(rateInput).onChange?.({ target: rateInput });
+    });
+    ok("typing a different basis immediately updates the form's rial equivalent",
+      host.textContent?.includes("تسعیر مبنا 1,250,000,000 ریال"));
+    await submitQuote();
+    ok("the quote saves the typed rate and the refreshed list uses it",
+      writes.at(-1)?.body.historicalExchangeRate === 1_000_000 &&
+      !!host.querySelectorAll("tbody tr")[1]?.textContent?.includes("تسعیر مبنا 1,250,000,000 ریال"));
+    await edit(host.querySelectorAll("tbody tr")[1]);
+    const currencyChoice = host.querySelector<HTMLSelectElement>('#proforma-currency')!;
+    await act(async () => {
+      currencyChoice.value = "ریال";
+      handlers(currencyChoice).onChange?.({ target: currencyChoice });
+    });
+    ok("converting a priced quote to rial uses its entered basis as the source rate",
+      currencyChoice.value === "ریال" && currencyChoice.closest("form")?.textContent?.includes("1,250,000,000 ریال"));
+    await act(async () => [...currencyChoice.closest("form")!.querySelectorAll('button')]
+      .find((button) => button.textContent?.trim() === "انصراف")?.click());
     const next = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.trim() === "بعدی");
     await act(async () => next?.click());
     ok("continuing to page two preserves the selected issue date order",
@@ -6156,6 +6203,21 @@ head("Proforma issue date sort spans projects and pages");
     ok("changing direction requests the first page sorted by the issue date",
       reads.at(-1)?.page === 1 && reads.at(-1)?.order === "asc" &&
       reads.at(-1)?.sort === "issueDate" && numbers() === "PF-OLD,PF-MIDDLE");
+    await sort("desc");
+    await edit(host.querySelectorAll("tbody tr")[0]);
+    const numberField = host.querySelector<HTMLInputElement>('#proforma-number')!;
+    const switchKind = (label: string) => act(async () => [...host.querySelectorAll('button')]
+      .find((button) => button.textContent?.trim().endsWith(label))?.click());
+    await switchKind("پیش‌فاکتور مالی");
+    ok("converting a technical quote opens the financial form with an automatic number",
+      numberField.value === "" && host.textContent?.includes("شماره هنگام ثبت بر اساس نوع سند تعیین می‌شود"));
+    await switchKind("پیش‌فاکتور فنی");
+    ok("returning to the original type restores the existing number", numberField.value === "PF-LATEST");
+    await switchKind("پیش‌فاکتور مالی");
+    await submitQuote();
+    ok("the type-change save asks the server to number the converted copy",
+      writes.at(-1)?.path === "/api/proformas/date-4" && writes.at(-1)?.body.proformaNumber === "" &&
+      writes.at(-1)?.body.proformaType === "FINANCIAL");
     await sort("project");
     ok("selecting project grouping restores the accordions", host.textContent!.includes("باز کردن همه") && !numbers());
     const newQuote = [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'صدور پیش‌فاکتور جدید');

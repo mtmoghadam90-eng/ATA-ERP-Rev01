@@ -207,6 +207,15 @@ export function proformaKindOf(type: unknown): ProformaKind {
   if (value === PROFORMA_AFTER_SALES_TYPE) return "AFTER_SALES";
   return "FINANCIAL";
 }
+
+/** A number carried over from the old kind follows the new template on save. */
+export function shouldRenumberProforma(
+  previousType: unknown, nextType: unknown, previousNumber: string, requestedNumber?: string | null,
+): boolean {
+  if (proformaKindOf(previousType) === proformaKindOf(nextType)) return false;
+  const number = requestedNumber?.trim();
+  return !number || number === previousNumber;
+}
 const _sentIsAStoredStatus: (typeof PROFORMA_STORED_STATUSES)[number] = PROFORMA_SENT_STATUS;
 void _sentIsAStoredStatus;
 

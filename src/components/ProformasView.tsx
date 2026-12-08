@@ -120,11 +120,11 @@ import {
   attributesFromSelections, describeProductSpec, mergeSpecText, selectionsFromSpecText, specLinesFrom,
 } from "../utils/productConfig";
 import { ensureVariantForAttributes, updateProductById as applyProductChange } from "../api/productVariants";
-import { priceInWarehouseCurrency } from "../utils/finance";
+import { mapCurrencyToEnglish, priceInWarehouseCurrency } from "../utils/finance";
 import { computeProformaTotals, UNPRICED_PROFORMA_TOTALS } from "../utils/proformaTotals";
 import type { useCategoryCompletion } from "../api/useCategoryCompletion";
 import { REQUEST_REVIEW_CATEGORY } from "../utils/requestReview";
-import { PROJECT_STATUSES } from "../utils/moduleStatuses";
+import { PROJECT_STATUSES, proformaKindOf, shouldRenumberProforma } from "../utils/moduleStatuses";
 import { roundInCurrency, sellingFromCost, skuCostCalcSeed, skuProfitPct } from "../utils/skuCostPricing";
 
 // Helper functions for dynamic delivery time notes generation
@@ -168,6 +168,9 @@ interface ProformasViewProps {
   categoryCompletion?: ReturnType<typeof useCategoryCompletion>;
 }
 type DraftProformaItem = Omit<ProformaItem, "id" | "totalPriceRIYAL"> & { id?: string; editorKey: number };
+
+const positiveRate = (rate: number | null | undefined): number =>
+  typeof rate === "number" && Number.isFinite(rate) && rate > 0 ? rate : 0;
 
 export default function ProformasView({
   projectJump, onProjectJumpApplied, onOpenProject,
@@ -1038,6 +1041,17 @@ export default function ProformasView({
   const [projectId, setProjectId] = useState("");
   // Editable proforma number. Blank on create means "generate it".
   const [proformaNumber, setProformaNumber] = useState("");
+  const willGenerateNumber = !proformaNumber.trim() && (!editingProforma ||
+    shouldRenumberProforma(editingProforma.proformaType, proformaType, editingProforma.proformaNumber));
+
+  const changeProformaType = (nextType: Proforma["proformaType"]) => {
+    if (nextType === proformaType) return;
+    if (editingProforma && (!proformaNumber.trim() || proformaNumber === editingProforma.proformaNumber)) {
+      const sameSeries = proformaKindOf(nextType) === proformaKindOf(editingProforma.proformaType);
+      setProformaNumber(sameSeries ? editingProforma.proformaNumber : "");
+    }
+    setProformaType(nextType);
+  };
   const [issueDate, setIssueDate] = useState(getTodayShamsi());
   const [expiryDate, setExpiryDate] = useState(() =>
     addDaysToShamsi(getTodayShamsi(), 30),
@@ -1059,6 +1073,13 @@ export default function ProformasView({
   const [currency, setCurrency] = useState<Proforma["currency"]>("ریال");
   const [historicalExchangeRate, setHistoricalExchangeRate] =
     useState<number>(0);
+  const marketRateFor = (name: string | undefined) => {
+    const code = mapCurrencyToEnglish(name);
+    return code === "IRR" ? 1 : positiveRate(exchangeRates.find((row) => row.currency === code)?.rateToRIYAL);
+  };
+  const documentExchangeRate = currency === "ریال" ? 1 : positiveRate(historicalExchangeRate);
+  const pricingExchangeRate = documentExchangeRate || marketRateFor(currency);
+  const pricingRateFor = (source: string) => source === currency ? pricingExchangeRate : marketRateFor(source);
   const [discountPercent, setDiscountPercent] = useState<number>(0);
   const [taxPercent, setTaxPercent] = useState<number>(10); // Standard Iranian VAT is 10% since 1403
   const [notes, setNotes] = useState(
@@ -1397,7 +1418,7 @@ export default function ProformasView({
         quantity: 1,
         unit: defaultUnitFor(products[0]?.unit),
         unitPriceRIYAL: 0,
-        ...costPatchFor(products[0]),
+        ...costPatchFor(products[0], undefined, "ریال"),
         techSpecs: "",
         selectedImage:
           products[0]?.images && products[0]?.images.length > 0
@@ -1582,32 +1603,21 @@ export default function ProformasView({
   };
   // Handle Currency selection conversion
   const handleCurrencyChange = (newCurrency: Proforma["currency"]) => {
-    const prevCurrency = currency;
+    if (newCurrency === currency) return;
+    const newRate = marketRateFor(newCurrency);
+    if ((!pricingExchangeRate || !newRate) && items.some((item) => item.unitPriceRIYAL || item.unitCost)) {
+      alert("برای تبدیل قیمت‌ها و بهای تمام‌شده، نرخ هر دو ارز باید مشخص باشد.");
+      return;
+    }
     setCurrency(newCurrency);
-    // Convert existing items' prices from prevCurrency to newCurrency
-    const prevEng = mapPersianCurrencyToEnglish(prevCurrency || "ریال");
-    const prevRateObj = prevEng
-      ? exchangeRates.find((r) => r.currency === prevEng)
-      : undefined;
-    const prevRate = prevRateObj ? prevRateObj.rateToRIYAL : 1;
-    const newEng = mapPersianCurrencyToEnglish(newCurrency || "ریال");
-    const newRateObj = newEng
-      ? exchangeRates.find((r) => r.currency === newEng)
-      : undefined;
-    const newRate = newRateObj ? newRateObj.rateToRIYAL : 1;
-
-    // Automatically set historicalExchangeRate to the current exchange rate
     setHistoricalExchangeRate(newRate);
 
     // The cost is in the document's currency too, so it converts with the price
     // — the whole point of holding it that way is that the two stay comparable,
     // and converting one without the other would turn a 30% margin into
     // whatever the rate happens to be.
-    const convert = (amount: number) => {
-      const inRial = amount * (prevCurrency === "ریال" ? 1 : prevRate);
-      const inNew = newCurrency === "ریال" ? inRial : inRial / newRate;
-      return Math.round(inNew * 100) / 100;
-    };
+    const convert = (amount: number) => amount === 0 ? 0
+      : Math.round((amount * pricingExchangeRate / newRate) * 100) / 100;
 
     const updatedItems = items.map((item) => ({
       ...item,
@@ -2050,64 +2060,18 @@ export default function ProformasView({
     product: Product,
     variant?: ProductVariant
   ): number => {
-    const proformaCurrencyEng = mapPersianCurrencyToEnglish(currency || "ریال");
-    const proformaRateObj = proformaCurrencyEng
-      ? exchangeRates?.find((r) => r.currency === proformaCurrencyEng)
-      : undefined;
-    const proformaRate = proformaRateObj ? proformaRateObj.rateToRIYAL : 1;
-
-    // 1. If variant is specified, look at variant price
-    if (variant) {
-      if (variant.priceForeign) {
-        // A SKU follows its product's currency; its own column is a copy. So a
-        // SKU that has none is read in the product's, not in a hardcoded euro —
-        // which priced every unstamped SKU of a dollar product as if it were in
-        // euros, quietly and only in the foreign column.
-        const variantCurrencyEng = mapPersianCurrencyToEnglish(
-          variant.currencyForeign || product.currencyForeign || "یورو",
-        );
-        const variantRateObj = variantCurrencyEng
-          ? exchangeRates?.find((r) => r.currency === variantCurrencyEng)
-          : undefined;
-        const variantRate = variantRateObj ? variantRateObj.rateToRIYAL : 1;
-        const priceInRial = variant.priceForeign * variantRate;
-
-        if (currency === "ریال") {
-          return Math.round(priceInRial);
-        } else {
-          return Math.round((priceInRial / proformaRate) * 100) / 100;
-        }
-      } else if (variant.priceRIYAL !== undefined) {
-        if (currency === "ریال") {
-          return variant.priceRIYAL;
-        } else {
-          return Math.round((variant.priceRIYAL / proformaRate) * 100) / 100;
-        }
-      }
+    const convert = (amount: number, source: string) => {
+      if (source === currency) return currency === "ریال" ? amount : roundInCurrency(amount, false);
+      const sourceRate = pricingRateFor(source);
+      if (!sourceRate || !pricingExchangeRate) return 0;
+      return roundInCurrency(amount * sourceRate / pricingExchangeRate, currency === "ریال");
+    };
+    if (variant?.priceForeign) {
+      return convert(variant.priceForeign, variant.currencyForeign || product.currencyForeign || "یورو");
     }
-
-    // 2. If no variant or variant doesn't have a price, look at product price
-    if (product.priceForeign) {
-      const prodCurrencyEng = mapPersianCurrencyToEnglish(product.currencyForeign || "یورو");
-      const prodRateObj = prodCurrencyEng
-        ? exchangeRates?.find((r) => r.currency === prodCurrencyEng)
-        : undefined;
-      const prodRate = prodRateObj ? prodRateObj.rateToRIYAL : 1;
-      const priceInRial = product.priceForeign * prodRate;
-
-      if (currency === "ریال") {
-        return Math.round(priceInRial);
-      } else {
-        return Math.round((priceInRial / proformaRate) * 100) / 100;
-      }
-    } else {
-      const baseRial = product.basePriceRIYAL || 0;
-      if (currency === "ریال") {
-        return baseRial;
-      } else {
-        return Math.round((baseRial / proformaRate) * 100) / 100;
-      }
-    }
+    if (variant?.priceRIYAL !== undefined) return convert(variant.priceRIYAL, "ریال");
+    if (product.priceForeign) return convert(product.priceForeign, product.currencyForeign || "یورو");
+    return convert(product.basePriceRIYAL || 0, "ریال");
   };
 
   /**
@@ -2126,6 +2090,7 @@ export default function ProformasView({
   const costPatchFor = (
     product?: Product,
     variant?: ProductVariant,
+    targetCurrency = currency,
   ): Pick<ProformaItem, "unitCost" | "costCurrency" | "costSource"> => {
     const blank = { unitCost: null, costCurrency: null, costSource: null };
     if (!product) return blank;
@@ -2140,16 +2105,12 @@ export default function ProformasView({
     );
     if (landedRial === null) return blank;
 
-    const proformaCurrencyEng = mapPersianCurrencyToEnglish(currency || "ریال");
-    const proformaRate = (proformaCurrencyEng
-      ? exchangeRates?.find((r) => r.currency === proformaCurrencyEng)?.rateToRIYAL
-      : 1) || 1;
+    const proformaRate = pricingRateFor(targetCurrency);
+    if (!proformaRate) return blank;
 
     return {
-      unitCost: currency === "ریال"
-        ? Math.round(landedRial)
-        : Math.round((landedRial / proformaRate) * 100) / 100,
-      costCurrency: currency || "ریال",
+      unitCost: roundInCurrency(landedRial / proformaRate, targetCurrency === "ریال"),
+      costCurrency: targetCurrency,
       costSource: COST_SOURCES.PRICE_CALCULATOR,
     };
   };
@@ -2183,8 +2144,7 @@ export default function ProformasView({
 
     // The calculator works in the SKU's own currency, the one it is stored in.
     const skuCurrency = product.currencyForeign || variant.currencyForeign || "یورو";
-    const skuEng = mapPersianCurrencyToEnglish(skuCurrency);
-    const skuRate = (skuEng ? exchangeRates?.find((r) => r.currency === skuEng)?.rateToRIYAL : 0) || 0;
+    const skuRate = pricingRateFor(skuCurrency);
     const costForeign = (Number(variant.priceForeign) || 0) > 0
       ? Number(variant.priceForeign)
       : skuRate > 0 ? Math.round(((Number(variant.priceRIYAL) || 0) / skuRate) * 10_000) / 10_000 : 0;
@@ -2242,14 +2202,7 @@ export default function ProformasView({
      * a document that never recorded one.
      */
     const documentCurrency = currency || 'ریال';
-    const rateFor = (persian: string): number => {
-      if (!persian || persian === 'ریال') return 1;
-      const eng = mapPersianCurrencyToEnglish(persian);
-      return (eng ? exchangeRates?.find((r) => r.currency === eng)?.rateToRIYAL : 0) || 0;
-    };
-    const documentRate = documentCurrency === 'ریال'
-      ? 1
-      : Number(historicalExchangeRate) || rateFor(documentCurrency);
+    const documentRate = pricingExchangeRate;
     if (!(documentRate > 0)) {
       alert('نرخ تسعیر این پیش‌فاکتور مشخص نیست، بنابراین معادل ریالی قیمت قابل محاسبه نیست.');
       return;
@@ -2260,7 +2213,7 @@ export default function ProformasView({
     // The catalogue's own currency leads — every SKU under a product follows it.
     const warehouseCurrency = prod.currencyForeign || variant?.currencyForeign || documentCurrency;
     const priceForWarehouse = priceInWarehouseCurrency(
-      price, priceRial, documentCurrency, warehouseCurrency, rateFor,
+      price, priceRial, documentCurrency, warehouseCurrency, marketRateFor,
     );
 
     const target = variant ? `SKU ${variant.sku}` : prod.displayName;
@@ -2525,6 +2478,10 @@ export default function ProformasView({
       alert('لطفاً خریدار پیش‌فاکتور را انتخاب کنید.');
       return;
     }
+    if (proformaType !== "TECHNICAL" && !documentExchangeRate) {
+      alert("نرخ تسعیر مبنا را به‌صورت عدد مثبت وارد کنید.");
+      return;
+    }
 
     // Project-Proforma Customer Mismatch Check on Save
     // A SearchableSelect, so the browser enforces nothing; the asterisk beside
@@ -2651,7 +2608,7 @@ export default function ProformasView({
     if (editingProforma) {
       updateProforma({
         ...editingProforma,
-        proformaNumber: cleanCode(proformaNumber) || editingProforma.proformaNumber,
+        proformaNumber: cleanCode(proformaNumber),
         proformaType,
         customerId,
         customerName,
@@ -2668,8 +2625,7 @@ export default function ProformasView({
         sentDate: status === "ارسال شده" ? (sentDate || undefined) : undefined,
         status,
         currency,
-        historicalExchangeRate:
-          currency === "ریال" ? 1 : Number(historicalExchangeRate || 0),
+        historicalExchangeRate: documentExchangeRate,
         items: formattedItems,
         totalAmount: subTotal,
         discountPercent,
@@ -2701,8 +2657,7 @@ export default function ProformasView({
         sentDate: status === "ارسال شده" ? (sentDate || undefined) : undefined,
         status,
         currency,
-        historicalExchangeRate:
-          currency === "ریال" ? 1 : Number(historicalExchangeRate || 0),
+        historicalExchangeRate: documentExchangeRate,
         items: formattedItems,
         totalAmount: subTotal,
         discountPercent,
@@ -2976,14 +2931,12 @@ export default function ProformasView({
    * portals and spreadsheets; Persian digits survive neither.
    */
   const formatToman = (num: number) => `${formatMoney(num / 10)} تومان`;
-  const mapPersianCurrencyToEnglish = (
-    cur: string,
-  ): "USD" | "EUR" | "AED" | "CNY" | undefined => {
-    if (cur === "دلار") return "USD";
-    if (cur === "یورو") return "EUR";
-    if (cur === "درهم") return "AED";
-    if (cur === "یوان") return "CNY";
-    return undefined;
+  const formatRialEquivalent = (amount: number, basis: number, market = 0, withToman = false) => {
+    const rate = basis || market;
+    if (!rate) return "نرخ تسعیر مبنا ثبت نشده است.";
+    const rial = Math.round(amount * rate);
+    return `${basis ? "تسعیر مبنا" : "برآورد با نرخ روز"} ${formatMoney(rial)} ریال`
+      + (withToman ? ` (${formatMoney(Math.round(rial / 10))} تومان)` : "");
   };
   const formatCurrency = (num: number, cur?: Proforma["currency"]) =>
     `${formatMoney(num)} ${cur || "ریال"}`;
@@ -3603,11 +3556,9 @@ export default function ProformasView({
                               <>
                                 <div>{formatCurrency(pf.finalAmount, pf.currency)}</div>
                                 <span className="text-[9px] text-slate-400 font-normal block mt-0.5">
-                                  {!pf.currency || pf.currency === "ریال" ? formatToman(pf.finalAmount) : (() => {
-                                    const code = mapPersianCurrencyToEnglish(pf.currency);
-                                    const rate = exchangeRates.find((row) => row.currency === code)?.rateToRIYAL ?? 1;
-                                    return `تسعیر: ${formatMoney(pf.finalAmount * rate)} ریال`;
-                                  })()}
+                                  {!pf.currency || pf.currency === "ریال" ? formatToman(pf.finalAmount) : formatRialEquivalent(
+                                    pf.finalAmount, positiveRate(pf.historicalExchangeRate), marketRateFor(pf.currency),
+                                  )}
                                 </span>
                               </>
                             )}
@@ -4453,9 +4404,7 @@ export default function ProformasView({
               <div className="bg-slate-100 p-1.5 rounded-xl grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    setProformaType("FINANCIAL");
-                  }}
+                  onClick={() => changeProformaType("FINANCIAL")}
                   className={`py-2.5 px-4 rounded-lg font-bold text-xs transition flex items-center justify-center gap-2 ${
                     proformaType === "FINANCIAL" || !proformaType
                       ? "bg-white text-sky-700 shadow-xs"
@@ -4467,9 +4416,7 @@ export default function ProformasView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setProformaType("TECHNICAL");
-                  }}
+                  onClick={() => changeProformaType("TECHNICAL")}
                   className={`py-2.5 px-4 rounded-lg font-bold text-xs transition flex items-center justify-center gap-2 ${
                     proformaType === "TECHNICAL"
                       ? "bg-white text-indigo-700 shadow-xs"
@@ -4481,9 +4428,7 @@ export default function ProformasView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setProformaType("AFTER_SALES");
-                  }}
+                  onClick={() => changeProformaType("AFTER_SALES")}
                   className={`py-2.5 px-4 rounded-lg font-bold text-xs transition flex items-center justify-center gap-2 ${
                     proformaType === "AFTER_SALES"
                       ? "bg-white text-emerald-700 shadow-xs"
@@ -4719,21 +4664,22 @@ export default function ProformasView({
                   );
                 })()}
 
-                {/* Proforma number (editable; blank on create = auto-generate) */}
+                {/* A blank number uses the selected series when issuing or changing kinds. */}
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-500 flex justify-between items-center">
+                  <label htmlFor="proforma-number" className="text-xs font-semibold text-slate-500 flex justify-between items-center">
                     <span>شماره پیش‌فاکتور</span>
-                    {!editingProforma && (
+                    {willGenerateNumber && (
                       <span className="text-[10px] text-slate-400 font-normal">
-                        خالی = ساخت خودکار
+                        شماره هنگام ثبت بر اساس نوع سند تعیین می‌شود
                       </span>
                     )}
                   </label>
                   <input
+                    id="proforma-number"
                     type="text"
                     value={proformaNumber}
                     onChange={(e) => setProformaNumber(e.target.value)}
-                    placeholder={editingProforma ? "" : "اختیاری"}
+                    placeholder={willGenerateNumber ? "شماره‌گذاری خودکار" : undefined}
                     className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 outline-none text-left font-mono bg-white"
                     dir="ltr"
                   />
@@ -4975,10 +4921,11 @@ export default function ProformasView({
                 <div className="space-y-3">
                 {/* Currency Selection */}
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-500">
+                  <label htmlFor="proforma-currency" className="text-xs font-semibold text-slate-500">
                     {renderFieldLabelWithAsterisk(settings, 'proformas', 'currency', 'نوع ارز پیش‌فاکتور')}
                   </label>
                   <select
+                    id="proforma-currency"
                     value={currency}
                     onChange={(e) =>
                       handleCurrencyChange(
@@ -4998,11 +4945,12 @@ export default function ProformasView({
                 {/* Historical Exchange Rate input */}
                 {currency !== "ریال" && (
                   <div className="space-y-1.5 bg-amber-50/30 p-2 rounded-lg border border-amber-200/50">
-                    <label className="text-xs font-bold text-amber-800">
-                      نرخ فروش تاریخی (به ریال) *
+                    <label htmlFor="proforma-exchange-rate" className="text-xs font-bold text-amber-800">
+                      نرخ تسعیر مبنا (به ریال) *
                     </label>
 
                     <NumberField grouped
+                      id="proforma-exchange-rate"
                       value={historicalExchangeRate || null}
                       onClear={() => setHistoricalExchangeRate(0)}
                       onChange={setHistoricalExchangeRate}
@@ -6349,15 +6297,7 @@ export default function ProformasView({
                       </div>
                     ) : (
                       <div className="text-left font-semibold text-slate-500 text-[10px]">
-                        {(() => {
-                          const eng = mapPersianCurrencyToEnglish(currency);
-                          const rateObj = eng
-                            ? exchangeRates.find((r) => r.currency === eng)
-                            : undefined;
-                          const rate = rateObj ? rateObj.rateToRIYAL : 1;
-                          const riyalAmount = finalAmount * rate;
-                          return `تسعیر همزمان: ${formatMoney(Math.round(riyalAmount))} ریال (${formatMoney(Math.round(riyalAmount / 10))} تومان)`;
-                        })()}
+                        {formatRialEquivalent(finalAmount, documentExchangeRate, 0, true)}
                       </div>
                     )}
                   </div>
@@ -6598,6 +6538,13 @@ export default function ProformasView({
           ? `SKU: ${variant.sku} — ${Object.entries(variant.attributes).map(([k, v]) => `${k}: ${v}`).join(" ، ")}`
           : (prod?.displayName || item.productName || "ردیف دستی");
 
+        const documentCode = mapCurrencyToEnglish(currency);
+        const calculatorRates = documentCode !== "IRR" && documentExchangeRate > 0
+          ? [...exchangeRates.filter((rate) => rate.currency !== documentCode), {
+              id: documentCode, currency: documentCode, name: currency, rateToRIYAL: documentExchangeRate, lastUpdated: "",
+            }]
+          : exchangeRates;
+
         return (
           <PriceCalculatorModal
             open={calcModalItemIdx !== null}
@@ -6609,26 +6556,23 @@ export default function ProformasView({
             // The line being priced. Moving to another line reseeds; a
             // re-render of the screen behind the modal does not.
             seedKey={calcModalItemIdx}
-            exchangeRates={exchangeRates}
+            exchangeRates={calculatorRates}
             onApply={(sellingForeign, sellingRial, details, appliedCurrency, landed) => {
-              // Compute unit price in the proforma's currency
-              const engCurrency = mapPersianCurrencyToEnglish(currency || "ریال");
-              const proformaRateObj = engCurrency
-                ? exchangeRates?.find(r => r.currency === engCurrency)
-                : undefined;
-              const proformaRate = proformaRateObj ? proformaRateObj.rateToRIYAL : 1;
+              if (appliedCurrency !== currency && !pricingExchangeRate) {
+                alert("برای تبدیل مبلغ ماشین‌حساب، نرخ تسعیر مبنا را وارد کنید.");
+                return;
+              }
+              const toProformaCurrency = (foreign: number, rial: number) => roundInCurrency(
+                appliedCurrency === currency ? foreign : rial / pricingExchangeRate, currency === "ریال",
+              );
 
-              const toProformaCurrency = (rial: number) => currency === "ریال"
-                ? Math.round(rial)
-                : Math.round((rial / proformaRate) * 100) / 100;
-
-              const unitPriceInProformaCurrency = toProformaCurrency(sellingRial);
+              const unitPriceInProformaCurrency = toProformaCurrency(sellingForeign, sellingRial);
 
               // The cost the calculator just worked out, converted by the very
               // same rate as the price beside it — so the margin on this line is
               // arithmetic between two figures in one currency, whatever the
               // rate turns out to have been.
-              const unitCostInProformaCurrency = toProformaCurrency(landed.landedRial);
+              const unitCostInProformaCurrency = toProformaCurrency(landed.landedForeign, landed.landedRial);
 
               // Update the proforma item
               const newItems = [...items];
@@ -6663,12 +6607,6 @@ export default function ProformasView({
                * and the currency itself is restated rather than replaced —
                * which also repairs a SKU that had already drifted.
                */
-              const rateFor = (persian: string): number => {
-                if (!persian || persian === "ریال") return 1;
-                const eng = mapPersianCurrencyToEnglish(persian);
-                return (eng ? exchangeRates?.find(r => r.currency === eng)?.rateToRIYAL : 0) || 0;
-              };
-
               /*
                * A manual line writes the row and stops.
                *
@@ -6696,7 +6634,7 @@ export default function ProformasView({
                * figure is left for somebody to correct.
                */
               const priceForWarehouse = priceInWarehouseCurrency(
-                sellingForeign, sellingRial, appliedCurrency, warehouseCurrency, rateFor,
+                sellingForeign, sellingRial, appliedCurrency, warehouseCurrency, marketRateFor,
               );
 
               const warehousePrice = priceForWarehouse === null
@@ -6711,7 +6649,7 @@ export default function ProformasView({
                * already carried it.
                */
               const costForWarehouse = priceInWarehouseCurrency(
-                landed.landedForeign, landed.landedRial, appliedCurrency, warehouseCurrency, rateFor,
+                landed.landedForeign, landed.landedRial, appliedCurrency, warehouseCurrency, marketRateFor,
               );
               const warehouseCost = costForWarehouse === null
                 ? { currencyForeign: warehouseCurrency }

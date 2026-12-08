@@ -350,7 +350,7 @@ import {
 import {
   AFTER_SALES_CLOSED, AFTER_SALES_STATUSES, PROFORMA_AFTER_SALES_TYPE,
   PROFORMA_FORMAT_FALLBACKS, PROFORMA_FORMAT_KEYS, PROFORMA_STORED_STATUSES,
-  PROFORMA_TECHNICAL_TYPE, PROJECT_TECHNICAL_OFFERED, afterSalesIsOpen, proformaKindOf,
+  PROFORMA_TECHNICAL_TYPE, PROJECT_TECHNICAL_OFFERED, afterSalesIsOpen, proformaKindOf, shouldRenumberProforma,
   proformaDocumentTitle,
 } from "../src/utils/moduleStatuses";
 import {
@@ -1825,6 +1825,32 @@ head("Proforma numbering: each kind from its own template");
   const financial = renderAround(PROFORMA_FORMAT_FALLBACKS.FINANCIAL, { projectCode: "ATA-05-19" })!;
   eq("a technical document does not advance the financial series",
     nextSequence(financial.head, financial.tail, ["QT-TECH-ATA-05-19-01"], 1), 1);
+
+  const copiedNumber = "ATA-05-19-T2";
+  ok("a copied technical number is replaced when the kind is changed to financial",
+    shouldRenumberProforma("TECHNICAL", "FINANCIAL", copiedNumber, copiedNumber));
+  ok("leaving the field blank after changing kind requests the new series",
+    shouldRenumberProforma("TECHNICAL", "FINANCIAL", copiedNumber, ""));
+  ok("a same-kind edit or a deliberately changed number does not request renumbering",
+    !shouldRenumberProforma("TECHNICAL", "TECHNICAL", copiedNumber) &&
+    !shouldRenumberProforma("TECHNICAL", "FINANCIAL", copiedNumber, "CUSTOM-003"));
+
+  const { nextProformaNumber } = await import("../src/server/documentNumberSpecs");
+  const existingNumbers = [copiedNumber, "ATA-05-19-T1", "ATA-05-19-C1", "ATA-05-19-C3"];
+  const numberingDb = {
+    project: { findUnique: async () => ({ code: "ATA-05-19" }) },
+    customer: { findUnique: async () => ({ companyName: "خریدار" }) },
+    proforma: {
+      findMany: async ({ where }: { where: { proformaNumber: { startsWith: string } } }) =>
+        existingNumbers.filter((number) => number.startsWith(where.proformaNumber.startsWith)).map((proformaNumber) => ({ proformaNumber })),
+      findUnique: async ({ where }: { where: { proformaNumber: string } }) =>
+        existingNumbers.includes(where.proformaNumber) ? { id: "existing" } : null,
+    },
+  } as unknown as NonNullable<NonNullable<Parameters<typeof nextProformaNumber>[1]>["db"]>;
+  eq("the next number uses the configured financial format and advances only its series",
+    await nextProformaNumber({ proformaType: "FINANCIAL", projectId: "project" }, {
+      db: numberingDb, formats: { proformaFormat: "{PROJECT}-C{SEQ}", proformaTechnicalFormat: "{PROJECT}-T{SEQ}" },
+    }), "ATA-05-19-C4");
 
   /*
    * Anchored to the function rather than the file: the fallbacks and the keys

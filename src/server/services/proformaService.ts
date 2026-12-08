@@ -10,7 +10,9 @@ import { syncChildren, toJsonColumn, toNullableString, toNumber } from "../child
 import { scrubProductRefs } from "../refIntegrity";
 import { syncProjectStage } from "./projectService";
 import { statusChangeColumns } from "../../utils/statusDwell";
-import { PROFORMA_SENT_STATUS, PROFORMA_TECHNICAL_TYPE } from "../../utils/moduleStatuses";
+import { PROFORMA_SENT_STATUS, PROFORMA_TECHNICAL_TYPE, shouldRenumberProforma } from "../../utils/moduleStatuses";
+import { nextProformaNumber } from "../documentNumberSpecs";
+import { loadSettings } from "../settings";
 import { afterCommit } from "../afterCommit";
 import { closeFollowUpTasks } from "./followUpService";
 import { isTerminalOutcome, technicalWithdrawnByLines, versionRefusalReason } from "../../utils/salesFollowUp";
@@ -1027,8 +1029,12 @@ export async function updateProforma(
 ) {
   const db = getDb();
   const visibility = visibilityClause(user);
+  const formats = "proformaType" in input
+    ? ((await loadSettings())?.documentFormats ?? {}) as Record<string, unknown>
+    : undefined;
 
-  const result = await db.$transaction(async (tx) => {
+  let numberCollision = false;
+  const save = () => db.$transaction(async (tx) => {
     const existing = await tx.proforma.findFirst({
       where: visibility ? { AND: [{ id }, visibility] } : { id },
       select: { id: true, projectId: true, customerId: true, proformaNumber: true },
@@ -1078,9 +1084,26 @@ export async function updateProforma(
 
     stampSentDate(data, before?.status, todayJalali);
 
+    const renumber = shouldRenumberProforma(
+      before?.proformaType, proformaType, existing.proformaNumber, toNullableString(input.proformaNumber, 60),
+    );
+    if (renumber) {
+      data.proformaNumber = await nextProformaNumber({
+        projectId: "projectId" in input ? input.projectId : existing.projectId,
+        customerId: input.customerId ?? existing.customerId,
+        proformaType,
+      }, { db: tx, formats });
+    } else if (!data.proformaNumber) {
+      // A same-kind edit with an empty number keeps the current identity.
+      delete data.proformaNumber;
+    }
+
     const proforma = await tx.proforma.update({
       where: { id },
       data: data as Prisma.ProformaUncheckedUpdateInput,
+    }).catch((err: unknown) => {
+      numberCollision = renumber && (err as { code?: string })?.code === "P2002";
+      throw err;
     });
 
     if (items !== undefined) {
@@ -1140,6 +1163,19 @@ export async function updateProforma(
 
     return { proforma, before, after, beforeLabels, afterLabels };
   });
+
+  let result: Awaited<ReturnType<typeof save>>;
+  for (let attempt = 0; ; attempt++) {
+    numberCollision = false;
+    try {
+      result = await save();
+      break;
+    } catch (err) {
+      // A concurrent issue can take the candidate just before the update.
+      // The unique index rolls back this save and the next read picks a new one.
+      if (!numberCollision || attempt >= 2) throw err;
+    }
+  }
 
   scheduleCustomerValueRecalculation();
 
