@@ -6175,16 +6175,29 @@ head("Proforma issue date sort spans projects and pages");
     await edit(displayedRows[1]);
     const rateInput = host.querySelector<HTMLInputElement>('#proforma-exchange-rate')!;
     ok("editing restores the saved exchange rate", rateInput.value === "900,000");
+    const lineEquivalent = () => [...host.querySelectorAll("form small")]
+      .find((label) => label.textContent?.includes("تسعیر مبنا"));
+    ok("a foreign line shows its own rial equivalent under the original amount",
+      lineEquivalent()?.textContent?.trim() === "تسعیر مبنا 1,125,000,000 ریال" &&
+      !!lineEquivalent()?.parentElement?.textContent?.includes("1,250 دلار"));
     await act(async () => {
       rateInput.value = "۱٬۰۰۰٬۰۰۰";
       handlers(rateInput).onChange?.({ target: rateInput });
     });
     ok("typing a different basis immediately updates the form's rial equivalent",
       host.textContent?.includes("تسعیر مبنا 1,250,000,000 ریال"));
+    ok("the row equivalent also follows the edited basis",
+      lineEquivalent()?.textContent?.trim() === "تسعیر مبنا 1,250,000,000 ریال");
     await submitQuote();
     ok("the quote saves the typed rate and the refreshed list uses it",
       writes.at(-1)?.body.historicalExchangeRate === 1_000_000 &&
       !!host.querySelectorAll("tbody tr")[1]?.textContent?.includes("تسعیر مبنا 1,250,000,000 ریال"));
+    await act(async () => host.querySelectorAll("tbody tr")[1]
+      ?.querySelector<HTMLButtonElement>('button[title="مشاهده و چاپ"]')?.click());
+    ok("the customer document keeps its foreign amounts without the internal equivalent",
+      !!preview()?.includes("Pressure transmitter") && !preview()?.includes("1,250,000,000"));
+    await act(async () => [...host.querySelectorAll('button')]
+      .find((button) => button.textContent?.trim() === "بستن پیش‌نمایش")?.click());
     await edit(host.querySelectorAll("tbody tr")[1]);
     const currencyChoice = host.querySelector<HTMLSelectElement>('#proforma-currency')!;
     await act(async () => {
@@ -6193,6 +6206,7 @@ head("Proforma issue date sort spans projects and pages");
     });
     ok("converting a priced quote to rial uses its entered basis as the source rate",
       currencyChoice.value === "ریال" && currencyChoice.closest("form")?.textContent?.includes("1,250,000,000 ریال"));
+    ok("a rial line has no second amount", !lineEquivalent());
     await act(async () => [...currencyChoice.closest("form")!.querySelectorAll('button')]
       .find((button) => button.textContent?.trim() === "انصراف")?.click());
     const next = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.trim() === "بعدی");

@@ -8,6 +8,16 @@ interface ReleaseNote {
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    id: 4,
+    date: '2026-12-08',
+    changes: [
+      {
+        title: 'نمایش مبلغ ریالی هر ردیف ارزی',
+        description: 'در فرم پیش‌فاکتور ارزی، معادل ریالی هر ردیف با نرخ مبنای همان سند زیر مبلغ ارزی آن نمایش داده می‌شود.',
+      },
+    ],
+  },
+  {
     id: 3,
     date: '2026-12-08',
     changes: [
