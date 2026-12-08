@@ -8,6 +8,20 @@ interface ReleaseNote {
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    id: 2,
+    date: '2026-12-08',
+    changes: [
+      {
+        title: 'تصویر در مشخصات فنی پیش‌فاکتور',
+        description: 'در مشخصات فنی هر ردیف، تصویر را بچسبانید یا «افزودن تصویر» را بزنید. برای تغییر جهت، تصویر را در پیش‌نمایش همان ردیف انتخاب کنید و از دکمهٔ راست‌چین یا چپ‌چین استفاده کنید.',
+      },
+      {
+        title: 'فضای بیشتر برای مشخصات فنی در چاپ',
+        description: 'ستون مشخصات فنی در پیش‌نمایش و PDF عریض‌تر شده و عرض هر ستون قیمت با طول مبلغ‌های همان ستون تنظیم می‌شود.',
+      },
+    ],
+  },
+  {
     id: 1,
     date: '2026-12-07',
     changes: [
