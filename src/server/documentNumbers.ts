@@ -103,9 +103,8 @@ export function nextSequence(
   return Math.max(highest + 1, startSeq);
 }
 
-export async function nextDocumentNumber(spec: DocumentNumberSpec): Promise<string> {
-  const settings = await loadSettings();
-  const formats = (settings.documentFormats ?? {}) as Record<string, unknown>;
+export async function nextDocumentNumber(spec: DocumentNumberSpec, suppliedFormats?: Record<string, unknown>): Promise<string> {
+  const formats = suppliedFormats ?? ((await loadSettings())?.documentFormats ?? {}) as Record<string, unknown>;
 
   const template = typeof formats[spec.formatKey] === "string" && formats[spec.formatKey]
     ? (formats[spec.formatKey] as string)

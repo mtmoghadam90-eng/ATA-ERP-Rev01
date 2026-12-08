@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { getDb } from "./db";
 import { nextDocumentNumber } from "./documentNumbers";
 import {
@@ -34,8 +35,11 @@ export async function nextProformaNumber(input: {
   projectId?: string | null;
   customerId?: string | null;
   proformaType?: string | null;
-}): Promise<string> {
-  const db = getDb();
+}, options: {
+  db?: Pick<Prisma.TransactionClient, "project" | "customer" | "proforma">;
+  formats?: Record<string, unknown>;
+} = {}): Promise<string> {
+  const db = options.db ?? getDb();
   const kind = proformaKindOf(input.proformaType);
   const [project, customer] = await Promise.all([
     input.projectId
@@ -57,7 +61,7 @@ export async function nextProformaNumber(input: {
       where: { proformaNumber: v }, select: { id: true },
     })),
     context: { projectCode: project?.code, customerName: customer?.companyName },
-  });
+  }, options.formats);
 }
 
 export async function nextPackingListNumber(projectId: string): Promise<string> {
