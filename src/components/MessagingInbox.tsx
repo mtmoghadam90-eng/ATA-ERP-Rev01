@@ -1,17 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCheck, Inbox, Link2, Loader2, RefreshCw, Send } from 'lucide-react';
-import { messagingApi, type InboxPoll, type InboxReply, type InboxRow } from '../api/messaging';
+import { messagingApi, type InboxChannelPoll, type InboxPoll, type InboxReply, type InboxRow } from '../api/messaging';
 import { conversationsOf } from '../utils/inbound';
+import { CHANNELS } from '../utils/messaging';
 import { useEntitySearch } from '../api/useEntitySearch';
 import { SearchableSelect } from './SearchableSelect';
 import { formatDateTimeToShamsi } from '../dateUtils';
 import { INBOUND_KIND_LABELS, type InboundKind } from '../utils/inbound';
 
 /**
- * «صندوق دریافتی» — what customers wrote to the Bale bot (the بازو Safir sends
- * through). The server reads the bot once a minute; «بررسی پیام‌های جدید»
- * reads it now. A sender the server could not match to a customer is linked
- * here once, and every message from that chat is then filed under them.
+ * «صندوق دریافتی» — inbound messages from Bale and Kavenegar. The server polls
+ * each provider and «بررسی پیام‌های جدید» starts a check on demand.
  */
 export default function MessagingInbox({
   onError, onNotice,
@@ -47,8 +46,9 @@ export default function MessagingInbox({
     try {
       const report = await messagingApi.pollInbox();
       setPoll(report);
-      if (!report.configured) onNotice('توکن ربات بله ثبت نشده است؛ پیامی خوانده نشد.');
-      else if (report.ok) onNotice(report.received ? `${report.received.toLocaleString('fa-IR')} پیام جدید دریافت شد.` : 'پیام جدیدی نیست.');
+      const received = report.bale.received + (report.sms?.received ?? 0);
+      if (received) onNotice(`${received.toLocaleString('fa-IR')} پیام جدید دریافت شد.`);
+      else if ([report.bale, report.sms].some((channel) => channel?.configured && channel.ok)) onNotice('پیام جدیدی دریافت نشد.');
       await load();
     } catch (err) {
       onError(err, 'بررسی پیام‌های جدید ممکن نشد.');
@@ -100,35 +100,34 @@ export default function MessagingInbox({
             <CheckCheck size={13} /> خواندن همه ({unread.toLocaleString('fa-IR')})
           </button>
         )}
-        {poll && (
-          <span className={`text-[11px] mr-auto ${poll.ok ? 'text-slate-400' : 'text-rose-700'}`} data-inbox-poll>
-            {!poll.configured
-              ? 'توکن ربات بله ثبت نشده است؛ پیام‌ها خوانده نمی‌شوند.'
-              : poll.ok
-                ? `آخرین بررسی: ${formatDateTimeToShamsi(poll.at)}`
-                : `خواندن پیام‌ها ناموفق بود: ${poll.error ?? ''}`}
-          </span>
-        )}
       </div>
+      {poll && (
+        <div className="flex flex-wrap gap-x-4 gap-y-1" data-inbox-poll>
+          <PollStatus label="بله" report={poll.bale} />
+          {poll.sms && <PollStatus label="کاوه‌نگار" report={poll.sms} />}
+        </div>
+      )}
 
       {loading ? (
         <div className="py-12 text-center text-slate-400"><Loader2 size={20} className="animate-spin inline-block" /></div>
       ) : rows.length === 0 ? (
         <div className="py-12 text-center text-xs text-slate-400 bg-slate-50/60 rounded-2xl border border-slate-150 flex flex-col items-center gap-2">
           <Inbox size={22} />
-          {onlyUnread ? 'پیام خوانده‌نشده‌ای نیست.' : 'هنوز پیامی از مشتری‌ها در بله دریافت نشده است.'}
+          {onlyUnread ? 'پیام خوانده‌نشده‌ای نیست.' : 'هنوز پیامی دریافت نشده است.'}
         </div>
       ) : (
         <div className="space-y-3">
           {conversationsOf(rows, replies).map((conv) => {
             const head = conv.messages[conv.messages.length - 1];
+            const isSms = head.channel === CHANNELS.SMS;
             const unreadHere = conv.messages.filter((m) => !m.readAt);
             return (
               <div key={conv.chatId} className={`border rounded-xl p-3 space-y-2 ${unreadHere.length ? 'border-sky-200 bg-sky-50/30' : 'border-slate-150 bg-white'}`} data-inbox-chat={conv.chatId}>
                 <div className="flex flex-wrap items-center gap-2 text-[11px]">
                   {unreadHere.length > 0 && <span className="px-2 py-0.5 rounded-full bg-sky-600 text-white font-bold">{unreadHere.length.toLocaleString('fa-IR')} جدید</span>}
+                  <span className="rounded-full border border-slate-200 px-2 py-0.5 text-slate-600">{isSms ? 'پیامک کاوه‌نگار' : 'بله'}</span>
                   <span className="font-bold text-slate-800 text-xs">
-                    {head.customerName || head.senderName || head.senderUsername || 'ناشناس'}
+                    {head.customerName || head.senderName || head.senderUsername || (isSms && head.phone ? <bdi dir="ltr">{head.phone}</bdi> : 'ناشناس')}
                   </span>
                   {head.customerName && (head.senderName || head.senderUsername) && (
                     <span className="text-slate-400">({head.senderName || `@${head.senderUsername}`})</span>
@@ -172,7 +171,7 @@ export default function MessagingInbox({
                   ))}
                 </div>
 
-                <ReplyBox
+                {!isSms && <ReplyBox
                   onSend={async (text) => {
                     try {
                       await messagingApi.replyInbox(head.id, text);
@@ -184,7 +183,7 @@ export default function MessagingInbox({
                       return false;
                     }
                   }}
-                />
+                />}
               </div>
             );
           })}
@@ -204,6 +203,17 @@ export default function MessagingInbox({
         />
       )}
     </div>
+  );
+}
+
+function PollStatus({ label, report }: { label: string; report: InboxChannelPoll }) {
+  const status = report.error ?? (report.configured
+    ? `آخرین بررسی ${formatDateTimeToShamsi(report.at)}`
+    : 'توکن ربات ثبت نشده است.');
+  return (
+    <span className={`text-[11px] ${report.ok ? 'text-slate-500' : 'text-rose-700'}`}>
+      <strong>{label}</strong> · {status}
+    </span>
   );
 }
 

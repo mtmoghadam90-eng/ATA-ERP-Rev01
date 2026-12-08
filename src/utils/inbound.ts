@@ -1,3 +1,5 @@
+import { normalizeSenderLine } from "./messaging";
+
 /**
  * Reading what a customer sent to the Bale bot.
  *
@@ -84,6 +86,21 @@ export function parseBaleUpdate(update: unknown): ParsedInbound | null {
     fileName,
     sentAt: Number.isFinite(date) && date > 0 ? new Date(date * 1000) : null,
   };
+}
+
+export function parseKavenegarMessage(entry: unknown, line: string) {
+  const row = (entry ?? {}) as Record<string, unknown>;
+  const id = row.messageid;
+  const idText = typeof id === "number" && Number.isSafeInteger(id) ? String(id) : typeof id === "string" ? id : "";
+  if (!/^[1-9]\d{0,18}$/.test(idText)) return null;
+  const updateId = BigInt(idText);
+  if (updateId > 9_223_372_036_854_775_807n) return null;
+  const phone = normalizeSenderLine(str(row.sender));
+  if (!/^\+?\d{1,29}$/.test(phone) || normalizeSenderLine(str(row.receptor)) !== line) return null;
+  if (typeof row.message !== "string") return null;
+  const time = Number(row.date);
+  const date = new Date(time * 1000);
+  return { updateId, phone, text: row.message, receivedAt: time > 0 && Number.isFinite(date.getTime()) ? date : null };
 }
 
 /** One line for a notice: the text, or what kind of thing was sent. */

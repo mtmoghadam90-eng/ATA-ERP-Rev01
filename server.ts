@@ -820,12 +820,8 @@ registerCampaignRoutes(app, routeDeps);
   messageTimer.unref?.();
 
   /*
-   * What customers wrote to the Bale bot, every minute.
-   *
-   * Polled rather than pushed for the same reason as the website's requests:
-   * nothing outside this LAN can reach the server. Bale keeps the last 2000
-   * updates for 24 hours, so a minute is far inside what is safe, and
-   * `pollInbox` does nothing while no bot token is configured.
+   * Read the Bale and Kavenegar inboxes every minute. The server can poll
+   * both providers through outbound requests from the company network.
    */
   const inboxTimer = setInterval(() => {
     void pollInbox().catch((err) => console.error("[inbox] poll failed:", err));
