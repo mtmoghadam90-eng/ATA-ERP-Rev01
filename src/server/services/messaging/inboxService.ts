@@ -1,17 +1,18 @@
 import { Prisma } from "@prisma/client";
 import { getDb } from "../../db";
 import type { AuthUser } from "../../auth";
-import { BALE_MODES, CHANNELS } from "../../../utils/messaging";
+import { BALE_MODES, CHANNELS, SMS_PROVIDERS, normalizeSenderLine, smsProviderOf } from "../../../utils/messaging";
 import { processQueue, queueMessage } from "./messageService";
-import { inboundSummary, parseBaleUpdate, type ParsedInbound } from "../../../utils/inbound";
-import { baleUpdates, type BaleConfig } from "./drivers";
+import { inboundSummary, parseBaleUpdate, parseKavenegarMessage, type ParsedInbound } from "../../../utils/inbound";
+import { baleUpdates, kavenegarInboxPage, type BaleConfig, type SmsConfig } from "./drivers";
 import { normalizeMobile } from "../customerService";
 import { notifyModuleResponsible } from "../notificationService";
 import { afterCommit } from "../../afterCommit";
 import { ListQuery, ListResult, buildResult, paginationArgs } from "../../listing";
 
 /**
- * «صندوق دریافتی» — what customers write to the Bale bot.
+ * The LAN server polls Bale and Kavenegar. Each provider's message ID is
+ * stored once under its own channel.
  *
  * The bot is the بازو Safir sends through, so a customer answering a Safir
  * message answers the bot. This server sits on a LAN nothing outside can
@@ -30,13 +31,17 @@ import { ListQuery, ListResult, buildResult, paginationArgs } from "../../listin
 let inFlight: Promise<InboxPollReport> | null = null;
 let nextOffset: number | null = null;
 
-export interface InboxPollReport {
+interface InboxChannelPoll {
   at: string;
   ok: boolean;
   received: number;
   error: string | null;
-  /** False when there is no bot token: nothing was asked. */
   configured: boolean;
+}
+
+export interface InboxPollReport {
+  bale: InboxChannelPoll;
+  sms: InboxChannelPoll | null;
 }
 let lastReport: InboxPollReport | null = null;
 export const inboxPollReport = (): InboxPollReport | null => lastReport;
@@ -66,7 +71,7 @@ async function customerFor(parsed: ParsedInbound): Promise<string | null> {
     }
   }
   const earlier = await db.inboundMessage.findFirst({
-    where: { chatId: parsed.chatId, customerId: { not: null } },
+    where: { channel: CHANNELS.BALE, chatId: parsed.chatId, customerId: { not: null } },
     orderBy: { receivedAt: "desc" },
     select: { customerId: true },
   });
@@ -82,10 +87,44 @@ export function pollInbox(): Promise<InboxPollReport> {
 
 async function runPoll(): Promise<InboxPollReport> {
   const at = new Date().toISOString();
+  const [bale, sms] = await Promise.all([
+    pollBale(at).catch(() => ({
+      at, configured: true, ok: false, received: 0, error: "ثبت پیام‌های دریافتی بله ممکن نشد.",
+    })),
+    pollSms(at).catch(() => ({
+      at, configured: true, ok: false, received: 0, error: "خواندن تنظیمات دریافت پیامک ممکن نشد.",
+    })),
+  ]);
+  lastReport = { bale, sms };
+  return lastReport;
+}
+
+async function storeInbound(data: Prisma.InboundMessageUncheckedCreateInput) {
+  const db = getDb();
+  let row;
+  try {
+    row = await db.inboundMessage.create({ data });
+  } catch (err) {
+    if ((err as { code?: string })?.code !== "P2002") throw err;
+    return false;
+  }
+  await afterCommit("inbound notice", async () => {
+    const customer = row.customerId
+      ? await db.customer.findUnique({ where: { id: row.customerId }, select: { companyName: true, firstName: true, lastName: true } })
+      : null;
+    const who = customer
+      ? (customer.companyName || `${customer.firstName ?? ""} ${customer.lastName ?? ""}`.trim())
+      : (row.senderName || row.senderUsername || row.phone || "ناشناس");
+    const title = row.channel === CHANNELS.SMS ? "پیامک جدید" : "پیام جدید در بله";
+    await notifyModuleResponsible("messaging", `${title} از «${who}»`, inboundSummary(row), null, null);
+  });
+  return true;
+}
+
+async function pollBale(at: string): Promise<InboxChannelPoll> {
   const config = await botConfig();
   if (!config) {
-    lastReport = { at, ok: true, received: 0, error: null, configured: false };
-    return lastReport;
+    return { at, ok: true, received: 0, error: null, configured: false };
   }
   const db = getDb();
   if (nextOffset === null) {
@@ -94,8 +133,7 @@ async function runPoll(): Promise<InboxPollReport> {
   }
   const answer = await baleUpdates(config, nextOffset);
   if (!answer.ok) {
-    lastReport = { at, ok: false, received: 0, error: answer.error ?? "خواندن پیام‌های بله ممکن نشد.", configured: true };
-    return lastReport;
+    return { at, ok: false, received: 0, error: answer.error ?? "خواندن پیام‌های بله ممکن نشد.", configured: true };
   }
 
   let received = 0;
@@ -104,44 +142,105 @@ async function runPoll(): Promise<InboxPollReport> {
     if (Number.isFinite(id)) nextOffset = Math.max(nextOffset ?? 0, id + 1);
     const parsed = parseBaleUpdate(update);
     if (!parsed) continue;
-    try {
-      const customerId = await customerFor(parsed);
-      const row = await db.inboundMessage.create({
-        data: {
-          channel: CHANNELS.BALE,
-          updateId: BigInt(parsed.updateId),
-          chatId: parsed.chatId,
-          senderName: parsed.senderName,
-          senderUsername: parsed.senderUsername,
-          phone: parsed.phone,
-          kind: parsed.kind,
-          text: parsed.text,
-          fileName: parsed.fileName,
-          customerId,
-          receivedAt: parsed.sentAt ?? new Date(),
-        },
-      });
-      received += 1;
-      const customer = customerId
-        ? await db.customer.findUnique({ where: { id: customerId }, select: { companyName: true, firstName: true, lastName: true } })
-        : null;
-      const who = customer
-        ? (customer.companyName || `${customer.firstName ?? ""} ${customer.lastName ?? ""}`.trim())
-        : (parsed.senderName || parsed.senderUsername || "ناشناس");
-      await afterCommit("inbound notice", () => notifyModuleResponsible(
-        "messaging",
-        `پیام جدید در بله از «${who}»`,
-        inboundSummary(row),
-        null,
-        null,
-      ));
-    } catch (err) {
-      // The same update twice is the unique key doing its job.
-      if ((err as { code?: string })?.code !== "P2002") throw err;
-    }
+    const { sentAt, ...message } = parsed;
+    const stored = await storeInbound({
+      ...message,
+      channel: CHANNELS.BALE,
+      updateId: BigInt(parsed.updateId),
+      customerId: await customerFor(parsed),
+      receivedAt: sentAt ?? new Date(),
+    });
+    if (stored) received += 1;
   }
-  lastReport = { at, ok: true, received, error: null, configured: true };
-  return lastReport;
+  return { at, ok: true, received, error: null, configured: true };
+}
+
+const SMS_LOOKBACK_SECONDS = 2 * 24 * 60 * 60;
+const SMS_READ_OVERLAP_SECONDS = 5 * 60;
+let smsSyncedThrough: { line: string; time: number } | null = null;
+
+async function smsCustomerFor(chatId: string, phone: string): Promise<string | null> {
+  const db = getDb();
+  const earlier = await db.inboundMessage.findFirst({
+    where: { channel: CHANNELS.SMS, chatId, customerId: { not: null } },
+    orderBy: { receivedAt: "desc" },
+    select: { customerId: true },
+  });
+  if (earlier?.customerId) return earlier.customerId;
+  const mobile = normalizeMobile(phone);
+  if (!mobile || !/^9\d{9}$/.test(mobile)) return null;
+  const matches = await db.customer.findMany({ where: { mobileNormalized: mobile }, select: { id: true }, take: 2 });
+  return matches.length === 1 ? matches[0].id : null;
+}
+
+async function pollSms(at: string): Promise<InboxChannelPoll | null> {
+  const db = getDb();
+  const provider = await db.messageProvider.findUnique({ where: { channel: CHANNELS.SMS } });
+  if (!provider?.active) return null;
+  let config: SmsConfig;
+  try { config = JSON.parse(provider.config ?? "{}") || {}; } catch { config = {}; }
+  if (smsProviderOf(config) !== SMS_PROVIDERS.KAVENEGAR) return null;
+
+  const apiKey = String(config.apiKey ?? "").trim();
+  const line = normalizeSenderLine(config.senderNumber);
+  if (!apiKey || !/^\d{1,30}$/.test(line)) {
+    return {
+      at, ok: false, received: 0, configured: false,
+      error: "برای دریافت پیامک، کلید API و شماره خط دارای قابلیت دریافت را در تنظیمات کاوه‌نگار ثبت کنید.",
+    };
+  }
+
+  const to = Math.floor(new Date(at).getTime() / 1000);
+  const earliest = to - SMS_LOOKBACK_SECONDS;
+  const readFrom = smsSyncedThrough?.line === line
+    ? Math.max(earliest, Math.min(to, smsSyncedThrough.time) - SMS_READ_OVERLAP_SECONDS)
+    : earliest;
+  let received = 0;
+  const failed = (error: string) => {
+    smsSyncedThrough = null;
+    return { at, ok: false, received, error, configured: true };
+  };
+
+  // Reading an unread page marks it read in the panel before we can save it.
+  // Recheck read messages to recover interrupted requests and panel reads.
+  // Start again at page one for unread messages because the results shrink.
+  try {
+    for (const read of [false, true]) {
+      for (let batch = 1; read || batch <= 5; batch += 1) {
+        const result = await kavenegarInboxPage(apiKey, {
+          line, read, from: read ? readFrom : earliest, to, page: read ? batch : 1,
+        });
+        if (result.ok === false) return failed(result.error);
+        const messages = result.entries
+          .map((entry) => parseKavenegarMessage(entry, line))
+          .filter((message) => message !== null);
+        if (messages.length) {
+          const stored = await db.inboundMessage.findMany({
+            where: { channel: CHANNELS.SMS, updateId: { in: messages.map((message) => message.updateId) } },
+            select: { updateId: true },
+          });
+          const known = new Set(stored.map((row) => row.updateId));
+          for (const message of messages) {
+            if (known.has(message.updateId)) continue;
+            const mobile = normalizeMobile(message.phone);
+            const sender = mobile && /^9\d{9}$/.test(mobile) ? `0${mobile}` : message.phone;
+            const chatId = `sms:${sender}`;
+            if (await storeInbound({
+              channel: CHANNELS.SMS, chatId, updateId: message.updateId, kind: "TEXT",
+              text: message.text, phone: sender, receivedAt: message.receivedAt ?? new Date(at),
+              customerId: await smsCustomerFor(chatId, sender),
+            })) received += 1;
+            known.add(message.updateId);
+          }
+        }
+        if (!result.hasMore) break;
+      }
+    }
+  } catch {
+    return failed("ثبت پیامک‌های دریافتی در صندوق ممکن نشد.");
+  }
+  smsSyncedThrough = { line, time: to };
+  return { at, ok: true, received, error: null, configured: true };
 }
 
 /* -------------------------------- reading -------------------------------- */
@@ -150,6 +249,7 @@ export const INBOX_SORTABLE = ["receivedAt"] as const;
 
 export interface InboxRow {
   id: string;
+  channel: string;
   chatId: string;
   senderName: string | null;
   senderUsername: string | null;
@@ -184,12 +284,12 @@ export async function listInbox(
     : [];
   const names = new Map(customers.map((c) => [c.id, c.companyName || `${c.firstName ?? ""} ${c.lastName ?? ""}`.trim()]));
   const out: InboxRow[] = rows.map((r) => ({
-    id: r.id, chatId: r.chatId, senderName: r.senderName, senderUsername: r.senderUsername,
+    id: r.id, channel: r.channel, chatId: r.chatId, senderName: r.senderName, senderUsername: r.senderUsername,
     phone: r.phone, kind: r.kind, text: r.text, fileName: r.fileName,
     customerId: r.customerId, customerName: r.customerId ? names.get(r.customerId) ?? null : null,
     receivedAt: r.receivedAt, readAt: r.readAt, readByName: r.readByName,
   }));
-  const replies = await repliesForChats([...new Set(out.map((r) => r.chatId))]);
+  const replies = await repliesForChats([...new Set(out.filter((r) => r.channel === CHANNELS.BALE).map((r) => r.chatId))]);
   return { ...buildResult(out, total, q), unread, replies };
 }
 
@@ -219,8 +319,13 @@ export async function linkInboxChat(chatId: string, customerId: string): Promise
   const linked = await db.$transaction(async (tx) => {
     const n = (await tx.inboundMessage.updateMany({ where: { chatId }, data: { customerId } })).count;
     if (!customer.baleChatId) {
-      const taken = await tx.customer.findFirst({ where: { baleChatId: chatId, id: { not: customerId } }, select: { id: true } });
-      if (!taken) await tx.customer.update({ where: { id: customerId }, data: { baleChatId: chatId } });
+      const bale = n > 0 && await tx.inboundMessage.findFirst({
+        where: { chatId, channel: CHANNELS.BALE }, select: { id: true },
+      });
+      if (bale) {
+        const taken = await tx.customer.findFirst({ where: { baleChatId: chatId, id: { not: customerId } }, select: { id: true } });
+        if (!taken) await tx.customer.update({ where: { id: customerId }, data: { baleChatId: chatId } });
+      }
     }
     return n;
   });
@@ -282,6 +387,9 @@ export async function replyToInbox(
   const db = getDb();
   const inbound = await db.inboundMessage.findUnique({ where: { id: inboundId } });
   if (!inbound) return { ok: false, error: "پیام یافت نشد.", messageId: null };
+  if (inbound.channel !== CHANNELS.BALE) {
+    return { ok: false, error: "ارسال پاسخ به پیامک از این صندوق فعال نیست.", messageId: null };
+  }
   if (!(await botConfig())) {
     return { ok: false, error: "توکن ربات بله ثبت نشده است؛ پاسخ از طریق بازو ارسال نمی‌شود.", messageId: null };
   }

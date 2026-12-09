@@ -469,8 +469,7 @@ export function registerMessagingRoutes(app: express.Express, deps: RouteDeps): 
   /* -------------------------------- inbox -------------------------------- */
 
   /*
-   * «صندوق دریافتی»: what customers wrote to the Bale bot. The module's own key,
-   * like the outbox — reading a customer's reply is ordinary messaging work.
+   * «صندوق دریافتی» uses the messaging module's permissions.
    * The fixed paths are registered before `/inbox/:id/read`.
    */
   app.get("/api/messaging/inbox", async (req, res) => {

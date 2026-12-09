@@ -8,6 +8,16 @@ interface ReleaseNote {
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    id: 6,
+    date: '2026-12-08',
+    changes: [
+      {
+        title: 'دریافت پیامک‌های کاوه‌نگار',
+        description: 'پیامک‌های ورودی کاوه‌نگار کنار پیام‌های بله در «ارسال پیام ← صندوق دریافتی» نمایش داده می‌شوند. برای فعال شدن دریافت، شماره خط دارای قابلیت دریافت را در «تنظیمات درگاه‌ها» در بخش پیامک ثبت کنید.',
+      },
+    ],
+  },
+  {
     id: 5,
     date: '2026-12-08',
     changes: [
