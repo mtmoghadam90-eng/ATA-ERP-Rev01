@@ -5,6 +5,8 @@ import { AuthUser, hasPermission } from "../auth";
 import { findAuthUser } from "../services/userService";
 import { askAssistant, type AssistantAnswer } from "../services/assistant/assistantService";
 import { sendError } from "./types";
+import { MAX_ASSISTANT_ATTACHMENTS } from "../../utils/assistantAttachments";
+import { isUploadUrl } from "../uploadsDir";
 
 type Guard = (req: express.Request, res: express.Response) => Promise<AuthUser | null>;
 type SavedTurn = { role: "user" | "assistant"; content: string; failed?: boolean; reportId?: string; usage?: AssistantAnswer["usage"] };
@@ -84,6 +86,11 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
     let release: (() => Promise<unknown>) | undefined;
     try {
       const user = await owner(req, res); if (!user) return;
+      const rawAttachments: unknown = req.body?.attachments ?? [];
+      if (!Array.isArray(rawAttachments) || rawAttachments.length > MAX_ASSISTANT_ATTACHMENTS || !rawAttachments.every(isUploadUrl)) {
+        res.status(400).json({success:false,error:"حداکثر ۳ پیوست معتبر ارسال کنید."});return;
+      }
+      const attachmentUrls = [...new Set(rawAttachments as string[])];
       const question = typeof req.body?.question === "string" ? req.body.question.trim() : "";
       if (!question || question.length > 8000) { res.status(400).json({ success: false, error: "پیام باید بین ۱ تا ۸۰۰۰ نویسه باشد." }); return; }
       const db = getDb();
@@ -97,12 +104,13 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
       if (!lock.count) { conflict(res); return; }
       release = () => db.assistantConversation.updateMany({ where: {...where, lockId}, data: {lockId: null, lockUntil: null} });
       const history = [...turns.filter(t => !t.failed).map(t => ({role: t.role, content: t.content.slice(0,8000)})), {role: "user" as const, content: question}].slice(-20);
-      const answer = await askAssistant(history, user, turns.at(-1)?.reportId);
+      const answer = await askAssistant(history, user, turns.at(-1)?.reportId, attachmentUrls);
       const fresh = await findAuthUser(user.id);
       if (!fresh || fresh.sessionEpoch !== user.sessionEpoch || !hasPermission(fresh,"assistant")) {
         res.status(403).json({success:false,error:"دسترسی تغییر کرده است؛ پاسخ نمایش داده نمی‌شود."}); return;
       }
-      const saved: SavedTurn[] = [...turns, {role:"user", content:question}, {role:"assistant", content:responseText(answer), failed: !answer.ok, reportId:answer.reports?.at(-1)?.id, usage:answer.usage}];
+      const savedQuestion = question + (answer.attachments?.length ? "\nپیوست‌ها: " + answer.attachments.map(f => f.name).join("، ") : "");
+      const saved: SavedTurn[] = [...turns, {role:"user", content:savedQuestion}, {role:"assistant", content:responseText(answer), failed: !answer.ok, reportId:answer.reports?.at(-1)?.id, usage:answer.usage}];
       const title = turns.length ? row.title : question.replace(/\s+/g," ").slice(0,100);
       const updated = await db.assistantConversation.updateMany({ where: {...where, revision:row.revision, lockId}, data: {title, turns:JSON.stringify(saved), revision:{increment:1}, lockId:null, lockUntil:null} });
       if (!updated.count) { conflict(res); return; }

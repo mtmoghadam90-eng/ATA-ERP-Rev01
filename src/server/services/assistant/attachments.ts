@@ -1,7 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import * as XLSX from "xlsx";
-import { resolveUploadPath } from "../../uploadsDir";
+import { accessibleUpload } from "../uploadAccess";
+import type { AuthUser } from "../../auth";
+import { MAX_ASSISTANT_ATTACHMENT_BYTES } from "../../../utils/assistantAttachments";
 
 /**
  * A customer's own documents, in something a model can read.
@@ -89,13 +91,17 @@ async function readPdf(buffer: Buffer): Promise<string | null> {
   }
 }
 
-async function readOne(url: string, budget: number): Promise<ReadableAttachment> {
-  const filePath = resolveUploadPath(url);
-  const name = decodeURIComponent(url.split("/").pop() ?? "فایل");
-  if (!filePath) return { name, problem: "این فایل روی سرور پیدا نشد." };
+async function readOne(url: string, budget: number, user: AuthUser): Promise<ReadableAttachment> {
+  const authorized = await accessibleUpload(url, user);
+  const name = authorized?.name || "فایل پیوست";
+  if (!authorized) return { name, problem: "فایل یافت نشد یا اجازه دسترسی به آن را ندارید." };
+  const filePath = authorized.filePath;
 
   let buffer: Buffer;
   try {
+    if ((await fs.stat(filePath)).size > MAX_ASSISTANT_ATTACHMENT_BYTES) {
+      return { name, problem: "حجم فایل برای تحلیل هوش مصنوعی بیش از ۱۲ مگابایت است." };
+    }
     buffer = await fs.readFile(filePath);
   } catch {
     return { name, problem: "این فایل خوانده نشد." };
@@ -144,15 +150,15 @@ async function readOne(url: string, budget: number): Promise<ReadableAttachment>
 }
 
 /** Reads every attachment, within one shared budget. */
-export async function readAttachments(urls: string[]): Promise<ReadableAttachment[]> {
+export async function readAttachments(urls: string[], user: AuthUser): Promise<ReadableAttachment[]> {
   const out: ReadableAttachment[] = [];
   let budget = MAX_CHARS_TOTAL;
 
   for (const url of urls.slice(0, 10)) {
-    const read = await readOne(url, budget);
+    if (budget <= 0) { out.push({ name: 'فایل پیوست', problem: 'سقف متن قابل پردازش تکمیل شد.' }); continue; }
+    const read = await readOne(url, budget, user);
     if (read.text) budget -= read.text.length;
     out.push(read);
-    if (budget <= 0) break;
   }
   return out;
 }

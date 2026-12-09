@@ -359,7 +359,7 @@ export async function askAdvisor(
 
   const settings = await loadSettings() as { companyInfo?: { name?: string } } | undefined;
   const attachments: ReadableAttachment[] = attachmentUrls.length > 0
-    ? await readAttachments(attachmentUrls)
+    ? await readAttachments(attachmentUrls, user)
     : [];
 
   const messages: ChatMessage[] = [{

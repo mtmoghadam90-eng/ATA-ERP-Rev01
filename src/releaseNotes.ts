@@ -8,6 +8,11 @@ interface ReleaseNote {
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    id: 9,
+    date: '2026-12-10',
+    changes: [{title:'پیوست فایل در فضای کار هوشمند',description:'می‌توانید فایل PDF، اکسل، تصویر و متن را برای تحلیل فقط‌خواندنی پیوست کنید. فایل اسکن‌شده بدون متن باید به صورت تصویر ارسال شود؛ برای تحلیل تصویر مدل سازگار لازم است.'}],
+  },
+  {
     id: 8,
     date: '2026-12-10',
     changes: [{ title: 'گزارش مصرف هوش مصنوعی', description: 'در فرم ویرایش کاربر، تعداد درخواست‌ها و توکن‌های گزارش‌شده در ۲۴ ساعت و ۳۰ روز گذشته قابل مشاهده است. هزینه پولی و سقف مصرف هنوز فعال نیستند.' }],

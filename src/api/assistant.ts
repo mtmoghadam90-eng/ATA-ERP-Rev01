@@ -38,6 +38,7 @@ export interface AssistantAnswer {
   proposals?: AssistantProposal[];
   reports?: AssistantDurationReport[];
   usage?: { promptTokens: number; completionTokens: number };
+  attachments?: {name:string;read:boolean;problem?:string}[];
 }
 
 export interface AssistantConfigResponse {
@@ -132,8 +133,8 @@ export const assistantApi = {
     api.post<{ conversation: ConversationSummary }>("/api/assistant/conversations", {}),
   conversation: (id: string) =>
     api.get<{ conversation: ConversationSummary; turns: SavedAssistantTurn[] }>(`/api/assistant/conversations/${encodeURIComponent(id)}`),
-  sendConversation: (id: string, question: string) =>
-    api.post<AssistantAnswer & { conversation: ConversationSummary }>(`/api/assistant/conversations/${encodeURIComponent(id)}/messages`, { question }),
+  sendConversation: (id: string, question: string, attachments: string[] = []) =>
+    api.post<AssistantAnswer & { conversation: ConversationSummary }>(`/api/assistant/conversations/${encodeURIComponent(id)}/messages`, { question, attachments }),
   deleteConversation: (id: string) =>
     api.delete<{ deleted: boolean }>(`/api/assistant/conversations/${encodeURIComponent(id)}`),
 

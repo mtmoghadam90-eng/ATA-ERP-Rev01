@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Bot, Check, ChevronDown, Loader2, Send, Sparkles, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Bot, Check, ChevronDown, Loader2, Paperclip, Send, Sparkles, Trash2, X } from 'lucide-react';
 import { ApiError } from '../api/client';
+import { uploadFile } from '../imageUtils';
+import { MAX_ASSISTANT_ATTACHMENTS, assistantAttachmentProblem } from '../utils/assistantAttachments';
 import { dataChanged } from '../api/liveData';
 import { AssistantAnswer, AssistantProposal, AssistantStep, ConversationSummary, assistantApi } from '../api/assistant';
 import { actionResource } from '../utils/assistantActions';
@@ -84,6 +86,8 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
   const [working, setWorking] = useState<string | null>(null);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const [fileError, setFileError] = useState('');
   const [historySearch, setHistorySearch] = useState('');
   const [historyPage, setHistoryPage] = useState(1);
   const [historyTotal, setHistoryTotal] = useState(0);
@@ -133,6 +137,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
       const result = await assistantApi.conversation(id);
       setConversationId(id);
       setTurns(result.turns);
+      setFiles([]); setFileError('');
       setDraft('');
       setShowSteps(null);
       setHistoryError('');
@@ -145,6 +150,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
     if (busy || working || historyLoading || sendGuard.current) return;
     setConversationId(null);
     setTurns([]);
+    setFiles([]); setFileError('');
     setDraft('');
     setShowSteps(null);
   };
@@ -155,7 +161,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
     setHistoryLoading(true);
     try {
       await assistantApi.deleteConversation(conversationId);
-      setConversationId(null); setTurns([]); setDraft(''); setShowSteps(null);
+      setConversationId(null); setTurns([]); setDraft(''); setShowSteps(null); setFiles([]); setFileError('');
       setHistoryRefresh(n => n + 1);
     } catch (err) {
       setHistoryError(err instanceof ApiError ? err.message : 'حذف گفتگو ناموفق بود.');
@@ -163,11 +169,11 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
   };
 
   const send = useCallback(async (text: string) => {
-    const question = text.trim();
+    const question = text.trim() || (workspace && files.length ? 'فایل‌های پیوست را بررسی کن.' : '');
     if (!question || busy || historyLoading || sendGuard.current) return;
     sendGuard.current = true;
 
-    const history: Turn[] = [...turns, { role: 'user', content: question }];
+    const history: Turn[] = [...turns, { role: 'user', content: question + (workspace && files.length ? '\nپیوست‌ها: '+files.map(f=>f.name).join('، ') : '') }];
     setTurns(history);
     setDraft('');
     setBusy(true);
@@ -178,8 +184,11 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
       if (workspace) {
         const id = conversationId ?? (await assistantApi.createConversation()).conversation.id;
         setConversationId(id);
-        const result = await assistantApi.sendConversation(id, question);
+        const urls: string[] = [];
+        for (const file of files) urls.push(await uploadFile(file, 'assistant-attachments'));
+        const result = await assistantApi.sendConversation(id, question, urls);
         answer = result;
+        setFiles([]); setFileError('');
         setHistoryRefresh(n => n + 1);
       } else {
         answer = await assistantApi.ask(
@@ -200,7 +209,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
       setBusy(false);
       sendGuard.current = false;
     }
-  }, [busy, turns, workspace, conversationId, historyLoading]);
+  }, [busy, turns, workspace, conversationId, historyLoading, files]);
 
   /**
    * Replaces one proposal wherever it sits, leaving the conversation alone.
@@ -474,7 +483,26 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
                 ))}
               </div>
 
+              {workspace && (
+                <div className="space-y-2">
+                  {files.length > 0 && <div className="flex flex-wrap gap-2">
+                    {files.map((file,i)=><span key={i} className="inline-flex items-center gap-1 border border-slate-200 bg-slate-50 rounded-lg px-2 py-1 text-xs"><Paperclip size={12}/>{file.name}<button type="button" aria-label="حذف پیوست" disabled={busy} onClick={()=>setFiles(old=>old.filter((_,n)=>n!==i))}><X size={12}/></button></span>)}
+                  </div>}
+                  {fileError && <p role="alert" className="text-xs text-rose-700">{fileError}</p>}
+                  {files.length > 0 && <p className="text-[11px] text-slate-500">فایل‌ها برای تحلیل به ارائه‌دهنده مدل ارسال می‌شوند. تحلیل پیوست فقط خواندنی است و اصل فایل برای پیام بعد دوباره ارسال نمی‌شود.</p>}
+                </div>
+              )}
               <div className="flex items-end gap-2">
+                {workspace && <label className="cursor-pointer rounded-xl border border-slate-200 px-2 py-2 text-slate-500" title="پیوست فایل">
+                  <Paperclip size={16}/>
+                  <input type="file" aria-label="پیوست فایل" multiple accept=".pdf,.xlsx,.xls,.xlsm,.csv,.txt,.md,.json,.xml,.html,.htm,.png,.jpg,.jpeg,.webp,.gif" className="sr-only" disabled={busy || historyLoading} onChange={e=>{
+                    const selected = Array.from(e.currentTarget.files ?? []);
+                    e.currentTarget.value='';
+                    const problem = selected.map(assistantAttachmentProblem).find(Boolean);
+                    if (problem || files.length + selected.length > MAX_ASSISTANT_ATTACHMENTS) {setFileError(problem || 'حداکثر ۳ فایل در هر پیام.');return;}
+                    setFileError('');setFiles(old=>[...old,...selected]);
+                  }}/>
+                </label>}
                 <textarea
                   ref={inputRef}
                   rows={1}
@@ -493,7 +521,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
                 />
                 <button
                   type="button"
-                  disabled={busy || !draft.trim()}
+                  disabled={busy || historyLoading || (!draft.trim() && !(workspace && files.length))}
                   onClick={() => void send(draft)}
                   className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold disabled:opacity-40 flex items-center gap-1.5"
                 >
