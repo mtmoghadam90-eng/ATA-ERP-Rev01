@@ -106,7 +106,7 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
       const history = [...turns.filter(t => !t.failed).map(t => ({role: t.role, content: t.content.slice(0,8000)})), {role: "user" as const, content: question}].slice(-20);
       const answer = await askAssistant(history, user, turns.at(-1)?.reportId, attachmentUrls);
       const fresh = await findAuthUser(user.id);
-      if (!fresh || fresh.sessionEpoch !== user.sessionEpoch || !hasPermission(fresh,"assistant")) {
+      if (!fresh || fresh.sessionEpoch !== user.sessionEpoch || accessShape(fresh) !== accessShape(user) || !hasPermission(fresh,"assistant")) {
         res.status(403).json({success:false,error:"دسترسی تغییر کرده است؛ پاسخ نمایش داده نمی‌شود."}); return;
       }
       const savedQuestion = question + (answer.attachments?.length ? "\nپیوست‌ها: " + answer.attachments.map(f => f.name).join("، ") : "");

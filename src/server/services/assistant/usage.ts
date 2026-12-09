@@ -1,5 +1,6 @@
 import { getDb } from "../../db";
 import { loadSettings } from "../../settings";
+import { hasPermission, type AuthUser } from "../../auth";
 import { tariffFor, estimateAssistantCost, estimatedReservation, exceedsAssistantBudget, type AssistantTariff } from "../../../utils/assistantBudget";
 import type { ChatRequest, ChatResult } from "./provider";
 
@@ -18,8 +19,14 @@ export async function reserveAssistantUsage(request: ChatRequest, bodyBytes: num
   // Serializable range read plus insert: competing reservations cannot both
   // consume the same remaining quota. A deadlock/DB failure denies the call.
   return getDb().$transaction(async tx => {
-    const user = await tx.user.findUnique({where:{id:ctx.userId},select:{isActive:true,assistantDailyBudgetRial:true,assistantMonthlyBudgetRial:true}});
+    const user = await tx.user.findUnique({where:{id:ctx.userId},select:{isActive:true,isSystemAdmin:true,permissions:true,role:true,sessionEpoch:true,assistantDailyBudgetRial:true,assistantMonthlyBudgetRial:true}});
     if (!user?.isActive) return {error:"کاربر فعال نیست."};
+    let permissions: AuthUser["permissions"];
+    try { permissions = user.permissions ? JSON.parse(user.permissions) : undefined; } catch { permissions = {}; }
+    const fresh: AuthUser = {id:ctx.userId,isSystemAdmin:user.isSystemAdmin,role:user.role,permissions,sessionEpoch:user.sessionEpoch};
+    const shape = (u: AuthUser) => JSON.stringify([!!u.isSystemAdmin,u.role,Object.entries(u.permissions ?? {}).sort(([a],[b])=>a.localeCompare(b))]);
+    if (ctx.actor && (shape(fresh) !== shape(ctx.actor) || (ctx.actor.sessionEpoch !== undefined && ctx.actor.sessionEpoch !== user.sessionEpoch))) return {error:"دسترسی کاربر در طول پردازش تغییر کرده است."};
+    if (!hasPermission(fresh,ctx.feature === "connection-test" ? "settings" : "assistant")) return {error:"دسترسی هوش مصنوعی فعال نیست."};
     const day = user.assistantDailyBudgetRial ?? 0;
     const month = user.assistantMonthlyBudgetRial ?? 0;
     if ((day || month) && reserved === null) return {error:"برای کنترل سقف مصرف، تعرفه معتبر مدل را در تنظیمات وارد کنید."};

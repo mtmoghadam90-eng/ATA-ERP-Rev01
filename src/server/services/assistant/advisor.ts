@@ -414,7 +414,7 @@ export async function askAdvisor(
 
   for (let round = 0; round < config.maxToolCalls; round++) {
     const result = await chat({
-      usageContext: { userId: user.id, feature: 'product-advisor' },
+      usageContext: { userId: user.id, actor: user, feature: 'product-advisor' },
       baseUrl: config.baseUrl,
       apiKey,
       model: config.model,

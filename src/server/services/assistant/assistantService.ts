@@ -202,7 +202,7 @@ export async function askAssistant(
       }
     }
     const result = await chat({
-      usageContext: {userId:user.id,feature:'chat'},
+      usageContext: {userId:user.id, actor: user,feature:'chat'},
       baseUrl:config.baseUrl,apiKey:apiKey!,model:config.model,
       temperature:config.temperature,maxTokens:config.maxTokens,timeoutSeconds:config.timeoutSeconds,
       messages:[
@@ -290,7 +290,7 @@ export async function runAssistantTurn(input: {
   for (let round = 0; round < config.maxToolCalls; round++) {
     const offered = scoped ? tools.filter((tool) => enabledReadTools.has(tool.definition.name)) : tools;
     const result = await callModel({
-      usageContext: { userId: user.id, feature: 'chat' },
+      usageContext: { userId: user.id, actor: user, feature: 'chat' },
       baseUrl: config.baseUrl,
       apiKey,
       model: config.model,
@@ -511,7 +511,7 @@ export async function testAssistant(user?: AuthUser): Promise<{ ok: boolean; err
   }
 
   const result = await chat({
-    ...(user ? { usageContext: { userId: user.id, feature: 'connection-test' as const } } : {}),
+    ...(user ? { usageContext: { userId: user.id, actor: user, feature: 'connection-test' as const } } : {}),
     baseUrl: config.baseUrl,
     apiKey,
     model: config.model,

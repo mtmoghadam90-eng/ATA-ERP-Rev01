@@ -43,3 +43,26 @@ jobs:
       - run: npm ci
       - run: npx prisma generate
       - run: npm run test:rules
+
+  ai-sql-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      AI_SQL_CI: "1"
+      DATABASE_URL: "sqlserver://127.0.0.1:1433;database=ata_erp_ai_ci;user=sa;password=TestOnly_Db9!scratch;trustServerCertificate=true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - name: Start isolated SQL Server 2017
+        run: docker run -d --name erp-ai-sql -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD='TestOnly_Db9!scratch' -p 127.0.0.1:1433:1433 mcr.microsoft.com/mssql/server:2017-latest
+      - name: Create scratch database
+        run: node --input-type=module -e 'import sql from "mssql"; for(let i=0;i<60;i++){let p;try{p=await new sql.ConnectionPool({server:"127.0.0.1",user:"sa",password:"TestOnly_Db9!scratch",database:"master",options:{trustServerCertificate:true},connectionTimeout:3000}).connect();await p.request().query("CREATE DATABASE ata_erp_ai_ci");await p.close();process.exit(0)}catch(e){if(p)await p.close().catch(()=>{});if(i===59)throw e;await new Promise(r=>setTimeout(r,2000));}}'
+      - run: npm run db:deploy
+      - run: npx tsx scripts/aiSqlScenario.ts
+      - if: always()
+        run: docker logs --tail 60 erp-ai-sql || true

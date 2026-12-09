@@ -110,7 +110,7 @@ export interface ChatRequest {
   baseUrl: string;
   apiKey: string;
   model: string;
-  usageContext?: { userId: string; feature: 'chat' | 'product-advisor' | 'workflow-draft' | 'connection-test' };
+  usageContext?: { userId: string; actor?: import('../../auth').AuthUser; feature: 'chat' | 'product-advisor' | 'workflow-draft' | 'connection-test' };
   messages: ChatMessage[];
   tools?: ChatToolDefinition[];
   requireTool?: boolean;
