@@ -126,9 +126,10 @@ export interface SendInput {
   scheduledTime?: string | null;
 }
 
-/** A message a customer sent to the Bale bot. */
+/** A message a customer sent to the company. */
 export interface InboxRow {
   id: string;
+  channel: string;
   chatId: string;
   senderName: string | null;
   senderUsername: string | null;
@@ -155,12 +156,17 @@ export interface InboxReply {
   createdByName: string | null;
 }
 
-export interface InboxPoll {
+export interface InboxChannelPoll {
   at: string;
   ok: boolean;
   received: number;
   error: string | null;
   configured: boolean;
+}
+
+export interface InboxPoll {
+  bale: InboxChannelPoll;
+  sms: InboxChannelPoll | null;
 }
 
 export const messagingApi = {

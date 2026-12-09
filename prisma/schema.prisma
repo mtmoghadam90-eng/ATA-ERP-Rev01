@@ -2234,12 +2234,9 @@ model ReferralPayout {
   @@map("referral_payouts")
 }
 
-/// A message a customer sent **to** us — today, a reply to the Bale bot (the
-/// بازو Safir also sends through). Read by polling the bot's `getUpdates`, since
-/// this server is on a LAN nothing outside can reach. `updateId` is Bale's own
-/// number; the unique key is what stops one update being stored twice, and the
-/// highest stored is where the next poll starts. `customerId` is a plain column
-/// rather than a relation so a customer can still be deleted.
+/// An inbound message read from Bale or the Kavenegar SMS inbox. The channel
+/// and the provider's message ID (updateId) identify it without duplicates.
+/// customerId has no foreign key so a customer can still be deleted.
 model InboundMessage {
   id             String    @id @default(uuid()) @db.NVarChar(36)
   channel        String    @db.NVarChar(20)
@@ -2247,7 +2244,7 @@ model InboundMessage {
   chatId         String    @db.NVarChar(60)
   senderName     String?   @db.NVarChar(200)
   senderUsername String?   @db.NVarChar(100)
-  /// A phone number the sender shared with the bot («ارسال شماره»).
+  /// The SMS sender's number, or a phone number shared with the Bale bot.
   phone          String?   @db.NVarChar(30)
   /// TEXT, CONTACT, PHOTO, DOCUMENT, VOICE, OTHER.
   kind           String    @db.NVarChar(20)

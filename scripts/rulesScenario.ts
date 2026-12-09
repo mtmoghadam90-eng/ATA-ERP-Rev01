@@ -25679,7 +25679,8 @@ head("Replies to the Bale bot reach «صندوق دریافتی»");
   ok("...the offset is advanced for an update that is not stored too", svc.indexOf("nextOffset = Math.max") < svc.indexOf("const parsed = parseBaleUpdate(update)"));
   ok("a second copy of one update is the unique key doing its job", /code !== "P2002"/.test(svc));
   ok("a sender is matched by chat, by a shared phone, then by an earlier link",
-    /where: \{ baleChatId: parsed\.chatId \}/.test(svc) && /mobileNormalized: mobile/.test(svc) && /chatId: parsed\.chatId, customerId: \{ not: null \}/.test(svc));
+    /where: \{ baleChatId: parsed\.chatId \}/.test(svc) && /mobileNormalized: mobile/.test(svc)
+    && /channel: CHANNELS\.BALE, chatId: parsed\.chatId, customerId: \{ not: null \}/.test(svc));
   ok("overlapping polls share one", /if \(inFlight\) return inFlight;/.test(svc));
   const server = readFileSync("server.ts", "utf8");
   ok("the server reads the bot every minute and stops on shutdown",
@@ -25689,6 +25690,50 @@ head("Replies to the Bale bot reach «صندوق دریافتی»");
   const route = readFileSync("src/server/routes/messaging.ts", "utf8");
   ok("the inbox endpoints sit behind the messaging module's key", /app\.get\("\/api\/messaging\/inbox", async \(req, res\) => \{\s*const user = await deps\.requireKeyAccess\(req, res, KEY, "read"\)/.test(route));
   ok("the column the poll counts from exists", /model InboundMessage \{[\s\S]*?@@unique\(\[channel, updateId\]\)/.test(readFileSync("prisma/schema.prisma", "utf8")));
+}
+
+head("Kavenegar inbox requests preserve the incoming message and use the receiving line");
+{
+  const { kavenegarInboxPage } = await import("../src/server/services/messaging/drivers");
+  const { parseKavenegarMessage } = await import("../src/utils/inbound");
+  const entry = {
+    messageid: "9007199254740993", sender: "۰۹۱۲۱۲۳۴۵۶۷", receptor: "30001234",
+    message: "سلام، از وب‌سایت شما آشنا شدم.", date: 1762700000,
+  };
+  const parsed = parseKavenegarMessage(entry, "30001234");
+  ok("the message keeps its exact ID, normalized sender, text and provider time",
+    parsed?.updateId === 9007199254740993n && parsed.phone === "09121234567"
+    && parsed.text === entry.message && parsed.receivedAt?.getTime() === 1762700000000);
+  eq("messages for a different line are ignored", parseKavenegarMessage(entry, "30008888"), null);
+  const realFetch = globalThis.fetch;
+  const apiKey = "mock/key";
+  const queries: URL[] = [];
+  let refused = false;
+  try {
+    globalThis.fetch = async (input) => {
+      queries.push(new URL(String(input)));
+      return Response.json(refused
+        ? { return: { status: 412, message: apiKey }, entries: null }
+        : { return: { status: 200 }, entries: [entry], metadata: { currentpage: "2", totalpages: "3" } });
+    };
+    const params = { line: "30001234", read: true, from: 1762600000, to: 1762700000, page: 2 };
+    const received = await kavenegarInboxPage(apiKey, params);
+    ok("read messages can be retrieved from a bounded date range and paginated",
+      received.ok && received.entries.length === 1 && received.hasMore
+      && queries[0].pathname === "/v1/mock%2Fkey/sms/inboxpaged.json"
+      && queries[0].searchParams.get("linenumber") === params.line
+      && queries[0].searchParams.get("isread") === "1"
+      && queries[0].searchParams.get("pagenumber") === "2"
+      && queries[0].searchParams.get("startdate") === String(params.from)
+      && queries[0].searchParams.get("enddate") === String(params.to));
+    refused = true;
+    const denied = await kavenegarInboxPage(apiKey, { ...params, read: false, page: 1 });
+    ok("a provider refusal explains the receiving-line error without relaying the key",
+      denied.ok === false && denied.error.includes("412") && !denied.error.includes(apiKey)
+      && queries[1].searchParams.get("isread") === "0");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 }
 
 head("A customer's message is answered from the inbox, through the outbox");
