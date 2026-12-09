@@ -4839,6 +4839,36 @@ head("Assistant actions: prepared, never written");
   }
 }
 
+head("AI workspace: write permissions and budget estimates");
+{
+  const { normalizeAssistantBudget, tariffFor, estimateAssistantCost, estimatedReservation, exceedsAssistantBudget } = await import("../src/utils/assistantBudget");
+  const { mayUseAssistantActions, assistantActionsFor } = await import("../src/server/services/assistant/actions");
+  const { defaultPermissions } = await import("../src/utils/permissions");
+  const baseUser = {id:"test-ai-user",permissions:{assistant:true, tasks:true}};
+  ok("ordinary users do not get assistant write permission by default", defaultPermissions("user").assistantActions === false);
+  ok("assistant access alone does not permit writes", !mayUseAssistantActions(baseUser));
+  eq("no tools offered to a read-only assistant account", assistantActionsFor(baseUser).length, 0);
+  ok("assistant action flag does not bypass assistant module denial", !mayUseAssistantActions({...baseUser,permissions:{assistant:false,assistantActions:true}}));
+  const writer = {...baseUser,permissions:{assistant:true,assistantActions:true,tasks:true,proformas:false}};
+  ok("explicit assistant write grant is recognized",mayUseAssistantActions(writer));
+  ok("write tool remains constrained by module permission", !assistantActionsFor(writer).some(a=>a.permissionKey==="erp_proformas"));
+  ok("system administrator retains access", mayUseAssistantActions({id:"admin",isSystemAdmin:true}));
+  eq("zero budget is unlimited",normalizeAssistantBudget(0),null);
+  eq("positive rial budget is preserved",normalizeAssistantBudget(200000),200000);
+  let invalid=false;try{normalizeAssistantBudget(-1);}catch{invalid=true;}
+  ok("negative budgets are rejected",invalid);
+  const tariff={model:"test-model",baseUrl:"https://example.test/v1",inputRialPerMillion:200000,outputRialPerMillion:800000};
+  eq("tariff applies only to its configured model and provider",tariffFor(tariff,tariff.baseUrl,tariff.model),tariff);
+  eq("changing provider invalidates price",tariffFor(tariff,"https://other.test/v1",tariff.model),null);
+  eq("changing model invalidates price",tariffFor(tariff,tariff.baseUrl,"other"),null);
+  eq("incomplete tariff is not accepted",tariffFor({...tariff,outputRialPerMillion:0},tariff.baseUrl,tariff.model),null);
+  eq("input and output price separately",estimateAssistantCost(tariff,1000000,500000),600000);
+  ok("pre-call reservation includes byte and completion allowance",estimatedReservation(tariff,1000,1000)>=estimateAssistantCost(tariff,1000,1000));
+  ok("exact remaining budget is permitted",!exceedsAssistantBudget(1000,700,300));
+  ok("over-budget reservation is denied",exceedsAssistantBudget(1000,700,301));
+  ok("zero ceiling is unlimited",!exceedsAssistantBudget(0,700,301));
+}
+
 head("Typing a number: half of one is not a decision");
 {
   eq("a whole number reads back", parseDecimalInput("12"), 12);

@@ -15,10 +15,15 @@ export function tariffFor(raw:AssistantTariff|null|undefined,baseUrl:string,mode
   return raw;
 }
 export function estimateAssistantCost(t:AssistantTariff,input:number,output:number):number {
-  return Math.ceil((input*t.inputRialPerMillion+output*t.outputRialPerMillion)/1000000);
+  return Math.ceil(input*(t.inputRialPerMillion/1000000)+output*(t.outputRialPerMillion/1000000));
 }
 // Serialized UTF-8 bytes (including tools and image base64) plus overhead is
 // deliberately conservative. It is not a provider-specific token guarantee.
 export function estimatedReservation(t:AssistantTariff,bodyBytes:number,maxTokens:number):number {
   return estimateAssistantCost(t,Math.ceil(bodyBytes)+1024,Math.ceil(maxTokens));
+}
+
+// A zero limit is unlimited; an exact match is allowed.
+export function exceedsAssistantBudget(limit:number,used:number,reservation:number):boolean {
+  return limit > 0 && used + reservation > limit;
 }

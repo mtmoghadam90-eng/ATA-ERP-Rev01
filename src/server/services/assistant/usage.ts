@@ -1,6 +1,6 @@
 import { getDb } from "../../db";
 import { loadSettings } from "../../settings";
-import { tariffFor, estimateAssistantCost, estimatedReservation, type AssistantTariff } from "../../../utils/assistantBudget";
+import { tariffFor, estimateAssistantCost, estimatedReservation, exceedsAssistantBudget, type AssistantTariff } from "../../../utils/assistantBudget";
 import type { ChatRequest, ChatResult } from "./provider";
 
 export function validTokenCount(value: unknown): number | null {
@@ -28,7 +28,7 @@ export async function reserveAssistantUsage(request: ChatRequest, bodyBytes: num
         if (!limit) continue;
         const sums = await tx.assistantUsage.aggregate({where:{userId:ctx.userId,createdAt:{gte:new Date(now.getTime()-days*DAY_MS)}},_sum:{estimatedCostRial:true,reservedCostRial:true}});
         const used = (sums._sum.estimatedCostRial ?? 0)+(sums._sum.reservedCostRial ?? 0);
-        if (used+reserved > limit) return {error:"سقف مصرف "+label+" برای این درخواست کافی نیست."};
+        if (exceedsAssistantBudget(limit,used,reserved)) return {error:"سقف مصرف "+label+" برای این درخواست کافی نیست."};
       }
     }
     const row = await tx.assistantUsage.create({data:{userId:ctx.userId,feature:ctx.feature,model:request.model.slice(0,300),reservedCostRial:reserved,pending:true,ok:false,createdAt:now},select:{id:true}});
