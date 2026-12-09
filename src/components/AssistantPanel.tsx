@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Bot, Check, ChevronDown, Loader2, Send, Sparkles, Trash2, X } from 'lucide-react';
 import { ApiError } from '../api/client';
 import { dataChanged } from '../api/liveData';
-import { AssistantAnswer, AssistantProposal, AssistantStep, assistantApi } from '../api/assistant';
+import { AssistantAnswer, AssistantProposal, AssistantStep, ConversationSummary, assistantApi } from '../api/assistant';
 import { actionResource } from '../utils/assistantActions';
 import type { AssistantDurationReport } from '../utils/assistantReports';
 import AssistantMarkdown from './AssistantMarkdown';
@@ -82,6 +82,15 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
   const [busy, setBusy] = useState(false);
   const [showSteps, setShowSteps] = useState<number | null>(null);
   const [working, setWorking] = useState<string | null>(null);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [historySearch, setHistorySearch] = useState('');
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyTotal, setHistoryTotal] = useState(0);
+  const [historyError, setHistoryError] = useState('');
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyRefresh, setHistoryRefresh] = useState(0);
+  const sendGuard = useRef(false);
   const endRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -108,9 +117,55 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [turns, busy]);
 
+  useEffect(() => {
+    if (!workspace || !visible) return;
+    let cancelled = false;
+    assistantApi.conversations(historySearch, historyPage)
+      .then(result => { if (!cancelled) { setConversations(result.rows); setHistoryTotal(result.total); setHistoryError(''); } })
+      .catch(err => { if (!cancelled) setHistoryError(err instanceof ApiError ? err.message : 'خواندن تاریخچه ناموفق بود.'); });
+    return () => { cancelled = true; };
+  }, [workspace, visible, historySearch, historyPage, historyRefresh]);
+
+  const openConversation = async (id: string) => {
+    if (busy || working || historyLoading || sendGuard.current) return;
+    setHistoryLoading(true);
+    try {
+      const result = await assistantApi.conversation(id);
+      setConversationId(id);
+      setTurns(result.turns);
+      setDraft('');
+      setShowSteps(null);
+      setHistoryError('');
+    } catch (err) {
+      setHistoryError(err instanceof ApiError ? err.message : 'خواندن گفتگو ناموفق بود.');
+    } finally { setHistoryLoading(false); }
+  };
+
+  const newConversation = () => {
+    if (busy || working || historyLoading || sendGuard.current) return;
+    setConversationId(null);
+    setTurns([]);
+    setDraft('');
+    setShowSteps(null);
+  };
+
+  const deleteConversation = async () => {
+    if (!conversationId || busy || working || historyLoading || sendGuard.current) return;
+    if (!window.confirm('این گفتگو حذف شود؟ عملیات ثبت‌شده در ERP حذف نمی‌شوند.')) return;
+    setHistoryLoading(true);
+    try {
+      await assistantApi.deleteConversation(conversationId);
+      setConversationId(null); setTurns([]); setDraft(''); setShowSteps(null);
+      setHistoryRefresh(n => n + 1);
+    } catch (err) {
+      setHistoryError(err instanceof ApiError ? err.message : 'حذف گفتگو ناموفق بود.');
+    } finally { setHistoryLoading(false); }
+  };
+
   const send = useCallback(async (text: string) => {
     const question = text.trim();
-    if (!question || busy) return;
+    if (!question || busy || historyLoading || sendGuard.current) return;
+    sendGuard.current = true;
 
     const history: Turn[] = [...turns, { role: 'user', content: question }];
     setTurns(history);
@@ -119,10 +174,19 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
 
     try {
       const previousReport = turns.at(-1)?.reports?.at(-1);
-      const answer: AssistantAnswer = await assistantApi.ask(
-        history.map((t) => ({ role: t.role, content: t.content || (t.reports?.length ? 'گزارش زمانی در رابط نمایش داده شد.' : '') })),
-        previousReport?.id,
-      );
+      let answer: AssistantAnswer;
+      if (workspace) {
+        const id = conversationId ?? (await assistantApi.createConversation()).conversation.id;
+        setConversationId(id);
+        const result = await assistantApi.sendConversation(id, question);
+        answer = result;
+        setHistoryRefresh(n => n + 1);
+      } else {
+        answer = await assistantApi.ask(
+          history.map((t) => ({ role: t.role, content: t.content || (t.reports?.length ? 'گزارش زمانی در رابط نمایش داده شد.' : '') })),
+          previousReport?.id,
+        );
+      }
       setTurns((prev) => [...prev, answer.ok
         ? { role: 'assistant', content: answer.reply ?? '', steps: answer.steps, proposals: answer.proposals, reports: answer.reports }
         : { role: 'assistant', content: answer.error ?? 'پاسخی دریافت نشد.', steps: answer.steps, failed: true }]);
@@ -134,8 +198,9 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
       }]);
     } finally {
       setBusy(false);
+      sendGuard.current = false;
     }
-  }, [busy, turns]);
+  }, [busy, turns, workspace, conversationId, historyLoading]);
 
   /**
    * Replaces one proposal wherever it sits, leaving the conversation alone.
@@ -207,7 +272,26 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
       </button>
 
       {(workspace || open) && (
-        <div className="p-4 space-y-3">
+        <div className={workspace ? 'grid grid-cols-1 md:grid-cols-[16rem_minmax(0,1fr)] gap-0' : ''}>
+          {workspace && (
+            <aside className="p-3 border-b md:border-b-0 md:border-l border-slate-200 bg-slate-50 space-y-3">
+              <button type="button" disabled={busy || !!working || historyLoading} onClick={newConversation} className="w-full rounded-xl bg-indigo-600 text-white px-3 py-2 text-sm disabled:opacity-40">+ گفتگوی جدید</button>
+              <input aria-label="جستجوی تاریخچه" placeholder="جستجوی گفتگوها…" value={historySearch} onChange={e => { setHistorySearch(e.target.value); setHistoryPage(1); }} className="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs bg-white" />
+              {historyError && <p role="alert" className="text-xs text-rose-700">{historyError}</p>}
+              <div className="max-h-[42vh] overflow-y-auto space-y-1">
+                {conversations.map(item => (
+                  <button type="button" key={item.id} disabled={busy || !!working || historyLoading} onClick={() => void openConversation(item.id)} className={`w-full text-right truncate px-3 py-2 rounded-lg text-xs disabled:opacity-40 ${item.id === conversationId ? 'bg-indigo-100 text-indigo-800 font-bold' : 'hover:bg-slate-200 text-slate-700'}`}>{item.title}</button>
+                ))}
+              </div>
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <button type="button" disabled={historyPage <= 1} onClick={() => setHistoryPage(n => n - 1)}>قبلی</button>
+                <span>{historyPage} / {Math.max(1, Math.ceil(historyTotal / 30))}</span>
+                <button type="button" disabled={historyPage * 30 >= historyTotal} onClick={() => setHistoryPage(n => n + 1)}>بعدی</button>
+              </div>
+              {conversationId && <button type="button" disabled={busy || !!working || historyLoading} onClick={() => void deleteConversation()} className="text-xs text-rose-700 disabled:opacity-40">حذف گفتگوی فعلی</button>}
+            </aside>
+          )}
+          <div className="p-4 space-y-3 min-w-0">
           {notReady ? (
             <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2 leading-6">
               {!status?.enabled
@@ -419,9 +503,9 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
                 {turns.length > 0 && (
                   <button
                     type="button"
-                    disabled={busy || !!working}
-                    onClick={() => { setTurns([]); setShowSteps(null); }}
-                    title="پاک کردن گفتگو"
+                    disabled={busy || !!working || historyLoading}
+                    onClick={() => { if (workspace) newConversation(); else { setTurns([]); setShowSteps(null); } }}
+                    title={workspace ? 'گفتگوی جدید' : 'پاک کردن گفتگو'}
                     className="px-2 py-2 border border-slate-200 rounded-xl text-slate-400 hover:text-rose-600 hover:border-rose-200"
                   >
                     <Trash2 size={13} />
@@ -430,6 +514,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
               </div>
             </>
           )}
+          </div>
         </div>
       )}
     </div>

@@ -112,7 +112,31 @@ export interface WorkflowDraftAnswer {
   } | null;
 }
 
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  updatedAt: string;
+}
+
+export interface SavedAssistantTurn {
+  role: "user" | "assistant";
+  content: string;
+  failed?: boolean;
+  usage?: { promptTokens: number; completionTokens: number };
+}
+
 export const assistantApi = {
+  conversations: (search = "", page = 1) =>
+    api.get<{ rows: ConversationSummary[]; total: number }>("/api/assistant/conversations", { search, page }),
+  createConversation: () =>
+    api.post<{ conversation: ConversationSummary }>("/api/assistant/conversations", {}),
+  conversation: (id: string) =>
+    api.get<{ conversation: ConversationSummary; turns: SavedAssistantTurn[] }>(`/api/assistant/conversations/${encodeURIComponent(id)}`),
+  sendConversation: (id: string, question: string) =>
+    api.post<AssistantAnswer & { conversation: ConversationSummary }>(`/api/assistant/conversations/${encodeURIComponent(id)}/messages`, { question }),
+  deleteConversation: (id: string) =>
+    api.delete<{ deleted: boolean }>(`/api/assistant/conversations/${encodeURIComponent(id)}`),
+
   status: () => api.get<AssistantStatus>("/api/assistant/status"),
 
   ask: (messages: { role: "user" | "assistant"; content: string }[], reportId?: string) =>

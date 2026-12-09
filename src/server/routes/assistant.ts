@@ -13,6 +13,7 @@ import { getTodayShamsi } from "../../dateUtils";
 import { askAdvisor } from "../services/assistant/advisor";
 import { draftWorkflowRule } from "../services/assistant/workflowDraft";
 import { durationReportPage } from "../services/assistant/durationReports";
+import { registerConversationRoutes } from "./assistantConversations";
 
 /**
  * The AI workspace.
@@ -77,6 +78,8 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
       sendError(res, err, "GET /api/assistant/status");
     }
   });
+
+  registerConversationRoutes(app, requireAssistant);
 
   app.post("/api/assistant/chat", async (req, res) => {
     const user = await requireAssistant(req, res);
