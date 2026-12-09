@@ -27,7 +27,7 @@ const WRITABLE: (keyof UserInput)[] = [
   // «حداقل / حداکثر کار همزمان» — how much work this person may hold in «در
   // حال انجام» at once. Normalised in the service, so anything but a positive
   // whole number reaches the column as «no limit».
-  "minActiveTasks", "maxActiveTasks",
+  "minActiveTasks", "maxActiveTasks", "assistantDailyBudgetRial", "assistantMonthlyBudgetRial",
 ];
 
 function pickInput(body: unknown): UserInput {

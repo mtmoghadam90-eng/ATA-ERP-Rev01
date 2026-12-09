@@ -7,7 +7,7 @@ import {
 } from "../services/assistant/assistantService";
 import { assistantTools } from "../services/assistant/tools";
 import {
-  actionCatalogue, cancelProposal, confirmProposal,
+  actionCatalogue, cancelProposal, confirmProposal, mayUseAssistantActions,
 } from "../services/assistant/actions";
 import { getTodayShamsi } from "../../dateUtils";
 import { askAdvisor } from "../services/assistant/advisor";
@@ -72,7 +72,7 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
         allowed: canUseAssistant(user),
         enabled: config.enabled,
         configured: !!(await loadApiKey()),
-        actionsAllowed: config.allowActions,
+        actionsAllowed: config.allowActions && mayUseAssistantActions(user),
       });
     } catch (err) {
       sendError(res, err, "GET /api/assistant/status");

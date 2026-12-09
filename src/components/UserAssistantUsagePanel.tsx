@@ -20,10 +20,13 @@ export default function UserAssistantUsagePanel({ userId }: { userId: string }) 
           <div>فراخوانی مدل: {fmt(p.calls)}</div>
           <div>توکن ورودی: {fmt(p.promptTokens)}</div>
           <div>توکن خروجی: {fmt(p.completionTokens)}</div>
+          <div>هزینه تخمینی ثبت‌شده: {fmt(p.estimatedCostRial ?? 0)} ریال</div>
+          <div>رزرو/مصرف نامشخص با تعرفه: {fmt(p.reservedCostRial ?? 0)} ریال</div>
+          {!!p.unpricedCalls && <div className="text-amber-700">فراخوانی بدون تعرفه: {fmt(p.unpricedCalls)}</div>}
           <div>فراخوانی ناموفق: {fmt(p.failedCalls)}</div>
           {p.unknownCalls > 0 && <div className="text-amber-700">بدون آمار کامل توکن: {fmt(p.unknownCalls)}</div>}
         </div>)}
       </div>}
-    <p className="text-[11px] text-slate-500">فقط مصرف گزارش‌شده از زمان نصب این قابلیت؛ آمار ممکن است با صورت‌حساب سرویس تفاوت داشته باشد. سقف مصرف هنوز اعمال نمی‌شود.</p>
+    <p className="text-[11px] text-slate-500">فقط مصرف گزارش‌شده از زمان نصب این قابلیت؛ آمار ممکن است با صورت‌حساب سرویس تفاوت داشته باشد. سقف مصرف بر مبنای هزینه تخمینی و رزروهای محاسبه‌شده اعمال می‌شود.</p>
   </section>;
 }

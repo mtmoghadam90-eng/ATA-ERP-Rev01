@@ -10,7 +10,7 @@ import { AssistantProposal } from "../../../utils/assistantActions";
 import { ChatMessage, type ChatContentPart, type ChatToolDefinition, chat } from "./provider";
 import { readAttachments } from "./attachments";
 import { AssistantTool, assistantTools, durationAdjustment, durationTool, managementMetricsTool, projectLossReasonsTool, toolDefinitions } from "./tools";
-import { assistantActionsFor, prepareProposal } from "./actions";
+import { assistantActionsFor, prepareProposal, mayUseAssistantActions } from "./actions";
 import type { AssistantDurationReport } from "../../../utils/assistantReports";
 import { isDurationListFollowUp, reopenDurationReport } from "./durationReports";
 import { clarifyQuestionTool, initialReadTools, requestedReadTools, requestDataTool } from "./toolScope";
@@ -261,7 +261,7 @@ export async function runAssistantTurn(input: {
         todayJalali,
         userName: user.fullName || user.username || "کاربر",
         canSeeCosts: canSeeCosts(user),
-        actionsAllowed: config.allowActions,
+        actionsAllowed: config.allowActions && mayUseAssistantActions(user),
         actions: actions.map((a) => ({ name: a.name, label: a.label })),
         extra: config.systemPrompt,
       })

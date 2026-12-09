@@ -157,16 +157,21 @@ function buildBody(request: ChatRequest, dropped: Set<DroppableParameter>): stri
 }
 
 export async function chat(request: ChatRequest): Promise<ChatResult> {
+  if (!request.usageContext) return callProvider(request);
+  const { reserveAssistantUsage, settleAssistantUsage } = await import("./usage");
+  let reservation: Awaited<ReturnType<typeof reserveAssistantUsage>>;
+  try {
+    reservation = await reserveAssistantUsage(request, Buffer.byteLength(buildBody(request, new Set()), "utf8"));
+  } catch (err) {
+    console.error("[assistant] reservation failed", err);
+    return {ok:false,error:"کنترل سقف مصرف ممکن نشد؛ درخواست به سرویس ارسال نشد."};
+  }
+  if ("error" in reservation) return {ok:false,error:reservation.error};
   const result = await callProvider(request);
-  if (request.usageContext) {
-    try {
-      const { recordAssistantUsage } = await import("./usage");
-      await recordAssistantUsage(request, result);
-    } catch (err) {
-      // Accounting must not make an otherwise successful model response fail.
-      // Until quota enforcement exists, this is explicitly best-effort.
-      console.error("[assistant] usage recording failed", err);
-    }
+  try {
+    await settleAssistantUsage(reservation, result);
+  } catch (err) {
+    console.error("[assistant] settlement failed; reservation retained", err);
   }
   return result;
 }

@@ -4,6 +4,7 @@ import { getDb } from "../db";
 import { ListQuery, ListResult, buildResult, paginationArgs, searchClause } from "../listing";
 import { AuthUser, hasPermission } from "../auth";
 import { toJsonColumn, toNullableString } from "../childSync";
+import { normalizeAssistantBudget } from "../../utils/assistantBudget";
 import { normalizeLimit, workLimitRefusalReason } from "../../utils/workLimits";
 import { toLatinDigits } from "../../utils/numberInput";
 import { effectivePermissions } from "../../utils/permissions";
@@ -40,6 +41,7 @@ const SAFE_SELECT = {
   // How much work this person may hold in «در حال انجام» at once. Null in both
   // is «no limit», which is every account written before the columns existed.
   minActiveTasks: true, maxActiveTasks: true,
+  assistantDailyBudgetRial: true, assistantMonthlyBudgetRial: true,
   createdAt: true, updatedAt: true,
 } satisfies Prisma.UserSelect;
 
@@ -137,6 +139,8 @@ export interface UserInput {
   /** «حداقل / حداکثر کار همزمان». Null or 0 means no limit — see `workLimits`. */
   minActiveTasks?: number | null;
   maxActiveTasks?: number | null;
+  assistantDailyBudgetRial?: number | null;
+  assistantMonthlyBudgetRial?: number | null;
 }
 
 function scalarData(input: UserInput): Record<string, unknown> {
@@ -175,6 +179,9 @@ function scalarData(input: UserInput): Record<string, unknown> {
    */
   if ("minActiveTasks" in input) set("minActiveTasks", normalizeLimit(input.minActiveTasks));
   if ("maxActiveTasks" in input) set("maxActiveTasks", normalizeLimit(input.maxActiveTasks));
+  for (const key of ["assistantDailyBudgetRial", "assistantMonthlyBudgetRial"] as const) {
+    if (key in input) set(key, normalizeAssistantBudget(input[key]));
+  }
 
   return out;
 }

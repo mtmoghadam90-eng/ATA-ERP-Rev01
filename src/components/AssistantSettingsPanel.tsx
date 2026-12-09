@@ -26,6 +26,9 @@ type Assistant = NonNullable<ERPSettings['assistant']>;
 
 export default function AssistantSettingsPanel({ settings, updateSettings }: Props) {
   const assistant: Assistant = settings.assistant ?? {};
+  const tariffModel = (assistant.model || 'gpt-4o-mini').trim();
+  const tariffBase = (assistant.baseUrl || 'https://api.openai.com/v1').trim().replace(/\/+$/, '');
+  const tariff = assistant.tariff?.model === tariffModel && assistant.tariff?.baseUrl === tariffBase ? assistant.tariff : null;
 
   const [keyDraft, setKeyDraft] = useState('');
   const [keyHint, setKeyHint] = useState<string | null>(null);
@@ -96,7 +99,7 @@ export default function AssistantSettingsPanel({ settings, updateSettings }: Pro
         <div className="flex items-center gap-2 pb-3 border-b border-slate-150">
           <Bot size={18} className="text-indigo-500" />
           <div>
-            <h3 className="font-bold text-sm text-slate-800">دستیار هوشمند داشبورد</h3>
+            <h3 className="font-bold text-sm text-slate-800">فضای کار هوشمند</h3>
             <p className="text-[11px] text-slate-400 mt-0.5">
               پاسخ به سوال‌های تحلیلی درباره پروژه‌ها، مالی، انبار و فعالیت‌ها، بر پایه‌ی داده‌های همین سامانه
             </p>
@@ -122,7 +125,7 @@ export default function AssistantSettingsPanel({ settings, updateSettings }: Pro
           <span className="text-[11px] leading-6">
             <span className="font-bold text-slate-800">دستیار فعال باشد</span>
             <span className="block text-slate-500">
-              تا وقتی این تیک نخورده، پنل دستیار در داشبورد هیچ‌کس دیده نمی‌شود.
+              تا وقتی این تیک نخورده، ارتباط با مدل فعال نیست.
               دسترسی هر کاربر جداگانه در «مدیریت کاربران ← دستیار هوشمند» تعیین می‌شود.
             </span>
           </span>
@@ -159,6 +162,15 @@ export default function AssistantSettingsPanel({ settings, updateSettings }: Pro
               مدل باید از «فراخوانی ابزار» (tool calling) پشتیبانی کند، وگرنه دستیار نمی‌تواند داده بخواند.
             </p>
           </div>
+        </div>
+
+        <div className="border border-slate-200 rounded-xl p-3 space-y-3">
+          <h4 className="text-xs font-bold">تعرفه مدل فعلی (ریال به ازای یک میلیون توکن)</h4>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <label className={label}>ورودی<NumberField min={0} max={1000000000} integer value={tariff?.inputRialPerMillion ?? 0} onChange={value=>patch({tariff:{model:tariffModel,baseUrl:tariffBase,inputRialPerMillion:value,outputRialPerMillion:tariff?.outputRialPerMillion ?? 0}})} className={field}/></label>
+            <label className={label}>خروجی<NumberField min={0} max={1000000000} integer value={tariff?.outputRialPerMillion ?? 0} onChange={value=>patch({tariff:{model:tariffModel,baseUrl:tariffBase,inputRialPerMillion:tariff?.inputRialPerMillion ?? 0,outputRialPerMillion:value}})} className={field}/></label>
+          </div>
+          <p className="text-[11px] text-slate-500">هر دو نرخ را مطابق تعرفه واقعی سرویس وارد کنید. نرخ صفر یا تغییر مدل/آدرس به معنی تعرفه نامعتبر است؛ سقف فعال در این حالت مانع فراخوانی می‌شود. هزینه‌ها تخمینی‌اند و خودکار از AvalAI دریافت نمی‌شوند.</p>
         </div>
 
         {/* The key: written here, never read back. */}

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { getDb } from "../../db";
-import { AuthUser, canSeeCosts, checkKeyAccess } from "../../auth";
+import { AuthUser, canSeeCosts, checkKeyAccess, hasPermission } from "../../auth";
 import { logAction } from "../auditService";
 import { formatMoney } from "../../../numUtils";
 import {
@@ -572,7 +572,12 @@ const IMPLEMENTATIONS: AssistantActionImpl[] = [
  * model can call and never succeed with wastes a round trip and produces an
  * apology instead of an answer.
  */
+export function mayUseAssistantActions(user: AuthUser): boolean {
+  return hasPermission(user, 'assistant') && hasPermission(user, 'assistantActions');
+}
+
 export function assistantActionsFor(user: AuthUser): AssistantActionImpl[] {
+  if (!mayUseAssistantActions(user)) return [];
   return IMPLEMENTATIONS.filter((action) => checkKeyAccess(user, action.permissionKey, "write") === null);
 }
 
@@ -628,6 +633,7 @@ export async function prepareProposal(
   args: Record<string, unknown>,
   ctx: ActionContext,
 ): Promise<{ error: string } | AssistantProposal> {
+  if (!mayUseAssistantActions(ctx.user)) return { error: 'مجوز ثبت عملیات از طریق هوش مصنوعی فعال نیست.' };
   const denied = checkKeyAccess(ctx.user, action.permissionKey, "write");
   if (denied) return { error: denied };
 
@@ -676,7 +682,7 @@ export async function confirmProposal(
   const refusal = confirmRefusalReason(
     { status: row.status as AssistantProposal["status"], createdAt: row.createdAt },
     Date.now(),
-    actionsAllowed,
+    actionsAllowed && mayUseAssistantActions(ctx.user),
   );
   if (refusal) return { error: refusal };
 

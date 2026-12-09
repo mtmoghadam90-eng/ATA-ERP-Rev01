@@ -41,7 +41,7 @@ export function canSeeCosts(user: User | null | undefined): boolean {
  * let in. The server's `hasPermission`, the sidebar, the route guard and the
  * users screen all read this one set.
  */
-export const STRICT_MODULES: ReadonlySet<string> = new Set(['users', 'adEffectiveness', 'referrerCommissions', 'assistant']);
+export const STRICT_MODULES: ReadonlySet<string> = new Set(['users', 'adEffectiveness', 'referrerCommissions', 'assistant', 'assistantActions']);
 
 export function hasModulePermission(
   user: User | null | undefined,
@@ -152,6 +152,7 @@ const PERMISSION_DESCRIPTIONS: Record<string, string> = {
 
 /** The three that govern fields inside modules the account already has. */
 export const FIELD_LEVEL_PERMISSIONS: readonly PermissionFlag[] = [
+  { id: 'assistantActions', name: 'ثبت عملیات از طریق هوش مصنوعی', desc: 'اجازه پیشنهاد و ثبت عملیات پس از تایید کاربر؛ علاوه بر مجوز فضای کار هوشمند، مجوز عادی هر ماژول نیز لازم است. به‌صورت پیش‌فرض غیرفعال.', fieldLevel: true },
   {
     id: 'costs',
     name: 'مشاهده بهای خرید',

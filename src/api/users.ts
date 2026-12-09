@@ -32,6 +32,8 @@ export interface UserRow {
   /** «حداقل / حداکثر کار همزمان»; null in both is «no limit». */
   minActiveTasks: number | null;
   maxActiveTasks: number | null;
+  assistantDailyBudgetRial?: number | null;
+  assistantMonthlyBudgetRial?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -59,6 +61,8 @@ export interface UserWriteInput {
   phoneExtension?: string | null;
   minActiveTasks?: number | null;
   maxActiveTasks?: number | null;
+  assistantDailyBudgetRial?: number | null;
+  assistantMonthlyBudgetRial?: number | null;
 }
 
 export interface RemoveUserResult {
@@ -73,6 +77,9 @@ export interface AssistantUsagePeriod {
   failedCalls: number;
   promptTokens: number;
   completionTokens: number;
+  estimatedCostRial: number;
+  reservedCostRial: number;
+  unpricedCalls: number;
 }
 export interface UserAssistantUsage {
   day: AssistantUsagePeriod;
@@ -147,6 +154,8 @@ export function rowToUser(row: UserRow): User {
     phoneExtension: row.phoneExtension ?? "",
     minActiveTasks: row.minActiveTasks,
     maxActiveTasks: row.maxActiveTasks,
+    assistantDailyBudgetRial: row.assistantDailyBudgetRial,
+    assistantMonthlyBudgetRial: row.assistantMonthlyBudgetRial,
     // Never sent by the server, and the form no longer reads it.
     password: "",
   } as unknown as User;
@@ -174,5 +183,7 @@ export function userToWriteInput(user: Partial<User>): UserWriteInput {
     // «not edited».
     minActiveTasks: user.minActiveTasks ?? null,
     maxActiveTasks: user.maxActiveTasks ?? null,
+    ...(user.assistantDailyBudgetRial !== undefined ? {assistantDailyBudgetRial:user.assistantDailyBudgetRial} : {}),
+    ...(user.assistantMonthlyBudgetRial !== undefined ? {assistantMonthlyBudgetRial:user.assistantMonthlyBudgetRial} : {}),
   };
 }

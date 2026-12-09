@@ -102,6 +102,8 @@ model User {
   /// the rule and reads 0 the same as null for the same reason.
   minActiveTasks Int?
   maxActiveTasks Int?
+  assistantDailyBudgetRial Int?
+  assistantMonthlyBudgetRial Int?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -2456,6 +2458,9 @@ model AssistantUsage {
   model            String   @db.NVarChar(300)
   promptTokens     Int?
   completionTokens Int?
+  estimatedCostRial Float?
+  reservedCostRial Float?
+  pending Boolean @default(false)
   ok               Boolean
   createdAt        DateTime @default(now())
 
