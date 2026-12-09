@@ -73,7 +73,7 @@ export const ADVISOR_PROMPTS: { label: string; text: string; fillOnly?: boolean 
   },
 ];
 
-export default function AssistantPanel({ canOpenProjects = false }: { canOpenProjects?: boolean }) {
+export default function AssistantPanel({ canOpenProjects = false, workspace = false }: { canOpenProjects?: boolean; workspace?: boolean }) {
   const [status, setStatus] = useState<{ enabled: boolean; configured: boolean } | null>(null);
   const [visible, setVisible] = useState(false);
   const [open, setOpen] = useState(true);
@@ -181,10 +181,12 @@ export default function AssistantPanel({ canOpenProjects = false }: { canOpenPro
   const notReady = !status?.enabled || !status?.configured;
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-150 shadow-sm overflow-hidden" dir="rtl">
+    <div className={`bg-white rounded-2xl border border-slate-150 shadow-sm overflow-hidden ${workspace ? 'min-h-[65vh]' : ''}`} dir="rtl">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => { if (!workspace) setOpen((v) => !v); }}
+        aria-expanded={workspace || open}
+        disabled={workspace}
         className="w-full px-4 py-3 flex items-center justify-between gap-3 bg-gradient-to-l from-indigo-50/60 to-white border-b border-slate-100 text-right"
       >
         <span className="flex items-center gap-2">
@@ -192,19 +194,19 @@ export default function AssistantPanel({ canOpenProjects = false }: { canOpenPro
             <Bot size={16} />
           </span>
           <span>
-            <span className="block font-bold text-sm text-slate-800">دستیار هوشمند</span>
+            <span className="block font-bold text-sm text-slate-800">{workspace ? 'فضای کار هوشمند' : 'دستیار هوشمند'}</span>
             <span className="block text-[10px] text-slate-500">
               هر سوالی درباره پروژه‌ها، مالی، انبار و فعالیت‌ها بپرسید
             </span>
           </span>
         </span>
-        <ChevronDown
+        {!workspace && <ChevronDown
           size={16}
           className={`text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`}
-        />
+        />}
       </button>
 
-      {open && (
+      {(workspace || open) && (
         <div className="p-4 space-y-3">
           {notReady ? (
             <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2 leading-6">
@@ -236,7 +238,7 @@ export default function AssistantPanel({ canOpenProjects = false }: { canOpenPro
               )}
 
               {turns.length > 0 && (
-                <div className="max-h-[26rem] overflow-y-auto space-y-2.5 pl-1">
+                <div className={`${workspace ? 'max-h-[60vh]' : 'max-h-[26rem]'} overflow-y-auto space-y-2.5 pl-1`}>
                   {turns.map((turn, index) => (
                     <div
                       key={index}
@@ -417,6 +419,7 @@ export default function AssistantPanel({ canOpenProjects = false }: { canOpenPro
                 {turns.length > 0 && (
                   <button
                     type="button"
+                    disabled={busy || !!working}
                     onClick={() => { setTurns([]); setShowSteps(null); }}
                     title="پاک کردن گفتگو"
                     className="px-2 py-2 border border-slate-200 rounded-xl text-slate-400 hover:text-rose-600 hover:border-rose-200"

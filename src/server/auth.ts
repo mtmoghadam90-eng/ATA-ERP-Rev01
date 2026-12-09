@@ -137,6 +137,7 @@ export const KEY_PERMISSION: Record<string, string | null> = {
    */
   erp_meetings: "meetings",
   erp_messaging: "messaging",
+  erp_assistant: "assistant",
   // «اثربخشی تبلیغات» — a strict flag (`STRICT_MODULES`): absent denies.
   erp_ad_campaigns: "adEffectiveness",
   // «معرف‌ها و پورسانت» — strict too: profit and commission per referrer.

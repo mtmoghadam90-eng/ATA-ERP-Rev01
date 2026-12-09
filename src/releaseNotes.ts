@@ -8,6 +8,11 @@ interface ReleaseNote {
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    id: 6,
+    date: '2026-12-10',
+    changes: [{ title: 'فضای کار هوشمند', description: 'دستیار از داشبورد به ماژول مستقل فضای کار هوشمند منتقل شد. مدیر می‌تواند در مدیریت کاربران همان مجوز قبلی دستیار را فعال یا غیرفعال کند؛ تنظیمات مدل و کلید API همچنان در تنظیمات سیستم است.' }],
+  },
+  {
     id: 5,
     date: '2026-12-08',
     changes: [

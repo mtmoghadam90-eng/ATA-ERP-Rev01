@@ -41,7 +41,7 @@ export function canSeeCosts(user: User | null | undefined): boolean {
  * let in. The server's `hasPermission`, the sidebar, the route guard and the
  * users screen all read this one set.
  */
-export const STRICT_MODULES: ReadonlySet<string> = new Set(['users', 'adEffectiveness', 'referrerCommissions']);
+export const STRICT_MODULES: ReadonlySet<string> = new Set(['users', 'adEffectiveness', 'referrerCommissions', 'assistant']);
 
 export function hasModulePermission(
   user: User | null | undefined,
@@ -93,7 +93,7 @@ export function screenPermitted(user: User | null | undefined, screenId: string)
  * granted (`hasModulePermission`), because these flags predate the stored
  * accounts and an account written before a module existed must not lose it.
  *
- * **A field-level flag** is not a screen at all — `costs`, `assistant` and
+ * **A field-level flag** is not a screen at all — `costs`, `meetingsAll` and
  * `tasksAll` govern what is visible *inside* modules the account already has —
  * and all three are read **strictly**, so absent denies. They are listed
  * explicitly rather than derived, because there is nothing to derive them from
@@ -146,19 +146,12 @@ const PERMISSION_DESCRIPTIONS: Record<string, string> = {
     'پروژه‌هایی که هر معرف آورده، سود ناخالص هر کدام، پورسانت و ثبت پرداخت و هدیه. '
     + 'به‌صورت پیش‌فرض فقط برای مدیر سیستم باز است؛ برای بقیه باید صریحاً تیک بخورد.',
   settings: 'تغییر الگوهای پیش‌فاکتور، فیلدهای دلخواه و تنظیمات عمومی',
+  assistant: 'دسترسی به فضای کار هوشمند. به‌صورت پیش‌فرض فقط برای مدیر سیستم باز است؛ برای دیگر کاربران باید صریحاً فعال شود. دستیار فقط به اطلاعات و عملیات مجاز همان کاربر دسترسی دارد.',
   users: 'تعریف پرسنل، تغییر رمز عبور و تنظیم سطح دسترسی ماژول‌ها',
 };
 
 /** The three that govern fields inside modules the account already has. */
 export const FIELD_LEVEL_PERMISSIONS: readonly PermissionFlag[] = [
-  {
-    id: 'assistant',
-    name: 'دستیار هوشمند',
-    desc: 'پنل پرسش و پاسخ هوش مصنوعی در داشبورد. جداگانه از دسترسی داشبورد کنترل می‌شود؛ '
-      + 'می‌توانید داشبورد را بدهید و این را ندهید. دستیار فقط همان داده‌هایی را می‌بیند که '
-      + 'خود کاربر اجازه دیدنش را دارد.',
-    fieldLevel: true,
-  },
   {
     id: 'costs',
     name: 'مشاهده بهای خرید',

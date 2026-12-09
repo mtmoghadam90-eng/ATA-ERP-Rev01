@@ -1,5 +1,5 @@
 import {
-  Megaphone, NotebookPen, HandCoins,
+  Megaphone, NotebookPen, HandCoins, Bot,
   AlarmClock, ArrowDownLeft, ArrowLeftRight, Boxes, Briefcase, CheckSquare, FileText,
   LayoutDashboard, MessageSquare, Package, Settings, ShieldCheck, ShoppingCart,
   Truck, Users, Wrench,
@@ -33,6 +33,7 @@ export const MODULE_ICONS: Record<AppModuleId, typeof LayoutDashboard> = {
   messaging: MessageSquare,
   adEffectiveness: Megaphone,
   referrerCommissions: HandCoins,
+  assistant: Bot,
   users: ShieldCheck,
   settings: Settings,
 };

@@ -15,7 +15,7 @@ import { draftWorkflowRule } from "../services/assistant/workflowDraft";
 import { durationReportPage } from "../services/assistant/durationReports";
 
 /**
- * The dashboard assistant.
+ * The AI workspace.
  *
  * Two permission levels. Asking it something needs `assistant`, which is its
  * own flag precisely so it can be withheld from somebody who has the dashboard
@@ -36,9 +36,7 @@ import { durationReportPage } from "../services/assistant/durationReports";
  * before it existed. A system administrator always has it.
  */
 export function canUseAssistant(user: AuthUser | null | undefined): boolean {
-  if (!user) return false;
-  if (user.isSystemAdmin) return true;
-  return (user.permissions as Record<string, unknown> | undefined)?.assistant === true;
+  return hasPermission(user, "assistant");
 }
 
 export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): void {
