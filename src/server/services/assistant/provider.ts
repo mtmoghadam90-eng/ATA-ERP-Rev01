@@ -110,6 +110,7 @@ export interface ChatRequest {
   baseUrl: string;
   apiKey: string;
   model: string;
+  usageContext?: { userId: string; feature: 'chat' | 'product-advisor' | 'workflow-draft' | 'connection-test' };
   messages: ChatMessage[];
   tools?: ChatToolDefinition[];
   requireTool?: boolean;
@@ -156,6 +157,21 @@ function buildBody(request: ChatRequest, dropped: Set<DroppableParameter>): stri
 }
 
 export async function chat(request: ChatRequest): Promise<ChatResult> {
+  const result = await callProvider(request);
+  if (request.usageContext) {
+    try {
+      const { recordAssistantUsage } = await import("./usage");
+      await recordAssistantUsage(request, result);
+    } catch (err) {
+      // Accounting must not make an otherwise successful model response fail.
+      // Until quota enforcement exists, this is explicitly best-effort.
+      console.error("[assistant] usage recording failed", err);
+    }
+  }
+  return result;
+}
+
+async function callProvider(request: ChatRequest): Promise<ChatResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), request.timeoutSeconds * 1000);
 
@@ -233,10 +249,9 @@ export async function chat(request: ChatRequest): Promise<ChatResult> {
       ok: true,
       content: typeof message.content === "string" ? message.content : "",
       toolCalls,
-      usage: {
-        promptTokens: Number(payload.usage?.prompt_tokens ?? 0),
-        completionTokens: Number(payload.usage?.completion_tokens ?? 0),
-      },
+      usage: typeof payload.usage?.prompt_tokens === "number" && typeof payload.usage?.completion_tokens === "number"
+        ? { promptTokens: payload.usage.prompt_tokens, completionTokens: payload.usage.completion_tokens }
+        : undefined,
     };
   } catch (err) {
     if (err instanceof Error && err.name === "AbortError") {

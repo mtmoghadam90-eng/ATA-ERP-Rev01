@@ -283,7 +283,7 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
     const user = await requireSettings(req, res);
     if (!user) return;
     try {
-      res.json({ success: true, ...(await testAssistant()) });
+      res.json({ success: true, ...(await testAssistant(user)) });
     } catch (err) {
       sendError(res, err, "POST /api/assistant/test");
     }

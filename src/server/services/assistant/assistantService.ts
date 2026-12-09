@@ -256,6 +256,7 @@ export async function runAssistantTurn(input: {
   for (let round = 0; round < config.maxToolCalls; round++) {
     const offered = scoped ? tools.filter((tool) => enabledReadTools.has(tool.definition.name)) : tools;
     const result = await callModel({
+      usageContext: { userId: user.id, feature: 'chat' },
       baseUrl: config.baseUrl,
       apiKey,
       model: config.model,
@@ -467,7 +468,7 @@ export async function runAssistantTurn(input: {
 }
 
 /** Proves the credentials work, without touching any of the tools. */
-export async function testAssistant(): Promise<{ ok: boolean; error?: string; reply?: string }> {
+export async function testAssistant(user?: AuthUser): Promise<{ ok: boolean; error?: string; reply?: string }> {
   const config = await loadAssistantConfig();
   const apiKey = await loadApiKey();
   if (!apiKey) return { ok: false, error: "کلید API ثبت نشده است." };
@@ -476,6 +477,7 @@ export async function testAssistant(): Promise<{ ok: boolean; error?: string; re
   }
 
   const result = await chat({
+    ...(user ? { usageContext: { userId: user.id, feature: 'connection-test' as const } } : {}),
     baseUrl: config.baseUrl,
     apiKey,
     model: config.model,

@@ -2449,6 +2449,20 @@ model Campaign {
 /// Private chat history. A changed session epoch seals old data from a
 /// user whose permissions may have been reduced. The model never accepts
 /// client-supplied assistant messages for a stored conversation.
+model AssistantUsage {
+  id               String   @id @default(uuid()) @db.NVarChar(36)
+  userId           String   @db.NVarChar(36)
+  feature          String   @db.NVarChar(40)
+  model            String   @db.NVarChar(300)
+  promptTokens     Int?
+  completionTokens Int?
+  ok               Boolean
+  createdAt        DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@map("assistant_usage")
+}
+
 model AssistantConversation {
   id           String   @id @default(uuid()) @db.NVarChar(36)
   userId       String   @db.NVarChar(36)

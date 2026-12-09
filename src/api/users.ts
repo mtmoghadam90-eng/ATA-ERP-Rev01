@@ -67,7 +67,23 @@ export interface RemoveUserResult {
   message: string;
 }
 
+export interface AssistantUsagePeriod {
+  calls: number;
+  unknownCalls: number;
+  failedCalls: number;
+  promptTokens: number;
+  completionTokens: number;
+}
+export interface UserAssistantUsage {
+  day: AssistantUsagePeriod;
+  month: AssistantUsagePeriod;
+  since: string;
+}
+
 export const usersApi = {
+  assistantUsage: (id: string, signal?: AbortSignal) =>
+    api.get<UserAssistantUsage>(`/api/users/${encodeURIComponent(id)}/assistant-usage`, {}, signal),
+
   list: (query: Record<string, string | number | undefined>, signal?: AbortSignal) =>
     api.get<ListResponse<UserRow>>("/api/users", query, signal),
 

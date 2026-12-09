@@ -8,6 +8,7 @@ import Avatar from './Avatar';
 import { uploadFile } from '../imageUtils';
 import { ApiError } from '../api/client';
 import { rowToUser, userToWriteInput, usersApi } from '../api/users';
+import UserAssistantUsagePanel from './UserAssistantUsagePanel';
 import { useUserList } from '../api/useUserList';
 import { invalidateUserDirectory } from '../api/useUserDirectory';
 import { 
@@ -1208,6 +1209,7 @@ export default function UsersView({ settings, currentUser }: UsersViewProps) {
                 </div>
               </div>
 
+              <UserAssistantUsagePanel key={selectedUser.id} userId={selectedUser.id} />
               <div className="flex justify-end gap-2 pt-4 border-t border-slate-100 shrink-0">
                 <button
                   type="button"

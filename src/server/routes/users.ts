@@ -1,5 +1,6 @@
 import express from "express";
 import { parseListQuery } from "../listing";
+import { assistantUsageSummary } from "../services/assistant/usage";
 import { RouteDeps, sendError } from "./types";
 import {
   USER_FILTERABLE, USER_SORTABLE, UserInput,
@@ -70,6 +71,17 @@ export function registerUserRoutes(app: express.Express, deps: RouteDeps): void 
       res.json({ success: true, user: found });
     } catch (err) {
       sendError(res, err, "GET /api/users/:id");
+    }
+  });
+
+  app.get("/api/users/:id/assistant-usage", async (req, res) => {
+    const user = await deps.requireKeyAccess(req, res, KEY, "write");
+    if (!user) return;
+    try {
+      res.setHeader("Cache-Control", "private, no-store");
+      res.json({ success: true, ...(await assistantUsageSummary(req.params.id)) });
+    } catch (err) {
+      sendError(res, err, "GET /api/users/:id/assistant-usage");
     }
   });
 
