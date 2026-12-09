@@ -4843,6 +4843,7 @@ head("AI workspace: write permissions and budget estimates");
 {
   const { normalizeAssistantBudget, tariffFor, estimateAssistantCost, estimatedReservation, exceedsAssistantBudget } = await import("../src/utils/assistantBudget");
   const { mayUseAssistantActions, assistantActionsFor } = await import("../src/server/services/assistant/actions");
+  const { sameAuthenticatedAccess } = await import("../src/server/auth");
   const { defaultPermissions } = await import("../src/utils/permissions");
   const baseUser = {id:"test-ai-user",permissions:{assistant:true, tasks:true}};
   ok("ordinary users do not get assistant write permission by default", defaultPermissions("user").assistantActions === false);
@@ -4853,6 +4854,13 @@ head("AI workspace: write permissions and budget estimates");
   ok("explicit assistant write grant is recognized",mayUseAssistantActions(writer));
   ok("write tool remains constrained by module permission", !assistantActionsFor(writer).some(a=>a.permissionKey==="erp_proformas"));
   ok("system administrator retains access", mayUseAssistantActions({id:"admin",isSystemAdmin:true}));
+  const actor = { ...baseUser, sessionEpoch: 0 };
+  ok("the authenticated epoch and permissions survive a permission-map reorder",
+    sameAuthenticatedAccess(actor, { ...actor, permissions: { tasks:true, assistant:true } }));
+  ok("a request needs its verified session epoch and matching current access",
+    !sameAuthenticatedAccess(baseUser, actor)
+    && !sameAuthenticatedAccess(actor, { ...actor, sessionEpoch: 1 })
+    && !sameAuthenticatedAccess(actor, { ...actor, permissions: { assistant:true, tasks:false } }));
   eq("zero budget is unlimited",normalizeAssistantBudget(0),null);
   eq("positive rial budget is preserved",normalizeAssistantBudget(200000),200000);
   let invalid=false;try{normalizeAssistantBudget(-1);}catch{invalid=true;}

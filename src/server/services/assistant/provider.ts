@@ -13,6 +13,8 @@
  */
 
 import { DroppableParameter, unsupportedParameterFrom } from "../../../utils/assistant";
+import type { AuthUser } from "../../auth";
+import { authenticatedAccessCurrent } from "../userService";
 
 export interface ChatToolDefinition {
   name: string;
@@ -52,6 +54,8 @@ export interface ChatResult {
   toolCalls?: ChatToolCall[];
   error?: string;
   usage?: { promptTokens: number; completionTokens: number };
+  /** The request was blocked locally or explicitly refused before inference. */
+  definitelyUnbilled?: boolean;
 }
 
 interface WireToolCall {
@@ -110,7 +114,7 @@ export interface ChatRequest {
   baseUrl: string;
   apiKey: string;
   model: string;
-  usageContext?: { userId: string; actor?: import('../../auth').AuthUser; feature: 'chat' | 'product-advisor' | 'workflow-draft' | 'connection-test' };
+  usageContext?: { actor: AuthUser; feature: 'chat' | 'product-advisor' | 'workflow-draft' | 'connection-test' };
   messages: ChatMessage[];
   tools?: ChatToolDefinition[];
   requireTool?: boolean;
@@ -157,7 +161,8 @@ function buildBody(request: ChatRequest, dropped: Set<DroppableParameter>): stri
 }
 
 export async function chat(request: ChatRequest): Promise<ChatResult> {
-  if (!request.usageContext) return callProvider(request);
+  const actor = request.usageContext?.actor;
+  if (!actor) return callProvider(request);
   const { reserveAssistantUsage, settleAssistantUsage } = await import("./usage");
   let reservation: Awaited<ReturnType<typeof reserveAssistantUsage>>;
   try {
@@ -167,16 +172,21 @@ export async function chat(request: ChatRequest): Promise<ChatResult> {
     return {ok:false,error:"کنترل سقف مصرف ممکن نشد؛ درخواست به سرویس ارسال نشد."};
   }
   if ("error" in reservation) return {ok:false,error:reservation.error};
-  const result = await callProvider(request);
+  const stillAuthorized = () => authenticatedAccessCurrent(actor).catch(() => false);
+  const result = await callProvider(request, stillAuthorized);
   try {
     await settleAssistantUsage(reservation, result);
   } catch (err) {
     console.error("[assistant] settlement failed; reservation retained", err);
   }
-  return result;
+  return result.ok && !await stillAuthorized()
+    ? { ok: false, error: "اعتبار نشست یا دسترسی کاربر تغییر کرده است." }
+    : result;
 }
 
-async function callProvider(request: ChatRequest): Promise<ChatResult> {
+const definiteProviderRefusals = new Set([401, 403, 404, 429]);
+
+async function callProvider(request: ChatRequest, accessCurrent?: () => Promise<boolean>): Promise<ChatResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), request.timeoutSeconds * 1000);
 
@@ -193,25 +203,12 @@ async function callProvider(request: ChatRequest): Promise<ChatResult> {
   const dropped = new Set<DroppableParameter>();
 
   try {
-    let response = await fetch(`${request.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${request.apiKey}`,
-      },
-      signal: controller.signal,
-      body: buildBody(request, dropped),
-    });
-
-    let text = await response.text();
-
-    while (!response.ok) {
-      const refused = unsupportedParameterFrom(response.status, text);
-      if (!refused || dropped.has(refused)) {
-        return { ok: false, error: describeFailure(response.status, text) };
+    let text: string;
+    for (;;) {
+      if (accessCurrent && !await accessCurrent()) {
+        return { ok: false, error: "اعتبار نشست یا دسترسی کاربر تغییر کرده است.", definitelyUnbilled: true };
       }
-      dropped.add(refused);
-      response = await fetch(`${request.baseUrl}/chat/completions`, {
+      const response = await fetch(`${request.baseUrl}/chat/completions`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -220,7 +217,18 @@ async function callProvider(request: ChatRequest): Promise<ChatResult> {
         signal: controller.signal,
         body: buildBody(request, dropped),
       });
+      if (definiteProviderRefusals.has(response.status)) {
+        const detail = response.status === 404 ? await response.text().catch(() => "") : "";
+        if (response.status !== 404) await response.body?.cancel().catch(() => {});
+        return { ok: false, error: describeFailure(response.status, detail), definitelyUnbilled: true };
+      }
       text = await response.text();
+      if (response.ok) break;
+      const refused = unsupportedParameterFrom(response.status, text);
+      if (!refused || dropped.has(refused)) {
+        return { ok: false, error: describeFailure(response.status, text), definitelyUnbilled: !!refused };
+      }
+      dropped.add(refused);
     }
 
     let payload: {

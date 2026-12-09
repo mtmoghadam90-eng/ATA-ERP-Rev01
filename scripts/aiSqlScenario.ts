@@ -6,6 +6,8 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
+import { readdir } from "node:fs/promises";
+import path from "node:path";
 import express from "express";
 import bcrypt from "bcryptjs";
 import { getDb, disconnectDb } from "../src/server/db";
@@ -16,7 +18,8 @@ import { invalidateSettingsCache } from "../src/server/settings";
 import { reserveAssistantUsage, settleAssistantUsage, assistantUsageSummary } from "../src/server/services/assistant/usage";
 import { estimatedReservation } from "../src/utils/assistantBudget";
 import { checkSchema } from "../src/server/schemaCheck";
-import type { ChatRequest } from "../src/server/services/assistant/provider";
+import { chat, type ChatRequest } from "../src/server/services/assistant/provider";
+import { UPLOADS_DIR } from "../src/server/uploadsDir";
 
 if (process.env.AI_SQL_CI !== "1" || !/^sqlserver:\/\/127\.0\.0\.1:1433;database=ata_erp_ai_ci;/.test(process.env.DATABASE_URL ?? "")) {
   throw new Error("This test may only run on the isolated CI database.");
@@ -25,8 +28,16 @@ const db = getDb();
 const model = express();
 model.use(express.json({limit:"4mb"}));
 let calls = 0;
-model.post("/v1/chat/completions",(_req,res)=>{
+let modelStatus = 200;
+let lastModelBody: { messages: {content: unknown}[]; tools?: unknown } | null = null;
+model.post("/v1/chat/completions",(req,res)=>{
   calls++;
+  lastModelBody = req.body;
+  if (modelStatus !== 200) { res.status(modelStatus).json({error:{message:"CI model refusal"}}); return; }
+  if (req.body.messages.some((message: {content: unknown}) => Array.isArray(message.content))) {
+    res.json({choices:[{message:{content:"پاسخ تحلیل پیوست"}}],usage:{prompt_tokens:100,completion_tokens:20}});
+    return;
+  }
   res.json({choices:[{message:{content:null,tool_calls:[{id:"test-1",type:"function",function:{name:"clarify_erp_question",arguments:JSON.stringify({reason:"help"})}}]}}],usage:{prompt_tokens:100,completion_tokens:20}});
 });
 const modelServer = model.listen(0,"127.0.0.1");
@@ -52,7 +63,9 @@ const server=app.listen(0,"127.0.0.1");await once(server,"listening");
 const a=server.address();if(!a||typeof a==="string")throw new Error("app address");
 const base=`http://127.0.0.1:${a.port}/api/assistant`;
 async function request(userId:string,path:string,method="GET",body?:unknown){
-  const res=await fetch(base+path,{method,headers:{"x-ci-user":userId,"content-type":"application/json"},...(body===undefined?{}:{body:JSON.stringify(body)})});
+  const headers: Record<string, string> = {"x-ci-user":userId};
+  if (!(body instanceof FormData)) headers["content-type"] = "application/json";
+  const res = await fetch(base + path, { method, headers, body: body instanceof FormData ? body : JSON.stringify(body) });
   return {status:res.status,data:await res.json() as any};
 }
 try{
@@ -74,10 +87,36 @@ try{
   assert.equal(answer.status,200);assert.equal(answer.data.ok,true);assert.ok(calls>0);
   const restored=await request(u.id,`/conversations/${id}`);assert.equal(restored.data.turns.length,2);
   assert.equal(restored.data.turns[0].content,"سلام");
+  const attachmentConversation = (await request(u.id, "/conversations", "POST", {})).data.conversation.id;
+  const sendFiles = () => {
+    const form = new FormData();
+    form.append("question", "محتوای فایل‌ها را تحلیل کن.");
+    form.append("attachments", new Blob(["متن آزمایشی سند"]), "گزارش.txt");
+    form.append("attachments", new Blob(["size,25"]), "spec.csv");
+    form.append("attachments", new Blob(["notes"]), "notes.md");
+    return request(u.id, `/conversations/${attachmentConversation}/messages`, "POST", form);
+  };
+  const attached = await sendFiles();
+  assert.equal(attached.status, 200);
+  assert.deepEqual(attached.data.attachments.map(({ name, read }) => [name, read]), [
+    ["گزارش.txt", true], ["spec.csv", true], ["notes.md", true],
+  ]);
+  assert.ok(JSON.stringify(lastModelBody?.messages).includes("متن آزمایشی سند"));
+  assert.equal(lastModelBody?.tools, undefined);
+  modelStatus = 503;
+  assert.equal((await sendFiles()).data.ok, false);
+  modelStatus = 200;
+  assert.equal((await request(u.id, `/conversations/${attachmentConversation}`, "DELETE")).data.deleted, true);
+  const uploads = await readdir(path.join(UPLOADS_DIR, "assistant-attachments")).catch((err) => {
+    if (err.code === "ENOENT") return [];
+    throw err;
+  });
+  assert.deepEqual(uploads, [], "workspace originals are not saved to permanent uploads");
   const usage=await assistantUsageSummary(u.id);assert.ok(usage.day.promptTokens>=100);assert.ok(usage.day.estimatedCostRial>0);
   await db.user.update({where:{id:u.id},data:{sessionEpoch:{increment:1}}});
   assert.equal((await request(u.id,`/conversations/${id}`)).status,404);
-  const req:ChatRequest={model:tariff.model,baseUrl:tariff.baseUrl,apiKey:"ci-fake",messages:[{role:"user",content:"test"}],maxTokens:100,timeoutSeconds:10,usageContext:{userId:v.id,feature:"chat"}};
+  const actor = (await findAuthUser(v.id))!;
+  const req:ChatRequest={model:tariff.model,baseUrl:tariff.baseUrl,apiKey:"ci-fake",messages:[{role:"user",content:"test"}],maxTokens:100,timeoutSeconds:10,usageContext:{actor,feature:"chat"}};
   const reservation=estimatedReservation(tariff,1000,100);
   await db.user.update({where:{id:v.id},data:{assistantDailyBudgetRial:reservation,assistantMonthlyBudgetRial:reservation}});
   const results=await Promise.allSettled([reserveAssistantUsage(req,1000),reserveAssistantUsage(req,1000)]);
@@ -87,8 +126,18 @@ try{
   await settleAssistantUsage(accepted[0],{ok:true,usage:{promptTokens:100,completionTokens:20}});
   const settled=await assistantUsageSummary(v.id);assert.equal(settled.day.estimatedCostRial,140);assert.equal(settled.day.reservedCostRial,0);
   assert.ok("error" in await reserveAssistantUsage({...req,model:"unpriced"},1000));
-  assert.ok("error" in await reserveAssistantUsage({...req,usageContext:{userId:denied.id,feature:"chat"}},1000));
-  console.log("AI SQL integration: migrations, private histories, permission gate, usage reconciliation and concurrent spending reservations passed.");
+  assert.ok("error" in await reserveAssistantUsage({...req,usageContext:{actor:(await findAuthUser(denied.id))!,feature:"chat"}},1000));
+  modelStatus = 401;
+  assert.equal((await chat(req)).ok, false);
+  const afterRefusal = await assistantUsageSummary(v.id);
+  assert.equal(afterRefusal.day.reservedCostRial, 0);
+  assert.equal(afterRefusal.day.estimatedCostRial, 140);
+  modelStatus = 200;
+  assert.equal((await chat(req)).ok, true, "corrected credentials can use the remaining budget");
+  modelStatus = 503;
+  assert.equal((await chat(req)).ok, false);
+  assert.ok((await assistantUsageSummary(v.id)).day.reservedCostRial > 0, "an ambiguous provider failure retains the reservation");
+  console.log("AI SQL integration: migrations, private histories, temporary attachments, permissions and spending controls passed.");
 }finally{
   await Promise.all([new Promise<void>(r=>server.close(()=>r())),new Promise<void>(r=>modelServer.close(()=>r()))]);
   await disconnectDb();

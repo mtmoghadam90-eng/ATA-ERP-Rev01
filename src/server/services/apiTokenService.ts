@@ -273,9 +273,8 @@ export async function authenticateToken(
 
   touch(row.id, row.lastUsedAt);
 
-  const { sessionEpoch: _epoch, ...safe } = user;
   return {
-    user: safe as AuthUser,
+    user,
     tokenId: row.id,
     tokenName: row.name,
     scope: normalizeScope(row.scope),

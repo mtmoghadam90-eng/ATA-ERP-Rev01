@@ -156,8 +156,7 @@ async function startServer() {
     if (!user) return null;
     if ((user.sessionEpoch || 0) !== (payload.epoch || 0)) return null;
 
-    const { sessionEpoch: _epoch, ...safe } = user;
-    return safe as AuthUser;
+    return user;
   };
 
   /**
@@ -399,7 +398,8 @@ registerCampaignRoutes(app, routeDeps);
   app.get("/api/me", async (req, res) => {
     const user = await requireAuth(req, res);
     if (!user) return;
-    res.json({ success: true, user });
+    const { sessionEpoch: _epoch, ...profile } = user;
+    res.json({ success: true, user: profile });
   });
 
   /** Ends the session. */

@@ -133,8 +133,18 @@ export const assistantApi = {
     api.post<{ conversation: ConversationSummary }>("/api/assistant/conversations", {}),
   conversation: (id: string) =>
     api.get<{ conversation: ConversationSummary; turns: SavedAssistantTurn[] }>(`/api/assistant/conversations/${encodeURIComponent(id)}`),
-  sendConversation: (id: string, question: string, attachments: string[] = []) =>
-    api.post<AssistantAnswer & { conversation: ConversationSummary }>(`/api/assistant/conversations/${encodeURIComponent(id)}/messages`, { question, attachments }),
+  sendConversation: (id: string, question: string, attachments: File[] = []) => {
+    let body: FormData | { question: string } = { question };
+    if (attachments.length) {
+      const form = new FormData();
+      form.append("question", question);
+      for (const file of attachments) form.append("attachments", file);
+      body = form;
+    }
+    return api.post<AssistantAnswer & { conversation: ConversationSummary }>(
+      `/api/assistant/conversations/${encodeURIComponent(id)}/messages`, body,
+    );
+  },
   deleteConversation: (id: string) =>
     api.delete<{ deleted: boolean }>(`/api/assistant/conversations/${encodeURIComponent(id)}`),
 

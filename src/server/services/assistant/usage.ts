@@ -1,6 +1,6 @@
 import { getDb } from "../../db";
 import { loadSettings } from "../../settings";
-import { hasPermission, type AuthUser } from "../../auth";
+import { hasPermission, sameAuthenticatedAccess, type AuthUser } from "../../auth";
 import { tariffFor, estimateAssistantCost, estimatedReservation, exceedsAssistantBudget, type AssistantTariff } from "../../../utils/assistantBudget";
 import type { ChatRequest, ChatResult } from "./provider";
 
@@ -10,43 +10,46 @@ export function validTokenCount(value: unknown): number | null {
 
 type Reservation = { id: string; tariff: AssistantTariff | null; reserved: number | null };
 const DAY_MS = 86400000;
+
 export async function reserveAssistantUsage(request: ChatRequest, bodyBytes: number): Promise<Reservation | {error:string}> {
   if (!request.usageContext) throw new Error("Missing usage context");
-  const ctx = request.usageContext;
+  const { actor, feature } = request.usageContext;
+  const userId = actor.id;
   const tariff = tariffFor((await loadSettings())?.assistant?.tariff, request.baseUrl, request.model);
   const reserved = tariff ? estimatedReservation(tariff, bodyBytes, request.maxTokens) : null;
   const now = new Date();
   // Serializable range read plus insert: competing reservations cannot both
   // consume the same remaining quota. A deadlock/DB failure denies the call.
   return getDb().$transaction(async tx => {
-    const user = await tx.user.findUnique({where:{id:ctx.userId},select:{isActive:true,isSystemAdmin:true,permissions:true,role:true,sessionEpoch:true,assistantDailyBudgetRial:true,assistantMonthlyBudgetRial:true}});
+    const user = await tx.user.findUnique({where:{id:userId},select:{isActive:true,isSystemAdmin:true,permissions:true,role:true,sessionEpoch:true,assistantDailyBudgetRial:true,assistantMonthlyBudgetRial:true}});
     if (!user?.isActive) return {error:"کاربر فعال نیست."};
     let permissions: AuthUser["permissions"];
-    try { permissions = user.permissions ? JSON.parse(user.permissions) : undefined; } catch { permissions = {}; }
-    const fresh: AuthUser = {id:ctx.userId,isSystemAdmin:user.isSystemAdmin,role:user.role,permissions,sessionEpoch:user.sessionEpoch};
-    const shape = (u: AuthUser) => JSON.stringify([!!u.isSystemAdmin,u.role,Object.entries(u.permissions ?? {}).sort(([a],[b])=>a.localeCompare(b))]);
-    if (ctx.actor && (shape(fresh) !== shape(ctx.actor) || (ctx.actor.sessionEpoch !== undefined && ctx.actor.sessionEpoch !== user.sessionEpoch))) return {error:"دسترسی کاربر در طول پردازش تغییر کرده است."};
-    if (!hasPermission(fresh,ctx.feature === "connection-test" ? "settings" : "assistant")) return {error:"دسترسی هوش مصنوعی فعال نیست."};
+    try { permissions = user.permissions ? JSON.parse(user.permissions) : undefined; } catch { permissions = undefined; }
+    const fresh: AuthUser = {id:userId,isSystemAdmin:user.isSystemAdmin,role:user.role,permissions,sessionEpoch:user.sessionEpoch};
+    if (!sameAuthenticatedAccess(actor, fresh)) return {error:"دسترسی کاربر در طول پردازش تغییر کرده است."};
+    if (!hasPermission(fresh, feature === "connection-test" ? "settings" : "assistant")) return {error:"دسترسی هوش مصنوعی فعال نیست."};
     const day = user.assistantDailyBudgetRial ?? 0;
     const month = user.assistantMonthlyBudgetRial ?? 0;
     if ((day || month) && reserved === null) return {error:"برای کنترل سقف مصرف، تعرفه معتبر مدل را در تنظیمات وارد کنید."};
     if (reserved !== null) {
       for (const [limit,days,label] of [[day,1,"۲۴ ساعت"],[month,30,"۳۰ روز"]] as const) {
         if (!limit) continue;
-        const sums = await tx.assistantUsage.aggregate({where:{userId:ctx.userId,createdAt:{gte:new Date(now.getTime()-days*DAY_MS)}},_sum:{estimatedCostRial:true,reservedCostRial:true}});
+        const sums = await tx.assistantUsage.aggregate({where:{userId,createdAt:{gte:new Date(now.getTime()-days*DAY_MS)}},_sum:{estimatedCostRial:true,reservedCostRial:true}});
         const used = (sums._sum.estimatedCostRial ?? 0)+(sums._sum.reservedCostRial ?? 0);
         if (exceedsAssistantBudget(limit,used,reserved)) return {error:"سقف مصرف "+label+" برای این درخواست کافی نیست."};
       }
     }
-    const row = await tx.assistantUsage.create({data:{userId:ctx.userId,feature:ctx.feature,model:request.model.slice(0,300),reservedCostRial:reserved,pending:true,ok:false,createdAt:now},select:{id:true}});
+    const row = await tx.assistantUsage.create({data:{userId,feature,model:request.model.slice(0,300),reservedCostRial:reserved,pending:true,ok:false,createdAt:now},select:{id:true}});
     return {id:row.id,tariff,reserved};
   }, {isolationLevel:"Serializable"});
 }
 export async function settleAssistantUsage(reservation: Reservation, result: ChatResult): Promise<void> {
-  const prompt = validTokenCount(result.usage?.promptTokens);
-  const completion = validTokenCount(result.usage?.completionTokens);
-  const cost = reservation.tariff && prompt !== null && completion !== null ? estimateAssistantCost(reservation.tariff,prompt,completion) : null;
-  await getDb().assistantUsage.update({where:{id:reservation.id},data:{promptTokens:prompt,completionTokens:completion,estimatedCostRial:cost,reservedCostRial:cost === null ? reservation.reserved : null,pending:false,ok:result.ok}});
+  const prompt = result.definitelyUnbilled ? 0 : validTokenCount(result.usage?.promptTokens);
+  const completion = result.definitelyUnbilled ? 0 : validTokenCount(result.usage?.completionTokens);
+  const cost = result.definitelyUnbilled ? 0
+    : reservation.tariff && prompt !== null && completion !== null ? estimateAssistantCost(reservation.tariff,prompt,completion) : null;
+  const reservedCostRial = cost === null ? reservation.reserved : null;
+  await getDb().assistantUsage.update({where:{id:reservation.id},data:{promptTokens:prompt,completionTokens:completion,estimatedCostRial:cost,reservedCostRial,pending:false,ok:result.ok}});
 }
 async function period(userId: string, since: Date) {
   const db = getDb();

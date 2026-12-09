@@ -1,19 +1,32 @@
 import type express from "express";
+import multer from "multer";
 import { randomUUID } from "node:crypto";
 import { getDb } from "../db";
-import { AuthUser, hasPermission } from "../auth";
+import { AuthUser, sameAuthenticatedAccess } from "../auth";
 import { findAuthUser } from "../services/userService";
 import { askAssistant, type AssistantAnswer } from "../services/assistant/assistantService";
+import type { AssistantInputFile } from "../services/assistant/attachments";
+import { authenticateBeforeBody, createRequestSlots, readRequestBody, refuseBody } from "../requestBodies";
 import { sendError } from "./types";
-import { MAX_ASSISTANT_ATTACHMENTS } from "../../utils/assistantAttachments";
-import { isUploadUrl } from "../uploadsDir";
+import { assistantAttachmentProblem, MAX_ASSISTANT_ATTACHMENTS, MAX_ASSISTANT_ATTACHMENT_BYTES } from "../../utils/assistantAttachments";
 
 type Guard = (req: express.Request, res: express.Response) => Promise<AuthUser | null>;
 type SavedTurn = { role: "user" | "assistant"; content: string; failed?: boolean; reportId?: string; usage?: AssistantAnswer["usage"] };
 
 const pageSize = 30;
 const summary = { id: true, title: true, updatedAt: true } as const;
-const accessShape = (user: AuthUser) => JSON.stringify([!!user.isSystemAdmin, user.role, Object.entries(user.permissions ?? {}).sort(([a],[b]) => a.localeCompare(b))]);
+const MAX_MULTIPART_BYTES = MAX_ASSISTANT_ATTACHMENTS * MAX_ASSISTANT_ATTACHMENT_BYTES + 64 * 1024;
+const parseAttachments = multer({
+  storage: multer.memoryStorage(),
+  defParamCharset: "utf8",
+  limits: {
+    fileSize: MAX_ASSISTANT_ATTACHMENT_BYTES + 1,
+    files: MAX_ASSISTANT_ATTACHMENTS,
+    fields: 1,
+    fieldSize: 32 * 1024,
+    parts: MAX_ASSISTANT_ATTACHMENTS + 2,
+  },
+}).array("attachments", MAX_ASSISTANT_ATTACHMENTS);
 
 function readTurns(value: string): SavedTurn[] {
   return JSON.parse(value) as SavedTurn[];
@@ -26,15 +39,16 @@ function responseText(answer: AssistantAnswer): string {
 }
 
 export function registerConversationRoutes(app: express.Express, guard: Guard): void {
+  const takeAttachmentSlot = createRequestSlots(2);
   // History may contain earlier cost and customer data. A permission change
   // revokes the whole previous epoch, rather than trying to redact model prose.
   const owner = async (req: express.Request, res: express.Response) => {
     res.setHeader("Cache-Control", "private, no-store");
-    const user = await guard(req, res);
+    const user = await authenticateBeforeBody(req, res, guard);
     if (!user) return null;
     const fresh = await findAuthUser(user.id);
-    if (!fresh || !hasPermission(fresh, "assistant") || accessShape(fresh) !== accessShape(user)) {
-      res.status(403).json({ success: false, error: "دسترسی تغییر کرده است؛ دوباره وارد برنامه شوید." });
+    if (!fresh || !sameAuthenticatedAccess(user, fresh)) {
+      refuseBody(req, res, 403, "دسترسی تغییر کرده است؛ دوباره وارد برنامه شوید.");
       return null;
     }
     return fresh;
@@ -84,13 +98,42 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
   });
   app.post("/api/assistant/conversations/:id/messages", async (req, res) => {
     let release: (() => Promise<unknown>) | undefined;
+    let releaseAttachmentSlot: (() => void) | null = null;
     try {
       const user = await owner(req, res); if (!user) return;
-      const rawAttachments: unknown = req.body?.attachments ?? [];
-      if (!Array.isArray(rawAttachments) || rawAttachments.length > MAX_ASSISTANT_ATTACHMENTS || !rawAttachments.every(isUploadUrl)) {
-        res.status(400).json({success:false,error:"حداکثر ۳ پیوست معتبر ارسال کنید."});return;
+      const attachments: AssistantInputFile[] = [];
+      if (req.is("multipart/form-data")) {
+        releaseAttachmentSlot = takeAttachmentSlot();
+        if (!releaseAttachmentSlot) {
+          refuseBody(req, res, 429, "درخواست‌های دارای پیوست در حال پردازش‌اند. کمی صبر کنید و دوباره تلاش کنید.");
+          return;
+        }
+        if (Number(req.headers["content-length"]) > MAX_MULTIPART_BYTES) {
+          refuseBody(req, res, 413, "حجم پیوست‌های درخواست بیش از حد مجاز است.");
+          return;
+        }
+        try {
+          if (!await readRequestBody(req, res, parseAttachments, { timeoutMs: 120_000, wireLimit: MAX_MULTIPART_BYTES })) return;
+        } catch (err) {
+          const oversized = err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE";
+          refuseBody(req, res, oversized ? 413 : 400, oversized
+            ? "حجم هر پیوست نباید بیشتر از ۱۲ مگابایت باشد."
+            : "پیام و حداکثر ۳ فایل معتبر ارسال کنید.");
+          return;
+        }
+        for (const file of (req.files as Express.Multer.File[] | undefined) ?? []) {
+          const problem = assistantAttachmentProblem({ name: file.originalname, size: file.size });
+          if (problem) {
+            refuseBody(req, res, 400, problem);
+            return;
+          }
+          attachments.push({ name: file.originalname.slice(-255), buffer: file.buffer });
+        }
+      } else if (req.body?.attachments !== undefined
+        && (!Array.isArray(req.body.attachments) || req.body.attachments.length > 0)) {
+        refuseBody(req, res, 400, "پیوست‌ها را همراه فایل پیام ارسال کنید.");
+        return;
       }
-      const attachmentUrls = [...new Set(rawAttachments as string[])];
       const question = typeof req.body?.question === "string" ? req.body.question.trim() : "";
       if (!question || question.length > 8000) { res.status(400).json({ success: false, error: "پیام باید بین ۱ تا ۸۰۰۰ نویسه باشد." }); return; }
       const db = getDb();
@@ -104,9 +147,9 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
       if (!lock.count) { conflict(res); return; }
       release = () => db.assistantConversation.updateMany({ where: {...where, lockId}, data: {lockId: null, lockUntil: null} });
       const history = [...turns.filter(t => !t.failed).map(t => ({role: t.role, content: t.content.slice(0,8000)})), {role: "user" as const, content: question}].slice(-20);
-      const answer = await askAssistant(history, user, turns.at(-1)?.reportId, attachmentUrls);
+      const answer = await askAssistant(history, user, turns.at(-1)?.reportId, attachments);
       const fresh = await findAuthUser(user.id);
-      if (!fresh || fresh.sessionEpoch !== user.sessionEpoch || accessShape(fresh) !== accessShape(user) || !hasPermission(fresh,"assistant")) {
+      if (!sameAuthenticatedAccess(user, fresh)) {
         res.status(403).json({success:false,error:"دسترسی تغییر کرده است؛ پاسخ نمایش داده نمی‌شود."}); return;
       }
       const savedQuestion = question + (answer.attachments?.length ? "\nپیوست‌ها: " + answer.attachments.map(f => f.name).join("، ") : "");
@@ -117,6 +160,9 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
       release = undefined;
       res.json({success:true, ...answer, conversation:{id:row.id,title,updatedAt:new Date()}});
     } catch(err) { sendError(res, err, "POST assistant conversation message"); }
-    finally { if (release) await release().catch(err => console.error("assistant history unlock failed", err)); }
+    finally {
+      releaseAttachmentSlot?.();
+      if (release) await release().catch(err => console.error("assistant history unlock failed", err));
+    }
   });
 }

@@ -14,6 +14,7 @@ import { askAdvisor } from "../services/assistant/advisor";
 import { draftWorkflowRule } from "../services/assistant/workflowDraft";
 import { durationReportPage } from "../services/assistant/durationReports";
 import { registerConversationRoutes } from "./assistantConversations";
+import { authenticatedAccessCurrent } from "../services/userService";
 
 /**
  * The AI workspace.
@@ -41,6 +42,11 @@ export function canUseAssistant(user: AuthUser | null | undefined): boolean {
 }
 
 export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): void {
+  const stillAuthorized = async (user: AuthUser, res: express.Response) => {
+    if (await authenticatedAccessCurrent(user)) return true;
+    res.status(403).json({ success: false, error: "اعتبار نشست یا دسترسی کاربر تغییر کرده است." });
+    return false;
+  };
   const requireAssistant = async (req: express.Request, res: express.Response) => {
     const user = await deps.requireAuth(req, res);
     if (!user) return null;
@@ -103,7 +109,8 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
       }
 
       const reportId = typeof body.reportId === 'string' && /^[a-f0-9-]{36}$/i.test(body.reportId) ? body.reportId : undefined;
-      res.json({ success: true, ...(await askAssistant(history, user, reportId)) });
+      const answer = await askAssistant(history, user, reportId);
+      if (await stillAuthorized(user, res)) res.json({ success: true, ...answer });
     } catch (err) {
       sendError(res, err, "POST /api/assistant/chat");
     }
@@ -120,6 +127,7 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
         Number.isSafeInteger(page) && page > 0 ? page : 1,
       );
       res.setHeader('Cache-Control', 'private, no-store');
+      if (!await stillAuthorized(user, res)) return;
       if ('error' in result) {
         res.status(result.status).json({ success: false, error: result.error });
         return;
@@ -163,7 +171,8 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
         .filter((url) => url.startsWith("/uploads/"))
         .slice(0, 10);
 
-      res.json({ success: true, ...(await askAdvisor(history, attachments, user)) });
+      const answer = await askAdvisor(history, attachments, user);
+      if (await stillAuthorized(user, res)) res.json({ success: true, ...answer });
     } catch (err) {
       sendError(res, err, "POST /api/assistant/product-advisor");
     }
@@ -183,7 +192,8 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
     if (!user) return;
     try {
       const body = (req.body ?? {}) as { description?: unknown };
-      res.json({ success: true, ...(await draftWorkflowRule(String(body.description ?? ""), user)) });
+      const answer = await draftWorkflowRule(String(body.description ?? ""), user);
+      if (await stillAuthorized(user, res)) res.json({ success: true, ...answer });
     } catch (err) {
       sendError(res, err, "POST /api/assistant/workflow-draft");
     }
@@ -283,7 +293,8 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
     const user = await requireSettings(req, res);
     if (!user) return;
     try {
-      res.json({ success: true, ...(await testAssistant(user)) });
+      const result = await testAssistant(user);
+      if (await stillAuthorized(user, res)) res.json({ success: true, ...result });
     } catch (err) {
       sendError(res, err, "POST /api/assistant/test");
     }

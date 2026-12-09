@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { getDb } from "../../db";
 import { AuthUser, canSeeCosts, checkKeyAccess, hasPermission } from "../../auth";
 import { logAction } from "../auditService";
+import { authenticatedAccessCurrent } from "../userService";
 import { formatMoney } from "../../../numUtils";
 import {
   ASSISTANT_ACTIONS, ActionSummaryLine, AssistantActionMeta, AssistantProposal,
@@ -692,6 +693,7 @@ export async function confirmProposal(
   // Re-checked: a permission may have been withdrawn since the proposal.
   const denied = checkKeyAccess(ctx.user, action.permissionKey, "write");
   if (denied) return { error: denied };
+  if (!await authenticatedAccessCurrent(ctx.user)) return { error: "اعتبار نشست یا دسترسی کاربر تغییر کرده است." };
 
   const claimed = await db.assistantAction.updateMany({
     where: { id, status: "pending" },

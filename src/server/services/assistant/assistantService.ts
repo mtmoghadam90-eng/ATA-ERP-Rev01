@@ -8,7 +8,7 @@ import {
 } from "../../../utils/assistant";
 import { AssistantProposal } from "../../../utils/assistantActions";
 import { ChatMessage, type ChatContentPart, type ChatToolDefinition, chat } from "./provider";
-import { readAttachments } from "./attachments";
+import { readWorkspaceAttachments, type AssistantInputFile } from "./attachments";
 import { AssistantTool, assistantTools, durationAdjustment, durationTool, managementMetricsTool, projectLossReasonsTool, toolDefinitions } from "./tools";
 import { assistantActionsFor, prepareProposal, mayUseAssistantActions } from "./actions";
 import type { AssistantDurationReport } from "../../../utils/assistantReports";
@@ -173,11 +173,11 @@ export async function askAssistant(
   history: AssistantTurn[],
   user: AuthUser,
   priorReportId?: string,
-  attachmentUrls: string[] = [],
+  attachmentsInput: readonly AssistantInputFile[] = [],
 ): Promise<AssistantAnswer> {
   const config = await loadAssistantConfig();
   const last = history.at(-1);
-  if (attachmentUrls.length === 0 && config.enabled && priorReportId && last?.role === 'user' && isDurationListFollowUp(last.content)) {
+  if (attachmentsInput.length === 0 && config.enabled && priorReportId && last?.role === 'user' && isDurationListFollowUp(last.content)) {
     const report = await reopenDurationReport(priorReportId, user);
     return 'error' in report ? { ok: false, error: report.error } : { ok: true, reports: [report] };
   }
@@ -186,10 +186,10 @@ export async function askAssistant(
   const unavailable = assistantUnavailableReason(config, !!apiKey);
   if (unavailable) return { ok: false, error: unavailable };
 
-  if (attachmentUrls.length) {
+  if (attachmentsInput.length) {
     // Phase 1: a file request is explicitly read-only. Reuse the same provider,
     // settings and file parser, but do not offer ERP write or lookup tools.
-    const files = await readAttachments(attachmentUrls, user);
+    const files = await readWorkspaceAttachments(attachmentsInput);
     const attachments = files.map(f => ({ name: f.name, read: !!(f.text || f.imageDataUrl), problem: f.problem }));
     const notes = attachments.filter(f => !f.read).map(f => `- ${f.name}: ${f.problem || 'محتوا خوانده نشد.'}`).join("\n");
     if (!attachments.some(f => f.read)) return {ok:false,error:"هیچ‌یک از فایل‌ها قابل خواندن نبودند.\n"+notes,attachments};
@@ -202,7 +202,7 @@ export async function askAssistant(
       }
     }
     const result = await chat({
-      usageContext: {userId:user.id, actor: user,feature:'chat'},
+      usageContext: { actor: user, feature: 'chat' },
       baseUrl:config.baseUrl,apiKey:apiKey!,model:config.model,
       temperature:config.temperature,maxTokens:config.maxTokens,timeoutSeconds:config.timeoutSeconds,
       messages:[
@@ -290,7 +290,7 @@ export async function runAssistantTurn(input: {
   for (let round = 0; round < config.maxToolCalls; round++) {
     const offered = scoped ? tools.filter((tool) => enabledReadTools.has(tool.definition.name)) : tools;
     const result = await callModel({
-      usageContext: { userId: user.id, actor: user, feature: 'chat' },
+      usageContext: { actor: user, feature: 'chat' },
       baseUrl: config.baseUrl,
       apiKey,
       model: config.model,
@@ -502,7 +502,7 @@ export async function runAssistantTurn(input: {
 }
 
 /** Proves the credentials work, without touching any of the tools. */
-export async function testAssistant(user?: AuthUser): Promise<{ ok: boolean; error?: string; reply?: string }> {
+export async function testAssistant(user: AuthUser): Promise<{ ok: boolean; error?: string; reply?: string }> {
   const config = await loadAssistantConfig();
   const apiKey = await loadApiKey();
   if (!apiKey) return { ok: false, error: "کلید API ثبت نشده است." };
@@ -511,7 +511,7 @@ export async function testAssistant(user?: AuthUser): Promise<{ ok: boolean; err
   }
 
   const result = await chat({
-    ...(user ? { usageContext: { userId: user.id, actor: user, feature: 'connection-test' as const } } : {}),
+    usageContext: { actor: user, feature: 'connection-test' },
     baseUrl: config.baseUrl,
     apiKey,
     model: config.model,

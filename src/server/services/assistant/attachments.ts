@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import * as XLSX from "xlsx";
+import sharp from "sharp";
 import { accessibleUpload } from "../uploadAccess";
 import type { AuthUser } from "../../auth";
 import { MAX_ASSISTANT_ATTACHMENT_BYTES } from "../../../utils/assistantAttachments";
@@ -15,9 +16,8 @@ import { MAX_ASSISTANT_ATTACHMENT_BYTES } from "../../../utils/assistantAttachme
  * than one that was never attached: the answer looks considered and is missing
  * half the question.
  *
- * Files are read through `resolveUploadPath`, the only thing that maps a
- * `/uploads/...` URL back to a path, so a request cannot ask for a file outside
- * the uploads directory.
+ * The proforma advisor reads existing files through the ERP's access checks.
+ * Files attached to workspace messages are read from the request in memory.
  */
 
 /** Per file, so one enormous datasheet cannot become the whole prompt. */
@@ -35,6 +35,11 @@ export interface ReadableAttachment {
   imageDataUrl?: string;
   /** Why nothing could be read, in Persian, for the user to act on. */
   problem?: string;
+}
+
+export interface AssistantInputFile {
+  name: string;
+  buffer: Buffer;
 }
 
 const IMAGE_TYPES: Record<string, string> = {
@@ -107,8 +112,12 @@ async function readOne(url: string, budget: number, user: AuthUser): Promise<Rea
     return { name, problem: "این فایل خوانده نشد." };
   }
 
-  const ext = path.extname(filePath).toLowerCase();
+  return readBufferedAttachment({ name, buffer }, path.extname(filePath).toLowerCase(), budget);
+}
 
+async function readBufferedAttachment(
+  { name, buffer }: AssistantInputFile, ext: string, budget: number,
+): Promise<ReadableAttachment> {
   if (IMAGE_TYPES[ext]) {
     if (buffer.byteLength > MAX_IMAGE_BYTES) {
       return { name, problem: "این تصویر برای ارسال بزرگ است." };
@@ -149,16 +158,38 @@ async function readOne(url: string, budget: number, user: AuthUser): Promise<Rea
   };
 }
 
-/** Reads every attachment, within one shared budget. */
-export async function readAttachments(urls: string[], user: AuthUser): Promise<ReadableAttachment[]> {
+async function readWithTextBudget<T>(
+  files: readonly T[], readFile: (file: T, budget: number) => Promise<ReadableAttachment>,
+): Promise<ReadableAttachment[]> {
   const out: ReadableAttachment[] = [];
   let budget = MAX_CHARS_TOTAL;
 
-  for (const url of urls.slice(0, 10)) {
+  for (const file of files) {
     if (budget <= 0) { out.push({ name: 'فایل پیوست', problem: 'سقف متن قابل پردازش تکمیل شد.' }); continue; }
-    const read = await readOne(url, budget, user);
+    const read = await readFile(file, budget);
     if (read.text) budget -= read.text.length;
     out.push(read);
   }
   return out;
+}
+
+export function readAttachments(urls: string[], user: AuthUser): Promise<ReadableAttachment[]> {
+  return readWithTextBudget(urls.slice(0, 10), (url, budget) => readOne(url, budget, user));
+}
+
+export function readWorkspaceAttachments(files: readonly AssistantInputFile[]): Promise<ReadableAttachment[]> {
+  return readWithTextBudget(files, async (file, budget) => {
+    const ext = path.extname(file.name).toLowerCase();
+    if (!IMAGE_TYPES[ext]) return readBufferedAttachment(file, ext, budget);
+    try {
+      // Match the existing ERP upload's resolution limit before encoding for vision.
+      const pipeline = sharp(file.buffer, { limitInputPixels: 50_000_000 })
+        .rotate().resize({ width: 1200, height: 1200, fit: "inside", withoutEnlargement: true });
+      const png = ext === ".png";
+      const image = await (png ? pipeline.png({ compressionLevel: 8 }) : pipeline.jpeg({ quality: 80 })).toBuffer();
+      return readBufferedAttachment({ name: file.name, buffer: image }, png ? ".png" : ".jpg", budget);
+    } catch {
+      return { name: file.name, problem: "این تصویر قابل خواندن نیست." };
+    }
+  });
 }

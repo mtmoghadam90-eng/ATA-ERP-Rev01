@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Bot, Check, ChevronDown, Loader2, Paperclip, Send, Sparkles, Trash2, X } from 'lucide-react';
 import { ApiError } from '../api/client';
-import { uploadFile } from '../imageUtils';
 import { MAX_ASSISTANT_ATTACHMENTS, assistantAttachmentProblem } from '../utils/assistantAttachments';
 import { dataChanged } from '../api/liveData';
 import { AssistantAnswer, AssistantProposal, AssistantStep, ConversationSummary, assistantApi } from '../api/assistant';
@@ -184,9 +183,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
       if (workspace) {
         const id = conversationId ?? (await assistantApi.createConversation()).conversation.id;
         setConversationId(id);
-        const urls: string[] = [];
-        for (const file of files) urls.push(await uploadFile(file, 'assistant-attachments'));
-        const result = await assistantApi.sendConversation(id, question, urls);
+        const result = await assistantApi.sendConversation(id, question, files);
         answer = result;
         setFiles([]); setFileError('');
         setHistoryRefresh(n => n + 1);

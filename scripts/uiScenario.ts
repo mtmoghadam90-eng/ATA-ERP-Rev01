@@ -989,14 +989,17 @@ head("Assistant: rich formatting and a follow-up that opens the same ERP report"
 head("AI workspace: server-owned conversations");
 {
   const realFetch = g.fetch;
-  const posts: {path:string; body: Record<string, unknown>}[] = [];
+  const posts: {path:string; body: Record<string, unknown>; multipart?: FormData}[] = [];
   const old = { id: 'old-chat', title: 'گفتگوی آزمایشی قبلی', updatedAt: new Date().toISOString() };
   const fresh = { id: 'new-chat', title: 'گفتگوی جدید', updatedAt: new Date().toISOString() };
   g.fetch = async (input: string, init?: RequestInit) => {
     const url = new URL(input, 'http://localhost');
     const method = init?.method ?? 'GET';
     let response: object = {};
-    if (method === 'POST') posts.push({path:url.pathname,body:JSON.parse(String(init?.body || '{}'))});
+    if (method === 'POST') {
+      if (init?.body instanceof FormData) posts.push({path:url.pathname,body:{},multipart:init.body});
+      else posts.push({path:url.pathname,body:JSON.parse(String(init?.body || '{}'))});
+    }
     if (url.pathname === '/api/assistant/status') response = {allowed:true,enabled:true,configured:true};
     else if (url.pathname === '/api/assistant/conversations' && method === 'GET') response = {rows:[old],total:1};
     else if (url.pathname === '/api/assistant/conversations' && method === 'POST') response = {conversation:fresh};
@@ -1030,6 +1033,14 @@ head("AI workspace: server-owned conversations");
     await click('بپرس');
     ok('a new workspace chat is created once',posts.filter(p=>p.path==='/api/assistant/conversations').length===1);
     ok('the question is sent to the newly created conversation',posts.some(p=>p.path.endsWith('/new-chat/messages')&&p.body.question==='گفتگوی مستقل'));
+    const picker = host.querySelector('input[type=file]');
+    if (picker) act(() => handlers(picker).onChange?.({ currentTarget: { files: [new File(['test content'], 'report.txt')], value: '' } }));
+    await click('بپرس');
+    const attached = posts.find(p => p.path.endsWith('/new-chat/messages') && p.multipart);
+    ok('the workspace sends a file with its message without a separate persistent upload',
+      (attached?.multipart?.get('attachments') as File | null)?.name === 'report.txt'
+      && typeof attached.multipart.get('question') === 'string'
+      && !posts.some(p => p.path === '/api/upload'));
   } finally {act(()=>root.unmount());host.remove();g.fetch=realFetch;}
 }
 

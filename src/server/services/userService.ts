@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { getDb } from "../db";
 import { ListQuery, ListResult, buildResult, paginationArgs, searchClause } from "../listing";
-import { AuthUser, hasPermission } from "../auth";
+import { AuthUser, hasPermission, sameAuthenticatedAccess } from "../auth";
 import { toJsonColumn, toNullableString } from "../childSync";
 import { normalizeAssistantBudget } from "../../utils/assistantBudget";
 import { normalizeLimit, workLimitRefusalReason } from "../../utils/workLimits";
@@ -289,8 +289,8 @@ export async function updateUser(
   const existing = await db.user.findUnique({
     where,
     select: {
-      id: true, isSystemAdmin: true, isActive: true,
-      permissions: true, sessionEpoch: true,
+      id: true, isSystemAdmin: true, isActive: true, role: true,
+      permissions: true,
       minActiveTasks: true, maxActiveTasks: true,
     },
   });
@@ -330,17 +330,18 @@ export async function updateUser(
   const revoking =
     ("permissions" in input && !samePermissions(data.permissions, existing.permissions))
     || ("isActive" in data && data.isActive !== existing.isActive)
-    || ("isSystemAdmin" in data && data.isSystemAdmin !== existing.isSystemAdmin);
+    || ("isSystemAdmin" in data && data.isSystemAdmin !== existing.isSystemAdmin)
+    || ("role" in data && data.role !== existing.role);
 
-  const epoch = (existing.sessionEpoch ?? 0) + 1;
-  if (revoking) data.sessionEpoch = epoch;
+  if (revoking) data.sessionEpoch = { increment: 1 };
 
   const updated = await db.user.update({
     where,
     data: data as Prisma.UserUncheckedUpdateInput,
-    select: SAFE_SELECT,
+    select: { ...SAFE_SELECT, sessionEpoch: true },
   });
-  return { user: updated, ...(revoking ? { epoch } : {}) };
+  const { sessionEpoch, ...profile } = updated;
+  return { user: profile, ...(revoking ? { epoch: sessionEpoch } : {}) };
 }
 
 /**
@@ -517,6 +518,10 @@ export async function findAuthUser(
    */
   const { isActive: _isActive, passwordHash: _hash, permissions: _storedPermissions, position, ...columns } = user;
   return { ...columns, position: position ?? undefined, permissions };
+}
+
+export async function authenticatedAccessCurrent(actor: AuthUser): Promise<boolean> {
+  return sameAuthenticatedAccess(actor, await findAuthUser(actor.id));
 }
 
 export async function authenticateUser(

@@ -257,6 +257,16 @@ export interface AuthUser {
   sessionEpoch?: number;
 }
 
+/** Recheck the identity and access snapshot recorded when a request began. */
+export function sameAuthenticatedAccess(actor: AuthUser, current: AuthUser | null): boolean {
+  if (!current || actor.id !== current.id || actor.sessionEpoch === undefined
+    || actor.sessionEpoch !== current.sessionEpoch || Boolean(actor.isSystemAdmin) !== Boolean(current.isSystemAdmin)
+    || actor.role !== current.role) return false;
+  const permissions = Object.entries(actor.permissions ?? {});
+  return permissions.length === Object.keys(current.permissions ?? {}).length
+    && permissions.every(([key, value]) => current.permissions?.[key] === value);
+}
+
 /** True when the user holds a module permission. Admins pass everything. */
 export function hasPermission(user: AuthUser | null | undefined, permission: string | null): boolean {
   if (!user) return false;
