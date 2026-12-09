@@ -38,6 +38,7 @@ export interface AssistantAnswer {
   proposals?: AssistantProposal[];
   reports?: AssistantDurationReport[];
   usage?: { promptTokens: number; completionTokens: number };
+  attachments?: {name:string;read:boolean;problem?:string}[];
 }
 
 export interface AssistantConfigResponse {
@@ -112,7 +113,41 @@ export interface WorkflowDraftAnswer {
   } | null;
 }
 
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  updatedAt: string;
+}
+
+export interface SavedAssistantTurn {
+  role: "user" | "assistant";
+  content: string;
+  failed?: boolean;
+  usage?: { promptTokens: number; completionTokens: number };
+}
+
 export const assistantApi = {
+  conversations: (search = "", page = 1) =>
+    api.get<{ rows: ConversationSummary[]; total: number }>("/api/assistant/conversations", { search, page }),
+  createConversation: () =>
+    api.post<{ conversation: ConversationSummary }>("/api/assistant/conversations", {}),
+  conversation: (id: string) =>
+    api.get<{ conversation: ConversationSummary; turns: SavedAssistantTurn[] }>(`/api/assistant/conversations/${encodeURIComponent(id)}`),
+  sendConversation: (id: string, question: string, attachments: File[] = []) => {
+    let body: FormData | { question: string } = { question };
+    if (attachments.length) {
+      const form = new FormData();
+      form.append("question", question);
+      for (const file of attachments) form.append("attachments", file);
+      body = form;
+    }
+    return api.post<AssistantAnswer & { conversation: ConversationSummary }>(
+      `/api/assistant/conversations/${encodeURIComponent(id)}/messages`, body,
+    );
+  },
+  deleteConversation: (id: string) =>
+    api.delete<{ deleted: boolean }>(`/api/assistant/conversations/${encodeURIComponent(id)}`),
+
   status: () => api.get<AssistantStatus>("/api/assistant/status"),
 
   ask: (messages: { role: "user" | "assistant"; content: string }[], reportId?: string) =>

@@ -137,6 +137,7 @@ export const KEY_PERMISSION: Record<string, string | null> = {
    */
   erp_meetings: "meetings",
   erp_messaging: "messaging",
+  erp_assistant: "assistant",
   // «اثربخشی تبلیغات» — a strict flag (`STRICT_MODULES`): absent denies.
   erp_ad_campaigns: "adEffectiveness",
   // «معرف‌ها و پورسانت» — strict too: profit and commission per referrer.
@@ -254,6 +255,16 @@ export interface AuthUser {
   isSystemAdmin?: boolean;
   permissions?: Record<string, boolean>;
   sessionEpoch?: number;
+}
+
+/** Recheck the identity and access snapshot recorded when a request began. */
+export function sameAuthenticatedAccess(actor: AuthUser, current: AuthUser | null): boolean {
+  if (!current || actor.id !== current.id || actor.sessionEpoch === undefined
+    || actor.sessionEpoch !== current.sessionEpoch || Boolean(actor.isSystemAdmin) !== Boolean(current.isSystemAdmin)
+    || actor.role !== current.role) return false;
+  const permissions = Object.entries(actor.permissions ?? {});
+  return permissions.length === Object.keys(current.permissions ?? {}).length
+    && permissions.every(([key, value]) => current.permissions?.[key] === value);
 }
 
 /** True when the user holds a module permission. Admins pass everything. */

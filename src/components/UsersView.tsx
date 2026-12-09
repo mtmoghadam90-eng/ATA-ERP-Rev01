@@ -8,6 +8,7 @@ import Avatar from './Avatar';
 import { uploadFile } from '../imageUtils';
 import { ApiError } from '../api/client';
 import { rowToUser, userToWriteInput, usersApi } from '../api/users';
+import UserAssistantUsagePanel from './UserAssistantUsagePanel';
 import { useUserList } from '../api/useUserList';
 import { invalidateUserDirectory } from '../api/useUserDirectory';
 import { 
@@ -87,6 +88,8 @@ export default function UsersView({ settings, currentUser }: UsersViewProps) {
    */
   const [minActiveTasks, setMinActiveTasks] = useState(0);
   const [maxActiveTasks, setMaxActiveTasks] = useState(0);
+  const [assistantDailyBudgetRial,setAssistantDailyBudgetRial] = useState(0);
+  const [assistantMonthlyBudgetRial,setAssistantMonthlyBudgetRial] = useState(0);
   const [showPassword, setShowPassword] = useState(false);
   const [signatureImage, setSignatureImage] = useState('');
   /*
@@ -155,6 +158,7 @@ export default function UsersView({ settings, currentUser }: UsersViewProps) {
     setPhoneExtension('');
     setMinActiveTasks(0);
     setMaxActiveTasks(0);
+    setAssistantDailyBudgetRial(0); setAssistantMonthlyBudgetRial(0);
     setSignatureImage('');
     setGender('');
     setAvatarUrl('');
@@ -222,6 +226,17 @@ export default function UsersView({ settings, currentUser }: UsersViewProps) {
     </div>
   );
 
+  const assistantBudgetFields = (
+    <div className="space-y-2 border-t border-slate-100 pt-4">
+                <h3 className="text-sm font-bold text-slate-700">سقف مصرف هوش مصنوعی (ریال)</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <label className="text-xs">۲۴ ساعت گذشته<NumberField value={assistantDailyBudgetRial} onChange={setAssistantDailyBudgetRial} onClear={()=>setAssistantDailyBudgetRial(0)} grouped min={0} max={2147483647} integer className="w-full border rounded-lg p-2" /></label>
+                  <label className="text-xs">۳۰ روز گذشته<NumberField value={assistantMonthlyBudgetRial} onChange={setAssistantMonthlyBudgetRial} onClear={()=>setAssistantMonthlyBudgetRial(0)} grouped min={0} max={2147483647} integer className="w-full border rounded-lg p-2" /></label>
+                </div>
+                <p className="text-[11px] text-slate-500">صفر یعنی بدون سقف. کنترل بر اساس تعرفه تنظیم‌شده و برآورد محافظه‌کارانه قبل از فراخوانی است، نه صورتحساب قطعی ارائه‌دهنده. با سقف فعال و تعرفه نامعتبر، درخواست جدید رد می‌شود.</p>
+              </div>
+  );
+
   const phoneExtensionField = (
     <label className="space-y-1.5 md:col-span-2 block text-xs font-semibold text-slate-500">
       <span>داخلی تلفن شرکت</span>
@@ -264,6 +279,7 @@ export default function UsersView({ settings, currentUser }: UsersViewProps) {
           phoneExtension,
           minActiveTasks,
           maxActiveTasks,
+          assistantDailyBudgetRial, assistantMonthlyBudgetRial,
         }),
         password,
       });
@@ -289,6 +305,7 @@ export default function UsersView({ settings, currentUser }: UsersViewProps) {
     setPhoneExtension(user.phoneExtension || '');
     setMinActiveTasks(user.minActiveTasks ?? 0);
     setMaxActiveTasks(user.maxActiveTasks ?? 0);
+    setAssistantDailyBudgetRial(user.assistantDailyBudgetRial ?? 0); setAssistantMonthlyBudgetRial(user.assistantMonthlyBudgetRial ?? 0);
     setSignatureImage(user.signatureImage || '');
     setGender(user.gender || '');
     setAvatarUrl(user.avatarUrl || '');
@@ -337,6 +354,7 @@ export default function UsersView({ settings, currentUser }: UsersViewProps) {
         phoneExtension,
         minActiveTasks,
         maxActiveTasks,
+          assistantDailyBudgetRial, assistantMonthlyBudgetRial,
       }));
 
       // The password is its own call, and only when one was typed. Setting it
@@ -880,6 +898,7 @@ export default function UsersView({ settings, currentUser }: UsersViewProps) {
                 </div>
               </div>
 
+              {assistantBudgetFields}
               <div className="flex justify-end gap-2 pt-4 border-t border-slate-100 shrink-0">
                 <button
                   type="button"
@@ -1208,6 +1227,8 @@ export default function UsersView({ settings, currentUser }: UsersViewProps) {
                 </div>
               </div>
 
+              {assistantBudgetFields}
+              <UserAssistantUsagePanel key={selectedUser.id} userId={selectedUser.id} />
               <div className="flex justify-end gap-2 pt-4 border-t border-slate-100 shrink-0">
                 <button
                   type="button"

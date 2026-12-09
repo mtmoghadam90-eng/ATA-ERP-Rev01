@@ -916,6 +916,8 @@ export interface ERPSettings {
     timeoutSeconds?: number;
     /** Whether it may propose actions that change data. Nothing is written unconfirmed. */
     allowActions?: boolean;
+    /** Explicit tariff for the named model and provider, in rial per million tokens. */
+    tariff?: import('./utils/assistantBudget').AssistantTariff | null;
     /**
      * The business adviser's thresholds, in days. Absent keys take the defaults
      * in `DEFAULT_ADVISOR_THRESHOLDS`; `resolveAdvisorThresholds` bounds them.
@@ -1309,6 +1311,8 @@ export interface User {
    */
   minActiveTasks?: number | null;
   maxActiveTasks?: number | null;
+  assistantDailyBudgetRial?: number | null;
+  assistantMonthlyBudgetRial?: number | null;
   permissions: {
     dashboard: boolean;
     customers: boolean;
@@ -1362,6 +1366,7 @@ export interface User {
      * A system administrator always has it.
      */
     assistant?: boolean;
+    assistantActions?: boolean;
     /**
      * Not a screen — the only flag here that is not.
      *

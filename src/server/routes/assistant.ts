@@ -7,15 +7,17 @@ import {
 } from "../services/assistant/assistantService";
 import { assistantTools } from "../services/assistant/tools";
 import {
-  actionCatalogue, cancelProposal, confirmProposal,
+  actionCatalogue, cancelProposal, confirmProposal, mayUseAssistantActions,
 } from "../services/assistant/actions";
 import { getTodayShamsi } from "../../dateUtils";
 import { askAdvisor } from "../services/assistant/advisor";
 import { draftWorkflowRule } from "../services/assistant/workflowDraft";
 import { durationReportPage } from "../services/assistant/durationReports";
+import { registerConversationRoutes } from "./assistantConversations";
+import { authenticatedAccessCurrent } from "../services/userService";
 
 /**
- * The dashboard assistant.
+ * The AI workspace.
  *
  * Two permission levels. Asking it something needs `assistant`, which is its
  * own flag precisely so it can be withheld from somebody who has the dashboard
@@ -36,12 +38,15 @@ import { durationReportPage } from "../services/assistant/durationReports";
  * before it existed. A system administrator always has it.
  */
 export function canUseAssistant(user: AuthUser | null | undefined): boolean {
-  if (!user) return false;
-  if (user.isSystemAdmin) return true;
-  return (user.permissions as Record<string, unknown> | undefined)?.assistant === true;
+  return hasPermission(user, "assistant");
 }
 
 export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): void {
+  const stillAuthorized = async (user: AuthUser, res: express.Response) => {
+    if (await authenticatedAccessCurrent(user)) return true;
+    res.status(403).json({ success: false, error: "اعتبار نشست یا دسترسی کاربر تغییر کرده است." });
+    return false;
+  };
   const requireAssistant = async (req: express.Request, res: express.Response) => {
     const user = await deps.requireAuth(req, res);
     if (!user) return null;
@@ -73,12 +78,14 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
         allowed: canUseAssistant(user),
         enabled: config.enabled,
         configured: !!(await loadApiKey()),
-        actionsAllowed: config.allowActions,
+        actionsAllowed: config.allowActions && mayUseAssistantActions(user),
       });
     } catch (err) {
       sendError(res, err, "GET /api/assistant/status");
     }
   });
+
+  registerConversationRoutes(app, requireAssistant);
 
   app.post("/api/assistant/chat", async (req, res) => {
     const user = await requireAssistant(req, res);
@@ -102,7 +109,8 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
       }
 
       const reportId = typeof body.reportId === 'string' && /^[a-f0-9-]{36}$/i.test(body.reportId) ? body.reportId : undefined;
-      res.json({ success: true, ...(await askAssistant(history, user, reportId)) });
+      const answer = await askAssistant(history, user, reportId);
+      if (await stillAuthorized(user, res)) res.json({ success: true, ...answer });
     } catch (err) {
       sendError(res, err, "POST /api/assistant/chat");
     }
@@ -119,6 +127,7 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
         Number.isSafeInteger(page) && page > 0 ? page : 1,
       );
       res.setHeader('Cache-Control', 'private, no-store');
+      if (!await stillAuthorized(user, res)) return;
       if ('error' in result) {
         res.status(result.status).json({ success: false, error: result.error });
         return;
@@ -162,7 +171,8 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
         .filter((url) => url.startsWith("/uploads/"))
         .slice(0, 10);
 
-      res.json({ success: true, ...(await askAdvisor(history, attachments, user)) });
+      const answer = await askAdvisor(history, attachments, user);
+      if (await stillAuthorized(user, res)) res.json({ success: true, ...answer });
     } catch (err) {
       sendError(res, err, "POST /api/assistant/product-advisor");
     }
@@ -182,7 +192,8 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
     if (!user) return;
     try {
       const body = (req.body ?? {}) as { description?: unknown };
-      res.json({ success: true, ...(await draftWorkflowRule(String(body.description ?? ""), user)) });
+      const answer = await draftWorkflowRule(String(body.description ?? ""), user);
+      if (await stillAuthorized(user, res)) res.json({ success: true, ...answer });
     } catch (err) {
       sendError(res, err, "POST /api/assistant/workflow-draft");
     }
@@ -282,7 +293,8 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
     const user = await requireSettings(req, res);
     if (!user) return;
     try {
-      res.json({ success: true, ...(await testAssistant()) });
+      const result = await testAssistant(user);
+      if (await stillAuthorized(user, res)) res.json({ success: true, ...result });
     } catch (err) {
       sendError(res, err, "POST /api/assistant/test");
     }

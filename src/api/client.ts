@@ -82,13 +82,14 @@ interface RequestOptions {
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = "GET", body, query, signal, announce = true } = options;
+  const multipart = typeof FormData !== "undefined" && body instanceof FormData;
 
   const response = await fetch(`${path}${buildQuery(query)}`, {
     method,
     // The session is an httpOnly cookie on the same origin.
     credentials: "same-origin",
-    headers: body ? { "Content-Type": "application/json; charset=utf-8" } : undefined,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: body && !multipart ? { "Content-Type": "application/json; charset=utf-8" } : undefined,
+    body: multipart ? body : body === undefined ? undefined : JSON.stringify(body),
     signal,
   });
 

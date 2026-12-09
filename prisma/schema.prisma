@@ -102,6 +102,8 @@ model User {
   /// the rule and reads 0 the same as null for the same reason.
   minActiveTasks Int?
   maxActiveTasks Int?
+  assistantDailyBudgetRial Int?
+  assistantMonthlyBudgetRial Int?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -2443,6 +2445,42 @@ model Campaign {
 /// Its own table rather than a field on the settings document, which is loaded
 /// whole by every browser: a key there would be handed to every signed-in user.
 /// One row, keyed by a fixed id, because there is one assistant.
+/// Private chat history. A changed session epoch seals old data from a
+/// user whose permissions may have been reduced. The model never accepts
+/// client-supplied assistant messages for a stored conversation.
+model AssistantUsage {
+  id               String   @id @default(uuid()) @db.NVarChar(36)
+  userId           String   @db.NVarChar(36)
+  feature          String   @db.NVarChar(40)
+  model            String   @db.NVarChar(300)
+  promptTokens     Int?
+  completionTokens Int?
+  estimatedCostRial Float?
+  reservedCostRial Float?
+  pending Boolean @default(false)
+  ok               Boolean
+  createdAt        DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@map("assistant_usage")
+}
+
+model AssistantConversation {
+  id           String   @id @default(uuid()) @db.NVarChar(36)
+  userId       String   @db.NVarChar(36)
+  accessEpoch  Int
+  title        String   @db.NVarChar(200)
+  turns        String   @db.NVarChar(Max)
+  revision     Int      @default(0)
+  lockId       String?  @db.NVarChar(36)
+  lockUntil    DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([userId, accessEpoch, updatedAt])
+  @@map("assistant_conversations")
+}
+
 model AssistantCredentials {
   id        String   @id @db.NVarChar(36)
   apiKey    String?  @db.NVarChar(500)

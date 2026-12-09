@@ -33,6 +33,7 @@ import { addressForView, readUrlRequest } from './utils/appLinks';
 // one bundle carried the whole ERP (4 MB) on every sign-in, for a person who
 // usually opens two screens. The dashboard, the sidebar and the login screen
 // stay in the entry chunk because every session draws them.
+const AssistantWorkspaceView = lazyView(() => import('./components/AssistantPanel'));
 const MessagingView = lazyView(() => import('./components/MessagingView'));
 const AdEffectivenessView = lazyView(() => import('./components/AdEffectivenessView'));
 const ReferrerCommissionsView = lazyView(() => import('./components/ReferrerCommissionsView'));
@@ -507,6 +508,8 @@ export default function App() {
             settings={store.settings}
           />
         );
+      case 'assistant':
+        return <AssistantWorkspaceView key={store.currentUser?.id} workspace canOpenProjects={screenPermitted(store.currentUser, 'projects')} />;
       case 'customers':
         return (
           // Reads its own data from the API: the eight collections this used to

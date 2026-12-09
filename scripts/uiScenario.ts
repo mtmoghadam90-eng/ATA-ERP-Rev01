@@ -986,6 +986,64 @@ head("Assistant: rich formatting and a follow-up that opens the same ERP report"
  * `type="number"` that eats the decimal point, so it needs a render and one
  * keystroke at a time.
  */
+head("AI workspace: server-owned conversations");
+{
+  const realFetch = g.fetch;
+  const posts: {path:string; body: Record<string, unknown>; multipart?: FormData}[] = [];
+  const old = { id: 'old-chat', title: 'گفتگوی آزمایشی قبلی', updatedAt: new Date().toISOString() };
+  const fresh = { id: 'new-chat', title: 'گفتگوی جدید', updatedAt: new Date().toISOString() };
+  g.fetch = async (input: string, init?: RequestInit) => {
+    const url = new URL(input, 'http://localhost');
+    const method = init?.method ?? 'GET';
+    let response: object = {};
+    if (method === 'POST') {
+      if (init?.body instanceof FormData) posts.push({path:url.pathname,body:{},multipart:init.body});
+      else posts.push({path:url.pathname,body:JSON.parse(String(init?.body || '{}'))});
+    }
+    if (url.pathname === '/api/assistant/status') response = {allowed:true,enabled:true,configured:true};
+    else if (url.pathname === '/api/assistant/conversations' && method === 'GET') response = {rows:[old],total:1};
+    else if (url.pathname === '/api/assistant/conversations' && method === 'POST') response = {conversation:fresh};
+    else if (url.pathname === '/api/assistant/conversations/old-chat') response = {conversation:old,turns:[{role:'user',content:'متن سوال قبلی'},{role:'assistant',content:'پاسخ ذخیره شده'}]};
+    else if (url.pathname.endsWith('/messages')) response = {ok:true,reply:'پاسخ جدید',conversation:fresh};
+    return {ok:true,status:200,json:async()=>({success:true,...response})};
+  };
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const settle = async () => {for(let i=0;i<8;i++) await act(async()=>{await Promise.resolve();});};
+  const click = async (label:string) => {
+    const button=[...host.querySelectorAll('button')].find(item=>item.textContent?.trim()===label);
+    await act(async()=>button?.click()); await settle();
+  };
+  try {
+    await act(async()=>root.render(React.createElement(AssistantPanel,{workspace:true})));
+    await settle();
+    ok('workspace lists previously stored conversations',host.textContent!.includes(old.title));
+    ok('workspace shows the file picker',!!host.querySelector('input[type=file]'));
+    await click(old.title);
+    ok('workspace restores the private server history',host.textContent!.includes('پاسخ ذخیره شده'));
+    const box=host.querySelector('textarea');
+    if(box) act(()=>handlers(box).onChange?.({target:{value:'سوال بعدی'}}));
+    await click('بپرس');
+    const sent=posts.find(p=>p.path.endsWith('/old-chat/messages'));
+    ok('workspace sends only a new question, not editable historical assistant turns',sent?.body.question==='سوال بعدی' && !('messages' in (sent?.body ?? {})));
+    await click('+ گفتگوی جدید');
+    ok('new conversation clears the view without deleting old history',!host.textContent!.includes('پاسخ ذخیره شده'));
+    const next=host.querySelector('textarea');
+    if(next) act(()=>handlers(next).onChange?.({target:{value:'گفتگوی مستقل'}}));
+    await click('بپرس');
+    ok('a new workspace chat is created once',posts.filter(p=>p.path==='/api/assistant/conversations').length===1);
+    ok('the question is sent to the newly created conversation',posts.some(p=>p.path.endsWith('/new-chat/messages')&&p.body.question==='گفتگوی مستقل'));
+    const picker = host.querySelector('input[type=file]');
+    if (picker) act(() => handlers(picker).onChange?.({ currentTarget: { files: [new File(['test content'], 'report.txt')], value: '' } }));
+    await click('بپرس');
+    const attached = posts.find(p => p.path.endsWith('/new-chat/messages') && p.multipart);
+    ok('the workspace sends a file with its message without a separate persistent upload',
+      (attached?.multipart?.get('attachments') as File | null)?.name === 'report.txt'
+      && typeof attached.multipart.get('question') === 'string'
+      && !posts.some(p => p.path === '/api/upload'));
+  } finally {act(()=>root.unmount());host.remove();g.fetch=realFetch;}
+}
+
 head("Number field: a decimal can be typed one keystroke at a time");
 
 {

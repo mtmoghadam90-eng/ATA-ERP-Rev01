@@ -2,8 +2,9 @@ import { Prisma } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { getDb } from "../db";
 import { ListQuery, ListResult, buildResult, paginationArgs, searchClause } from "../listing";
-import { AuthUser, hasPermission } from "../auth";
+import { AuthUser, hasPermission, sameAuthenticatedAccess } from "../auth";
 import { toJsonColumn, toNullableString } from "../childSync";
+import { normalizeAssistantBudget } from "../../utils/assistantBudget";
 import { normalizeLimit, workLimitRefusalReason } from "../../utils/workLimits";
 import { toLatinDigits } from "../../utils/numberInput";
 import { effectivePermissions } from "../../utils/permissions";
@@ -40,6 +41,7 @@ const SAFE_SELECT = {
   // How much work this person may hold in «در حال انجام» at once. Null in both
   // is «no limit», which is every account written before the columns existed.
   minActiveTasks: true, maxActiveTasks: true,
+  assistantDailyBudgetRial: true, assistantMonthlyBudgetRial: true,
   createdAt: true, updatedAt: true,
 } satisfies Prisma.UserSelect;
 
@@ -137,6 +139,8 @@ export interface UserInput {
   /** «حداقل / حداکثر کار همزمان». Null or 0 means no limit — see `workLimits`. */
   minActiveTasks?: number | null;
   maxActiveTasks?: number | null;
+  assistantDailyBudgetRial?: number | null;
+  assistantMonthlyBudgetRial?: number | null;
 }
 
 function scalarData(input: UserInput): Record<string, unknown> {
@@ -175,6 +179,9 @@ function scalarData(input: UserInput): Record<string, unknown> {
    */
   if ("minActiveTasks" in input) set("minActiveTasks", normalizeLimit(input.minActiveTasks));
   if ("maxActiveTasks" in input) set("maxActiveTasks", normalizeLimit(input.maxActiveTasks));
+  for (const key of ["assistantDailyBudgetRial", "assistantMonthlyBudgetRial"] as const) {
+    if (key in input) set(key, normalizeAssistantBudget(input[key]));
+  }
 
   return out;
 }
@@ -282,8 +289,8 @@ export async function updateUser(
   const existing = await db.user.findUnique({
     where,
     select: {
-      id: true, isSystemAdmin: true, isActive: true,
-      permissions: true, sessionEpoch: true,
+      id: true, isSystemAdmin: true, isActive: true, role: true,
+      permissions: true,
       minActiveTasks: true, maxActiveTasks: true,
     },
   });
@@ -323,17 +330,18 @@ export async function updateUser(
   const revoking =
     ("permissions" in input && !samePermissions(data.permissions, existing.permissions))
     || ("isActive" in data && data.isActive !== existing.isActive)
-    || ("isSystemAdmin" in data && data.isSystemAdmin !== existing.isSystemAdmin);
+    || ("isSystemAdmin" in data && data.isSystemAdmin !== existing.isSystemAdmin)
+    || ("role" in data && data.role !== existing.role);
 
-  const epoch = (existing.sessionEpoch ?? 0) + 1;
-  if (revoking) data.sessionEpoch = epoch;
+  if (revoking) data.sessionEpoch = { increment: 1 };
 
   const updated = await db.user.update({
     where,
     data: data as Prisma.UserUncheckedUpdateInput,
-    select: SAFE_SELECT,
+    select: { ...SAFE_SELECT, sessionEpoch: true },
   });
-  return { user: updated, ...(revoking ? { epoch } : {}) };
+  const { sessionEpoch, ...profile } = updated;
+  return { user: profile, ...(revoking ? { epoch: sessionEpoch } : {}) };
 }
 
 /**
@@ -510,6 +518,10 @@ export async function findAuthUser(
    */
   const { isActive: _isActive, passwordHash: _hash, permissions: _storedPermissions, position, ...columns } = user;
   return { ...columns, position: position ?? undefined, permissions };
+}
+
+export async function authenticatedAccessCurrent(actor: AuthUser): Promise<boolean> {
+  return sameAuthenticatedAccess(actor, await findAuthUser(actor.id));
 }
 
 export async function authenticateUser(

@@ -85,6 +85,7 @@ export async function draftWorkflowRule(
   ];
 
   const result = await chat({
+    usageContext: { actor: user, feature: 'workflow-draft' },
     baseUrl: config.baseUrl,
     apiKey,
     model: config.model,

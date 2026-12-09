@@ -118,6 +118,11 @@ export const APP_MODULES = [
     description: "ارسال پیامک، پیام بله و ایمیل به مشتریان، دستی یا خودکار",
   },
   {
+    id: "assistant",
+    name: "فضای کار هوشمند",
+    description: "گفتگو با هوش مصنوعی، تحلیل اطلاعات و انجام اقدامات مجاز سازمانی",
+  },
+  {
     id: "users",
     name: "مدیریت کاربران",
     description: "تعریف پرسنل، نقش‌ها و تنظیمات دسترسی به هر ماژول",
@@ -129,7 +134,7 @@ export const APP_MODULES = [
   },
 ] as const satisfies readonly AppModule[];
 
-const NOT_ASSIGNABLE = new Set(["dashboard", "users", "settings"]);
+const NOT_ASSIGNABLE = new Set(["dashboard", "assistant", "users", "settings"]);
 
 /** The same modules offered in the assignee and message template pickers. */
 export const RESPONSIBLE_MODULES = APP_MODULES.filter((module) => !NOT_ASSIGNABLE.has(module.id));
