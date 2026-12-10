@@ -34,7 +34,8 @@ function readTurns(value: string): SavedTurn[] {
 // The last attachment batch is the active document source for this private
 // conversation. Keep bounded extracted text only, never raw files or images.
 function activeDocumentIndex(turns: SavedTurn[]): number {
-  return turns.findLastIndex(t => t.role === "user" && Array.isArray(t.documentContext) && t.documentContext.length > 0);
+  for (let i=turns.length-1;i>=0;i--) if (turns[i].role === "user" && turns[i].documentContext?.length) return i;
+  return -1;
 }
 function activeDocuments(turns: SavedTurn[]): ReadableAttachment[] | undefined {
   return turns[activeDocumentIndex(turns)]?.documentContext;
@@ -173,7 +174,7 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
       // extracted source, even after reloading the browser or a failed answer.
       const currentFiles = attachments.length ? await readWorkspaceAttachments(attachments) : activeDocuments(turns);
       const storedFiles = attachments.length && currentFiles ? persistDocuments(currentFiles) : undefined;
-      const answer = await askAssistant(history, user, currentFiles ? undefined : turns.at(-1)?.reportId, [], currentFiles);
+      const answer = await askAssistant(history, user, currentFiles ? undefined : turns.at(-1)?.reportId, attachments, currentFiles);
       const fresh = await findAuthUser(user.id);
       if (!sameAuthenticatedAccess(user, fresh)) {
         res.status(403).json({success:false,error:"دسترسی تغییر کرده است؛ پاسخ نمایش داده نمی‌شود."}); return;

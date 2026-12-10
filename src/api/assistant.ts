@@ -44,6 +44,7 @@ export interface AssistantAnswer {
 export interface AssistantConfigResponse {
   config: {
     enabled: boolean;
+    workspaceApiMode?: 'chat-completions' | 'responses';
     baseUrl: string;
     model: string;
     systemPrompt: string;
