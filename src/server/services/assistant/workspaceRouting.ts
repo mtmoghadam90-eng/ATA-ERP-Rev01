@@ -11,8 +11,14 @@ export interface PlannedRead {
   arguments: Record<string, unknown>;
 }
 
+export interface SourceReview {
+  reason: "empty_lookup" | "unsupported" | "no_evidence";
+  steps: { tool: string; ok: boolean }[];
+  previousReads?: PlannedRead[];
+}
+
 export async function routeWorkspaceQuestion(
-  request: Omit<ChatRequest, "messages">, history: AssistantTurn[], documents: string[], hasNewUpload: boolean, catalogue: ChatToolDefinition[], todayJalali: string,
+  request: Omit<ChatRequest, "messages">, history: AssistantTurn[], documents: string[], hasNewUpload: boolean, catalogue: ChatToolDefinition[], todayJalali: string, review?: SourceReview,
 ) {
   const result = await chat({
     ...request,
@@ -32,10 +38,13 @@ export async function routeWorkspaceQuestion(
         + "برای پیدا کردن شناسه ابتدا ابزار جستجوی همان موجودیت و سپس ابزار جزئیات را پیشنهاد کن. شناسه یا بازهٔ نگفته را حدس نزن. "
         + "فقط معیارهایی را در arguments بفرست که از سؤال روشن‌اند یا از مقدار پیش‌فرض مستند ابزار به دست می‌آیند. آرگومان‌هایی که از نتیجهٔ ابزار قبلی باید گرفته شوند را خالی بگذار. "
         + "اگر باید یک ابزار را برای چند گروه اجرا کنی، پارامترهای مشترک را مشخص کن و مقادیر متفاوت را به مرحلهٔ اجرا بسپار. "
-        + "گزارش نزدیک، رکورد تصادفی یا پیش‌فرض نامربوط را جایگزین نکن. اگر هیچ ابزار دقیقی نمی‌شناسی، reads را خالی بگذار." },
+        + "گزارش نزدیک، رکورد تصادفی یا پیش‌فرض نامربوط را جایگزین نکن. اگر هیچ ابزار دقیقی نمی‌شناسی، reads را خالی بگذار."
+        + (review ? " بازبینی منبع پس از تلاش قبلی است. جستجوی نامِ یک رکورد با فیلتر رابطهٔ آن فرق دارد. "
+          + "خالی بودن جستجوی متنی اثبات نمی‌کند سند مرتبط یا وضعیت خواسته‌شده وجود ندارد. تعریف ابزارها را دوباره بررسی کن و در صورت وجود مسیر دقیق، تغییرش بده؛ فیلترهای صریح کاربر را حذف نکن." : "") },
+
       { role: "user", content: JSON.stringify({
         documents, hasNewUpload, todayJalali,
-        erpReadTools: catalogue,
+        erpReadTools: catalogue, review,
         recent: history.slice(-9, -1).map(({ role, content, source }) => ({ role, content: content.slice(0, 1000), source })),
         question: history.at(-1)?.content,
       }) },
@@ -71,7 +80,8 @@ export async function routeWorkspaceQuestion(
           for (const read of reads) {
             const definition = catalogue.find(tool => tool.name === read?.tool);
             if (!definition || planned.has(definition.name) || typeof read.arguments !== "string" || read.arguments.length > 2000) continue;
-            const args = JSON.parse(read.arguments);
+            let args: unknown;
+            try { args = JSON.parse(read.arguments); } catch { continue; }
             if (!args || typeof args !== "object" || Array.isArray(args)) continue;
             const validArgs = Object.fromEntries(Object.entries(args).filter(([key, value]) => {
               const partial = { ...definition, parameters: { ...definition.parameters, required: [] } };

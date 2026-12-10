@@ -29,6 +29,7 @@ import { businessHealthCheck, customerOpportunities, processBottlenecks } from "
 import { projectLossReport } from "../projectLossReport";
 import { MANAGEMENT_METRICS, managementMetrics } from "./managementMetrics";
 import { DURATION_MEASURES, processDurations, type DurationMeasure, type DurationQuery } from "./processDurations";
+import { readRelatedRecords, relatedRecordsDefinition } from "./relatedRecords";
 import { purchaseRemittanceReport } from "./purchaseReports";
 import { saveDurationReport } from "./durationReports";
 import { dateToJalali, jalaliToDate, normalizeJalali } from "../../dates";
@@ -223,6 +224,7 @@ export function assistantTools(): AssistantTool[] {
     managementMetricsTool,
     projectLossReasonsTool,
     purchaseRemittanceTool,
+    { definition: relatedRecordsDefinition, run: (args, ctx) => readRelatedRecords(args, ctx.user) },
     {
       definition: {
         name: "dashboard_summary",

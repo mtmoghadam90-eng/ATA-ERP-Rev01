@@ -1,7 +1,7 @@
 import { getDb } from "../../db";
 import { AuthUser, canSeeCosts } from "../../auth";
 import { loadSettings } from "../../settings";
-import { routeWorkspaceQuestion, type PlannedRead, type WorkspaceSource } from "./workspaceRouting";
+import { routeWorkspaceQuestion, type PlannedRead, type SourceReview, type WorkspaceSource } from "./workspaceRouting";
 export type { WorkspaceSource } from "./workspaceRouting";
 import { getTodayShamsi } from "../../../dateUtils";
 import {
@@ -18,7 +18,7 @@ import { isDurationListFollowUp, reopenDurationReport } from "./durationReports"
 import { clarifyQuestionTool, initialReadTools, requestedReadTools, requestDataTool } from "./toolScope";
 import {
   formatActivityTime, formatDemand, formatFollowUpSummary, formatLossReasons,
-  formatMetricReport, formatRecordPage, formatRemittance, reportArgsError,
+  formatMetricReport, formatRecordPage, formatRelatedRecords, formatRemittance, reportArgsError,
 } from "./managementAnswers";
 import type { DemandReport } from "../demandService";
 import type { MetricReport } from "./managementMetrics";
@@ -106,6 +106,7 @@ export interface AssistantAnswer {
   reports?: AssistantDurationReport[];
   usage?: { promptTokens: number; completionTokens: number };
   attachments?: { name: string; read: boolean; problem?: string }[];
+  evidenceGap?: SourceReview["reason"];
 }
 
 /** A tool result, trimmed to something a context window can hold. */
@@ -130,6 +131,7 @@ const reportFormatters: Record<string, (value: unknown, args: Record<string, unk
   [managementMetricsTool.definition.name]: (value, args) => formatMetricReport(value as MetricReport, args),
   [projectLossReasonsTool.definition.name]: (value) => formatLossReasons(value as Parameters<typeof formatLossReasons>[0]),
   [purchaseRemittanceTool.definition.name]: (value) => formatRemittance(value as Parameters<typeof formatRemittance>[0]),
+  related_erp_records: (value) => formatRelatedRecords(value as Parameters<typeof formatRelatedRecords>[0]),
   product_demand: (value, args) => formatDemand(value as DemandReport, args),
   activity_stats: (value) => formatActivityTime(value as Parameters<typeof formatActivityTime>[0]),
   follow_up_summary: (value) => formatFollowUpSummary(value as Parameters<typeof formatFollowUpSummary>[0]),
@@ -304,12 +306,33 @@ export async function answerWorkspaceQuestion({
   }
 
   const settings = await loadSettings() as { companyInfo?: { name?: string } } | undefined;
-  const answer = await runAssistantTurn({
+  const turn = {
     history, user, priorReportId, config, apiKey: apiKey!, companyName: settings?.companyInfo?.name,
-    documentParts, plannedReads: routing?.reads, mixed: source === "erp_document" || source === "erp_general",
-  }, availableTools);
+    documentParts, mixed: source === "erp_document" || source === "erp_general",
+  };
+  let answer = await runAssistantTurn({ ...turn, plannedReads: routing?.reads }, availableTools);
+  if (workspace && answer.evidenceGap && !answer.proposals?.length) {
+    const previous = answer;
+    const review = await routeWorkspaceQuestion(
+      providerRequest, history, names, !!attachmentsInput.length, toolDefinitions(availableTools), getTodayShamsi(),
+      { reason: answer.evidenceGap, previousReads: routing?.reads,
+        steps: (answer.steps ?? []).slice(-12).map(({tool, ok}) => ({ tool, ok })) },
+    );
+    const differentPlan = !("error" in review) && review.source === source && review.reads.length
+      && JSON.stringify(review.reads) !== JSON.stringify(routing?.reads);
+    const retried = differentPlan ? await runAssistantTurn({ ...turn, plannedReads: review.reads }, availableTools) : null;
+    if (retried?.ok && !retried.evidenceGap) answer = retried;
+    const usage = [previous.usage, "error" in review ? undefined : review.usage, retried?.usage];
+    answer = { ...answer, steps: [...(previous.steps ?? []), ...(retried?.steps ?? [])],
+      usage: {
+        promptTokens: usage.reduce((sum, entry) => sum + (entry?.promptTokens ?? 0), 0),
+        completionTokens: usage.reduce((sum, entry) => sum + (entry?.completionTokens ?? 0), 0),
+      },
+    };
+  }
+  const { evidenceGap: _internalGap, ...publicAnswer } = answer;
   const reply = [answer.reply, documentNotice].filter(Boolean).join("\n\n");
-  return finish({ ...answer, ...(reply ? { reply } : {}), attachments: attachmentStatus }, answer.ok ? documentContext : undefined);
+  return finish({ ...publicAnswer, ...(reply ? { reply } : {}), attachments: attachmentStatus }, answer.ok ? documentContext : undefined);
 }
 
 export async function runAssistantTurn(input: {
@@ -383,6 +406,8 @@ export async function runAssistantTurn(input: {
   let reportErrors: string[] = [];
   let purpose: string | undefined;
   let recordPage: string | null = null;
+  let emptyLookup = false;
+  let unsupported = false;
   let hasRecordEvidence = false;
   let hasAdviceEvidence = false;
   let retriedWithoutEvidence = false;
@@ -424,14 +449,16 @@ export async function runAssistantTurn(input: {
       )));
       if (!grounded) {
         if (!hasPendingReads() && recordPage && !reportErrors.length && purpose !== "business_advice") {
-          return { ok: true, reply: recordPage, steps, usage: { promptTokens, completionTokens } };
+          return { ok: true, reply: recordPage, steps, evidenceGap: emptyLookup ? "empty_lookup" : undefined, usage: { promptTokens, completionTokens } };
         }
         if (!retriedWithoutEvidence && round + 1 < config.maxToolCalls) {
           retriedWithoutEvidence = true;
           messages.push({ role: "system", content: "هنوز دادهٔ قابل استناد برای جواب فراهم نشده است. ابزار گزارش یا خواندن رکورد مربوط را اجرا کن، یا clarify_erp_question را صدا بزن." });
           continue;
         }
-        return { ok: true, reply: reportErrors.join("\n\n") || noEvidenceReply, steps };
+        return { ok: true, reply: reportErrors.join("\n\n") || noEvidenceReply, steps,
+          evidenceGap: reportErrors.length ? undefined : unsupported ? "unsupported" : "no_evidence",
+          usage: { promptTokens, completionTokens } };
       }
       return {
         ok: true,
@@ -523,9 +550,11 @@ export async function runAssistantTurn(input: {
           ? reportArgsError(clarify ? clarifyQuestionTool : reopen ? previousDurationTool : tool!.definition, parsed) : null;
         if (invalid) value = { error: invalid };
         else if (clarify && !(plan && parsed.reason === "unsupported")) {
+          unsupported = parsed.reason === "unsupported";
           followUpQuestion = clarification(parsed);
           value = { clarification: true };
         } else if (clarify) {
+          unsupported = true;
           value = { error: "این شاخص در ابزار گزارشِ ارائه‌شده پشتیبانی می‌شود. از همان ابزار استفاده کن." };
         } else if (requestData) {
           const names = requestedReadTools(parsed.domains);
@@ -566,11 +595,14 @@ export async function runAssistantTurn(input: {
         if (ok) completedReads.add(call.name);
         if (ok && tool && !management) {
           const page = formatRecordPage(call.name, value);
-          if (page) recordPage = page;
+          if (page) {
+            recordPage = page;
+            emptyLookup = !!value && typeof value === "object" && "total" in value && value.total === 0;
+          }
           else hasRecordEvidence = true;
           hasAdviceEvidence ||= adviceReads.has(call.name);
         }
-        steps.push({ tool: call.name, arguments: call.arguments, ok });
+        steps.push({ tool: call.name, arguments: criteria ? JSON.stringify(parsed) : call.arguments, ok });
         messages.push({
           role: "tool",
           tool_call_id: call.id,
@@ -599,6 +631,7 @@ export async function runAssistantTurn(input: {
     if ((!mixed && !hasPendingReads() && (verifiedAnswers.length || reports.length)) || followUpQuestion) {
       return {
         ok: true, reports, proposals, steps,
+        evidenceGap: unsupported && !verifiedAnswers.length && !reports.length ? "unsupported" : undefined,
         reply: [...verifiedAnswers, ...(verifiedAnswers.length || reports.length ? roundReportErrors : reportErrors), followUpQuestion]
           .filter(Boolean).join("\n\n") || undefined,
         usage: { promptTokens, completionTokens },
@@ -611,12 +644,15 @@ export async function runAssistantTurn(input: {
     reply: [...verifiedAnswers, ...reportErrors, ...(hasPendingReads() ? ["بخشی از داده‌های لازم برای پاسخ از ERP دریافت نشد."] : [])].join("\n\n") || undefined,
   };
   if (reportErrors.length) return { ok: true, reply: reportErrors.join("\n\n"), steps, proposals };
-  if (!hasPendingReads() && recordPage) return { ok: true, reply: recordPage, steps, proposals };
+  if (!hasPendingReads() && recordPage) return { ok: true, reply: recordPage, steps, proposals,
+    evidenceGap: emptyLookup ? "empty_lookup" : undefined, usage: { promptTokens, completionTokens } };
   return {
     ok: false,
     error: `پاسخ در ${config.maxToolCalls} مرحله جمع نشد. سوال را کوچک‌تر بپرسید یا سقف مراحل را در تنظیمات بالا ببرید.`,
     steps,
     proposals,
+    evidenceGap: unsupported ? "unsupported" : undefined,
+    usage: { promptTokens, completionTokens },
   };
 }
 

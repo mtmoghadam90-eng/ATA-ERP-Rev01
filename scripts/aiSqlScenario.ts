@@ -19,6 +19,7 @@ import { reserveAssistantUsage, settleAssistantUsage, assistantUsageSummary } fr
 import { estimatedReservation } from "../src/utils/assistantBudget";
 import { checkSchema } from "../src/server/schemaCheck";
 import { chat, type ChatRequest } from "../src/server/services/assistant/provider";
+import { readRelatedRecords } from "../src/server/services/assistant/relatedRecords";
 import { samplePdf } from "../src/server/services/assistant/workspaceReadiness";
 import { UPLOADS_DIR } from "../src/server/uploadsDir";
 
@@ -32,14 +33,23 @@ let calls = 0;
 let modelStatus = 200;
 let lastModelBody: { messages: {content: unknown}[]; tools?: unknown } | null = null;
 function mockSource(input: string) {
-  const { question, documents, erpReadTools } = JSON.parse(input) as {
-    question: string; documents: string[]; erpReadTools: { name: string }[];
+  const { question, documents, erpReadTools, review } = JSON.parse(input) as {
+    question: string; documents: string[]; erpReadTools: { name: string }[]; review?: {reason: string};
   };
   const read = (tool: string, args: object) => {
     assert.ok(erpReadTools.some(definition => definition.name === tool));
     return { tool, arguments: JSON.stringify(args) };
   };
   if (question.includes("general-history-marker")) return { source: "general", reads: [] };
+  if (question.includes("استعلام برنده")) return {
+    source: "erp", reads: review?.reason === "unsupported"
+      ? [read("related_erp_records", { dataset: "supplier_inquiry", groupBy: "supplier", state: "won" })] : [],
+  };
+  if (question.includes("خدمات پس از فروش")) return {
+    source: "erp", reads: review?.reason === "empty_lookup"
+      ? [read("related_erp_records", { dataset: "after_sales", groupBy: "project" })]
+      : [read("search_projects", { search: "عبارت مصنوعی که در نام پروژه نیست" })],
+  };
   if (question.includes("سند و ERP")) return {
     source: "erp_document", reads: [read("process_durations", { measure: "purchase_to_goods_ready" })],
   };
@@ -93,6 +103,18 @@ model.post("/v1/responses",(req,res)=>{
   const prompt = JSON.stringify(input.at(-1));
   const continuation = input.filter((item: {type: string}) => item.type === "function_call_output");
   const lastQuestion = JSON.stringify(input.filter((item: {role?: string}) => item.role === "user").at(-1));
+  if (lastQuestion.includes("استعلام برنده") || lastQuestion.includes("خدمات پس از فروش")) {
+    const allowed = req.body.tools?.map((item: {name: string}) => item.name) ?? [];
+    if (lastQuestion.includes("استعلام برنده")) {
+      if (allowed.includes("related_erp_records") && !allowed.includes("request_erp_data")) {
+        return output([tool("related_erp_records", {})]);
+      }
+      return output([tool("clarify_erp_question", { reason: "unsupported" })]);
+    }
+    if (allowed.includes("related_erp_records")) return output([tool("related_erp_records", {})]);
+    if (continuation.length) return output([message("نتیجه‌ای پیدا نشد")]);
+    return output([tool("search_projects", {})]);
+  }
   if (lastQuestion.includes("دو گزارش مستقل")) {
     return output(continuation.length
       ? [tool("project_loss_reasons", {})]
@@ -277,6 +299,45 @@ try{
   assert.match(twoReports.data.reports[0].measured, /از حمل تا ترخیص/);
   assert.match(twoReports.data.reply, /پروژه.*باخته/);
   assert.deepEqual(twoReports.data.steps.map(({tool}: {tool: string}) => tool), ["process_durations", "project_loss_reasons"]);
+  const testCustomer = await db.customer.create({ data: { companyName: "مشتری تست روابط", customerType: "حقوقی" } });
+  const testDate = new Date(Date.UTC(2026, 10, 23));
+  const projectFixture = (code: string, ownerUserId: string) => db.project.create({
+    data: { code, name: `پروژه ${code}`, ownerUserId, customerId: testCustomer.id, status: "جدید", creationDate: testDate },
+  });
+  const owned = await projectFixture("CI-RELATED-1", u.id);
+  const other = await projectFixture("CI-RELATED-2", v.id);
+  const unused = await projectFixture("CI-NO-SERVICE", u.id);
+  await db.afterSalesService.createMany({ data: [
+    { projectId: owned.id, itemName: "بازدید الف", status: "در حال بررسی", requestDate: testDate },
+    { projectId: owned.id, itemName: "بازدید ب", status: "تکمیل شده", requestDate: testDate },
+    { projectId: other.id, itemName: "بازدید پ", status: "تحویل داده شده", requestDate: testDate },
+  ] });
+  const suppliers = await Promise.all(["تأمین‌کننده الف", "تأمین‌کننده ب"].map(name => db.supplier.create({ data: { name } })));
+  await db.supplierInquiry.createMany({ data: [
+    { supplierId: suppliers[0].id, projectId: owned.id, isWinner: true, creationDate: testDate, winnerDate: testDate },
+    { supplierId: suppliers[0].id, projectId: other.id, isWinner: true, creationDate: testDate, winnerDate: testDate },
+    { supplierId: suppliers[1].id, projectId: unused.id, isWinner: true, creationDate: testDate, winnerDate: testDate },
+    { supplierId: suppliers[1].id, projectId: owned.id, creationDate: testDate },
+  ] });
+
+  const wins = await request(u.id, `/conversations/${pilot}/messages`, "POST", { question: "کدام تأمین‌کننده بیشترین تعداد استعلام برنده را دارد؟" });
+  assert.match(wins.data.reply, /بیشترین تعداد \*\*۲ استعلام\*\*.*تأمین‌کننده الف/);
+  assert.deepEqual(wins.data.steps.map(({tool}: {tool: string}) => tool), ["clarify_erp_question", "related_erp_records"]);
+  const services = await request(u.id, `/conversations/${pilot}/messages`, "POST", { question: "کدام پروژه ها خدمات پس از فروش داشتن؟" });
+  assert.match(services.data.reply, /CI-RELATED-1/);
+  assert.match(services.data.reply, /CI-RELATED-2/);
+  assert.match(services.data.reply, /۳ پرونده.*۲ پروژه/);
+  assert.ok(!services.data.reply.includes("CI-NO-SERVICE"));
+  assert.deepEqual(services.data.steps.map(({tool}: {tool: string}) => tool), ["search_projects", "related_erp_records"]);
+  const limitedUser = { id: u.id, permissions: { projects: false, packagingDelivery: true, suppliers: false } };
+  const scopedServices = await readRelatedRecords({ dataset: "after_sales", groupBy: "project", state: "closed" }, limitedUser);
+  assert.ok(!("error" in scopedServices));
+  assert.deepEqual(scopedServices.rows.map(row => [row.code, row.count]), [[owned.code, 1]]);
+  const byStatus = await readRelatedRecords({ dataset: "after_sales", groupBy: "status", projectCode: owned.code }, limitedUser);
+  assert.ok(!("error" in byStatus));
+  assert.equal(byStatus.total, 2);
+  assert.equal(byStatus.rows.length, 2);
+  assert.ok("error" in await readRelatedRecords({ dataset: "supplier_inquiry", groupBy: "supplier" }, limitedUser));
   const direct=new FormData();
   const datasheet = samplePdf([
     "Tag: 200-FIT-202",
