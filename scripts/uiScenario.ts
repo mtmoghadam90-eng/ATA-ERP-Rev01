@@ -5571,13 +5571,15 @@ head("«صندوق دریافتی» displays Bale and Kavenegar conversations");
   const gI = globalThis as unknown as { fetch: typeof fetch };
   const realFetchI = gI.fetch;
   const asked: string[] = [];
+  const notices: string[] = [];
+  let smsError: string | null = null;
   gI.fetch = (async (url: string) => {
     asked.push(String(url));
     const body = {
       success: true, total: 3, page: 1, pageSize: 100, totalPages: 1, unread: 2,
       poll: {
         bale: { at: new Date().toISOString(), ok: true, received: 0, error: null, configured: true },
-        sms: { at: new Date().toISOString(), ok: true, received: 1, error: null, configured: true },
+        sms: { at: new Date().toISOString(), ok: !smsError, received: 0, error: smsError, configured: true },
       },
       rows: [
         { id: "m1", channel: "BALE", chatId: "77", senderName: "علی رضایی", senderUsername: null, phone: null, kind: "TEXT", text: "قیمت را بفرستید", fileName: null, customerId: null, customerName: null, receivedAt: new Date().toISOString(), readAt: null, readByName: null },
@@ -5590,7 +5592,7 @@ head("«صندوق دریافتی» displays Bale and Kavenegar conversations");
   const hostI = dom.window.document.body.appendChild(dom.window.document.createElement("div"));
   const rootI = createRoot(hostI);
   await act(async () => {
-    rootI.render(React.createElement(MessagingInbox, { onError: () => {}, onNotice: () => {} }));
+    rootI.render(React.createElement(MessagingInbox, { onError: () => {}, onNotice: (notice: string) => notices.push(notice) }));
   });
   for (let i = 0; i < 10; i++) await act(async () => { await Promise.resolve(); });
   ok("the inbox reads its own endpoint", asked.some((u) => u.includes("/api/messaging/inbox")));
@@ -5611,6 +5613,13 @@ head("«صندوق دریافتی» displays Bale and Kavenegar conversations");
   await act(async () => { (hostI.querySelector('[data-inbox-chat="77"] [data-inbox-reply-send]') as HTMLButtonElement).dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
   for (let i = 0; i < 10; i++) await act(async () => { await Promise.resolve(); });
   ok("sending posts the reply against that conversation's message", asked.some((u) => u.includes("/api/messaging/inbox/m1/reply")), asked.join(" | "));
+  smsError = "کاوه‌نگار دریافت پیامک را نپذیرفت (کد ۴۱۲).";
+  notices.length = 0;
+  const pollButton = [...hostI.querySelectorAll("button")].find((button) => button.textContent?.includes("بررسی پیام‌های جدید"));
+  await act(async () => { pollButton?.click(); });
+  ok("a successful Bale check does not hide a Kavenegar failure behind an empty-result notice",
+    asked.includes("/api/messaging/inbox/poll") && notices.length === 0
+    && hostI.querySelector("[data-inbox-poll]")?.textContent?.includes(smsError) === true);
   act(() => { rootI.unmount(); });
   hostI.remove();
   gI.fetch = realFetchI;

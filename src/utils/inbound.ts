@@ -95,8 +95,10 @@ export function parseKavenegarMessage(entry: unknown, line: string) {
   if (!/^[1-9]\d{0,18}$/.test(idText)) return null;
   const updateId = BigInt(idText);
   if (updateId > 9_223_372_036_854_775_807n) return null;
-  const phone = normalizeSenderLine(str(row.sender));
-  if (!/^\+?\d{1,29}$/.test(phone) || normalizeSenderLine(str(row.receptor)) !== line) return null;
+  const phone = normalizeSenderLine(str(row.sender)).replace(/[()-]/g, "");
+  const receptor = normalizeSenderLine(str(row.receptor));
+  const matchesLine = receptor === line || ["+98", "0098", "98"].some((prefix) => receptor === prefix + line);
+  if (!/^\+?\d{1,29}$/.test(phone) || !matchesLine) return null;
   if (typeof row.message !== "string") return null;
   const time = Number(row.date);
   const date = new Date(time * 1000);

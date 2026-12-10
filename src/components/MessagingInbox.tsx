@@ -48,7 +48,8 @@ export default function MessagingInbox({
       setPoll(report);
       const received = report.bale.received + (report.sms?.received ?? 0);
       if (received) onNotice(`${received.toLocaleString('fa-IR')} پیام جدید دریافت شد.`);
-      else if ([report.bale, report.sms].some((channel) => channel?.configured && channel.ok)) onNotice('پیام جدیدی دریافت نشد.');
+      else if (report.bale.ok && (!report.sms || report.sms.ok)
+        && (report.bale.configured || report.sms?.configured)) onNotice('پیام جدیدی دریافت نشد.');
       await load();
     } catch (err) {
       onError(err, 'بررسی پیام‌های جدید ممکن نشد.');
@@ -104,7 +105,9 @@ export default function MessagingInbox({
       {poll && (
         <div className="flex flex-wrap gap-x-4 gap-y-1" data-inbox-poll>
           <PollStatus label="بله" report={poll.bale} />
-          {poll.sms && <PollStatus label="کاوه‌نگار" report={poll.sms} />}
+          {poll.sms
+            ? <PollStatus label="کاوه‌نگار" report={poll.sms} />
+            : <span className="text-[11px] text-slate-500"><strong>کاوه‌نگار</strong> · درگاه پیامک کاوه‌نگار فعال نیست.</span>}
         </div>
       )}
 

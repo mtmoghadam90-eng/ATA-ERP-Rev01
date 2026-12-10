@@ -331,20 +331,26 @@ async function sendKavenegar(
 }
 
 /** Keep both the API key and the provider's raw response out of inbox errors. */
-export async function kavenegarInboxPage(
-  apiKey: string,
-  params: { line: string; read: boolean; from: number; to: number; page: number },
-): Promise<{ ok: true; entries: unknown[]; hasMore: boolean } | { ok: false; error: string }> {
-  const url = new URL(
-    `${SMS_PROVIDER_SPECS.KAVENEGAR.defaultUrl}/${encodeURIComponent(apiKey)}/sms/inboxpaged.json`,
-  );
-  url.search = new URLSearchParams({
-    linenumber: params.line,
-    isread: params.read ? "1" : "0",
-    startdate: String(params.from),
-    enddate: String(params.to),
-    pagenumber: String(params.page),
-  }).toString();
+export async function readKavenegarInbox(
+  config: SmsConfig,
+  params: { line: string; read: boolean; window?: { from: number; to: number; page: number } },
+): Promise<{ ok: true; entries: unknown[]; hasMore: boolean } | { ok: false; error: string; status?: number }> {
+  const { window } = params;
+  let url: URL;
+  try {
+    url = new URL(kavenegarSendUrl(config.apiUrl, String(config.apiKey ?? "").trim()));
+    if (!/^https?:$/.test(url.protocol) || !/\/send\.json$/i.test(url.pathname)) throw new Error();
+  } catch {
+    return { ok: false, error: "آدرس سرویس کاوه‌نگار برای دریافت پیامک معتبر نیست. آدرس پایه را در تنظیمات درگاه بررسی کنید." };
+  }
+  url.pathname = url.pathname.replace(/send\.json$/i, window ? "inboxpaged.json" : "receive.json");
+  url.searchParams.set("linenumber", params.line);
+  url.searchParams.set("isread", params.read ? "1" : "0");
+  if (window) {
+    url.searchParams.set("startdate", String(window.from));
+    url.searchParams.set("enddate", String(window.to));
+    url.searchParams.set("pagenumber", String(window.page));
+  }
   try {
     const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (response.status === 204) return { ok: true, entries: [], hasMore: false };
@@ -353,29 +359,30 @@ export async function kavenegarInboxPage(
       entries?: unknown;
       metadata?: { currentpage?: unknown; totalpages?: unknown };
     } | null;
-    const status = Number(payload?.return?.status) || response.status;
+    const outcome = Number(payload?.return?.status);
+    const status = outcome >= 400 || response.ok ? outcome || response.status : response.status;
     if (response.ok && status === 204) return { ok: true, entries: [], hasMore: false };
     if (!response.ok || status !== 200) {
       const remedy = status === 412 || status === 427
         ? "شماره خط و مجوز دریافت پیامک آن را در پنل کاوه‌نگار بررسی کنید."
-        : status === 416
+        : status === 416 || status === 429
           ? "آدرس IP سرور را در تنظیمات امنیتی کاوه‌نگار مجاز کنید."
           : status === 426
             ? "این عملیات به سرویس پیشرفته کاوه‌نگار نیاز دارد."
             : KAVENEGAR_REMEDIES[status];
-      return { ok: false, error: [`کاوه‌نگار دریافت پیامک را نپذیرفت (کد ${status}).`, remedy].filter(Boolean).join(" ") };
+      return { ok: false, status, error: [`کاوه‌نگار دریافت پیامک را نپذیرفت (کد ${status}).`, remedy].filter(Boolean).join(" ") };
     }
     const entries = payload?.entries === null ? [] : payload?.entries;
     const currentPage = Number(payload?.metadata?.currentpage);
     const totalPages = Number(payload?.metadata?.totalpages);
-    if (Number(payload?.return?.status) !== 200 || !Array.isArray(entries)
-      || (params.read && entries.length > 0 && Number.isInteger(currentPage) && currentPage !== params.page)) {
+    if (outcome !== 200 || !Array.isArray(entries)
+      || (window && entries.length > 0 && Number.isInteger(currentPage) && currentPage !== window.page)) {
       return { ok: false, error: "پاسخ صندوق دریافتی کاوه‌نگار قابل خواندن نبود." };
     }
     // With unread messages, results move to the read inbox after each request.
-    const hasMore = params.read && Number.isInteger(totalPages)
-      ? params.page < totalPages
-      : entries.length >= 200;
+    const hasMore = window && Number.isInteger(totalPages)
+      ? window.page < totalPages
+      : entries.length >= (window ? 200 : 100);
     return { ok: true, entries, hasMore: entries.length > 0 && hasMore };
   } catch {
     return { ok: false, error: "ارتباط با صندوق دریافتی کاوه‌نگار برقرار نشد." };
