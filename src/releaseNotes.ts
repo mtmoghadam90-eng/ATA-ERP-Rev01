@@ -8,6 +8,14 @@ interface ReleaseNote {
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    id: 13,
+    date: '2026-12-10',
+    changes: [{
+      title: 'پاسخ مستقیم به پیامک در صندوق دریافتی',
+      description: 'در «ارسال پیام ← صندوق دریافتی» می‌توانید به پیامک ورودی پاسخ بدهید. متن پاسخ و وضعیت ارسال در همان گفت‌وگو نمایش داده می‌شود.',
+    }],
+  },
+  {
     id: 12,
     date: '2026-12-10',
     changes: [{

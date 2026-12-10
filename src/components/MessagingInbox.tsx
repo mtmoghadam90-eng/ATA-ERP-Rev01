@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { CheckCheck, Inbox, Link2, Loader2, RefreshCw, Send } from 'lucide-react';
 import { messagingApi, type InboxChannelPoll, type InboxPoll, type InboxReply, type InboxRow } from '../api/messaging';
 import { conversationsOf } from '../utils/inbound';
-import { CHANNELS } from '../utils/messaging';
+import { CHANNELS, smsLength } from '../utils/messaging';
 import { useEntitySearch } from '../api/useEntitySearch';
 import { SearchableSelect } from './SearchableSelect';
 import { formatDateTimeToShamsi } from '../dateUtils';
@@ -174,7 +174,8 @@ export default function MessagingInbox({
                   ))}
                 </div>
 
-                {!isSms && <ReplyBox
+                <ReplyBox
+                  isSms={isSms}
                   onSend={async (text) => {
                     try {
                       await messagingApi.replyInbox(head.id, text);
@@ -186,7 +187,7 @@ export default function MessagingInbox({
                       return false;
                     }
                   }}
-                />}
+                />
               </div>
             );
           })}
@@ -229,9 +230,11 @@ const REPLY_STATUS: Record<string, string> = {
 };
 
 /** The answer box under a conversation. Enter sends; Shift+Enter is a new line. */
-function ReplyBox({ onSend }: { onSend: (text: string) => Promise<boolean> }) {
+function ReplyBox({ isSms, onSend }: { isSms: boolean; onSend: (text: string) => Promise<boolean> }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  const placeholder = isSms ? 'پاسخ از طریق پیامک…' : 'پاسخ از طریق بازوی بله…';
+  const parts = isSms ? smsLength(text.trim()).parts : 0;
   const send = async () => {
     const value = text.trim();
     if (!value || busy) return;
@@ -241,25 +244,29 @@ function ReplyBox({ onSend }: { onSend: (text: string) => Promise<boolean> }) {
     if (ok) setText('');
   };
   return (
-    <div className="flex items-end gap-2 pt-1" data-inbox-reply-box>
-      <textarea
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }}
-        rows={2}
-        dir="auto"
-        placeholder="پاسخ از طریق بازوی بله..."
-        className="flex-1 border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-sky-500"
-      />
-      <button
-        type="button"
-        onClick={() => { void send(); }}
-        disabled={busy || !text.trim()}
-        className="px-3 py-2 rounded-lg bg-sky-600 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
-        data-inbox-reply-send
-      >
-        {busy ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />} ارسال
-      </button>
+    <div className="space-y-1 pt-1" data-inbox-reply-box>
+      <div className="flex items-end gap-2">
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }}
+          rows={2}
+          dir="auto"
+          aria-label={placeholder}
+          placeholder={placeholder}
+          className="min-w-0 flex-1 border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:border-sky-500"
+        />
+        <button
+          type="button"
+          onClick={() => { void send(); }}
+          disabled={busy || !text.trim()}
+          className="px-3 py-2 rounded-lg bg-sky-600 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+          data-inbox-reply-send
+        >
+          {busy ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />} ارسال
+        </button>
+      </div>
+      {parts > 0 && <p className="text-[11px] text-slate-500">{parts.toLocaleString('fa-IR')} پیامک</p>}
     </div>
   );
 }

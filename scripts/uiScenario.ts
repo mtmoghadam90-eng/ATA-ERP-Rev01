@@ -5573,8 +5573,11 @@ head("«صندوق دریافتی» displays Bale and Kavenegar conversations");
   const asked: string[] = [];
   const notices: string[] = [];
   let smsError: string | null = null;
-  gI.fetch = (async (url: string) => {
+  let smsReply: string | null = null;
+  const incomingAt = new Date(Date.now() - 10_000).toISOString();
+  gI.fetch = (async (url: string, init?: RequestInit) => {
     asked.push(String(url));
+    if (url.endsWith("/m3/reply")) smsReply = JSON.parse(String(init?.body)).body;
     const body = {
       success: true, total: 3, page: 1, pageSize: 100, totalPages: 1, unread: 2,
       poll: {
@@ -5584,8 +5587,12 @@ head("«صندوق دریافتی» displays Bale and Kavenegar conversations");
       rows: [
         { id: "m1", channel: "BALE", chatId: "77", senderName: "علی رضایی", senderUsername: null, phone: null, kind: "TEXT", text: "قیمت را بفرستید", fileName: null, customerId: null, customerName: null, receivedAt: new Date().toISOString(), readAt: null, readByName: null },
         { id: "m2", channel: "BALE", chatId: "88", senderName: "مریم", senderUsername: null, phone: null, kind: "DOCUMENT", text: null, fileName: "spec.pdf", customerId: "c1", customerName: "شرکت نمونه", receivedAt: new Date().toISOString(), readAt: new Date().toISOString(), readByName: "محمد" },
-        { id: "m3", channel: "SMS", chatId: "sms:09121234567", senderName: null, senderUsername: null, phone: "09121234567", kind: "TEXT", text: "از وب‌سایت شما آشنا شدم", fileName: null, customerId: null, customerName: null, receivedAt: new Date().toISOString(), readAt: null, readByName: null },
+        { id: "m3", channel: "SMS", chatId: "sms:09121234567", senderName: null, senderUsername: null, phone: "09121234567", kind: "TEXT", text: "از وب‌سایت شما آشنا شدم", fileName: null, customerId: null, customerName: null, receivedAt: incomingAt, readAt: null, readByName: null },
       ],
+      replies: smsReply ? [{
+        id: "sms-reply", chatId: "sms:09121234567", body: smsReply, status: "SENT",
+        lastError: null, createdAt: new Date().toISOString(), sentAt: new Date().toISOString(), createdByName: "کارشناس",
+      }] : [],
     };
     return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };
   }) as never;
@@ -5604,9 +5611,18 @@ head("«صندوق دریافتی» displays Bale and Kavenegar conversations");
     !!second && second.textContent!.includes("شرکت نمونه") && second.textContent!.includes("[فایل: spec.pdf]"));
   ok("each conversation offers to link the chat to a customer", hostI.querySelectorAll("[data-inbox-link]").length === 3);
   const sms = hostI.querySelector('[data-inbox-chat="sms:09121234567"]');
-  ok("an incoming SMS shows its source, sender and body and does not offer a Bale reply",
+  ok("an incoming SMS shows its source, sender and body and offers a text reply",
     !!sms && sms.textContent!.includes("پیامک کاوه‌نگار") && sms.textContent!.includes("09121234567")
-    && sms.textContent!.includes("از وب‌سایت شما آشنا شدم") && !sms.querySelector("[data-inbox-reply-box]"));
+    && sms.textContent!.includes("از وب‌سایت شما آشنا شدم")
+    && sms.querySelector("textarea")?.placeholder.includes("پاسخ از طریق پیامک") === true);
+  const smsBox = sms!.querySelector("textarea")!;
+  const replyBody = "از پاسخ شما متشکریم.";
+  await act(async () => { handlers(smsBox).onChange?.({ target: { value: replyBody } }); });
+  ok("the composing SMS shows how many parts it needs", sms!.textContent!.includes("۱ پیامک"));
+  await act(async () => { sms!.querySelector<HTMLButtonElement>("[data-inbox-reply-send]")!.click(); });
+  const reply = hostI.querySelector('[data-inbox-chat="sms:09121234567"] [data-inbox-reply="sms-reply"]');
+  ok("the SMS reply posts to the incoming message and appears in its own conversation",
+    smsReply === replyBody && !!reply?.textContent?.includes(replyBody) && !!reply?.textContent?.includes("ارسال شد"));
   const box = hostI.querySelector('[data-inbox-chat="77"] [data-inbox-reply-box] textarea') as HTMLTextAreaElement;
   ok("a Bale conversation has a reply box", !!box);
   await act(async () => { handlers(box).onChange?.({ target: { value: "سلام، قیمت امروز ارسال می‌شود" } }); });

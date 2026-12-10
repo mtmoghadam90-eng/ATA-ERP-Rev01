@@ -25752,7 +25752,7 @@ head("Kavenegar inbox requests preserve the incoming message and use the receivi
   }
 }
 
-head("A customer's message is answered from the inbox, through the outbox");
+head("Bale and SMS messages are answered from the inbox through the outbox");
 {
   const { conversationsOf } = await import("../src/utils/inbound");
   const conv = conversationsOf(
@@ -25770,11 +25770,15 @@ head("A customer's message is answered from the inbox, through the outbox");
   eq("...messages and replies interleaved by time, a reply older than the page left out",
     conv[0].entries.map((e) => (e.type === "in" ? e.row.id : e.reply.id)).join(","), "a1,r1,a2,r2");
   const svc = readFileSync("src/server/services/messaging/inboxService.ts", "utf8");
-  ok("the reply goes through queueMessage, by the bot, to the chat it came from",
-    /await queueMessage\(\{\s*channel: CHANNELS\.BALE,\s*baleMode: BALE_MODES\.BOT,\s*recipient: inbound\.chatId,/.test(svc));
-  ok("...is tagged so the conversation finds it", /entityType: INBOX_REPLY_ENTITY,\s*entityId: inbound\.chatId,/.test(svc)
-    && /where: \{ channel: CHANNELS\.BALE, entityType: INBOX_REPLY_ENTITY, entityId: \{ in: chatIds \} \}/.test(svc));
-  ok("...honours the customer's opt-out", /if \(customer\?\.doNotContact\) \{/.test(svc));
+  ok("a reply is queued to the sender's phone or the Bale chat using bot mode",
+    /channel === CHANNELS\.SMS \? normalizeSmsMobile\(inbound\.phone \?\? ""\) : inbound\.chatId/.test(svc)
+    && /await queueMessage\(\{\s*channel,\s*baleMode: channel === CHANNELS\.BALE \? BALE_MODES\.BOT : undefined,\s*recipient,/.test(svc));
+  ok("reply history matches both the channel and conversation", /entityType: INBOX_REPLY_ENTITY,\s*entityId: inbound\.chatId,/.test(svc)
+    && /\[CHANNELS\.BALE, CHANNELS\.SMS\]\.flatMap/.test(svc)
+    && /where: \{ entityType: INBOX_REPLY_ENTITY, OR: threads \}/.test(svc));
+  ok("an SMS sender's opt-out is checked by number even without a linked customer",
+    /contacts\.push\(\{ mobileNormalized: recipient\.slice\(1\) \}\)/.test(svc)
+    && /doNotContact: true, OR: contacts/.test(svc));
   ok("...and is sent now rather than at the next tick", /void processQueue\(\)\.catch/.test(svc));
   ok("there is no second sending path in the inbox", !/tapi\.bale\.ai/.test(svc));
   ok("the reply endpoint exists", /app\.post\("\/api\/messaging\/inbox\/:id\/reply"/.test(readFileSync("src/server/routes/messaging.ts", "utf8")));

@@ -1,10 +1,10 @@
 import { Prisma } from "@prisma/client";
 import { getDb } from "../../db";
 import type { AuthUser } from "../../auth";
-import { BALE_MODES, CHANNELS, SMS_PROVIDERS, normalizeSenderLine, smsProviderOf } from "../../../utils/messaging";
+import { BALE_MODES, CHANNELS, SMS_PROVIDERS, looksLikeMobile, normalizeSenderLine, smsProviderOf } from "../../../utils/messaging";
 import { processQueue, queueMessage } from "./messageService";
 import { inboundSummary, parseBaleUpdate, parseKavenegarMessage, type ParsedInbound } from "../../../utils/inbound";
-import { baleUpdates, readKavenegarInbox, type BaleConfig, type SmsConfig } from "./drivers";
+import { baleUpdates, normalizeMobile as normalizeSmsMobile, readKavenegarInbox, type BaleConfig, type SmsConfig } from "./drivers";
 import { normalizeMobile } from "../customerService";
 import { notifyModuleResponsible } from "../notificationService";
 import { afterCommit } from "../../afterCommit";
@@ -301,7 +301,7 @@ export async function listInbox(
     customerId: r.customerId, customerName: r.customerId ? names.get(r.customerId) ?? null : null,
     receivedAt: r.receivedAt, readAt: r.readAt, readByName: r.readByName,
   }));
-  const replies = await repliesForChats([...new Set(out.filter((r) => r.channel === CHANNELS.BALE).map((r) => r.chatId))]);
+  const replies = await repliesForChats(out);
   return { ...buildResult(out, total, q), unread, replies };
 }
 
@@ -361,32 +361,28 @@ export interface InboxReply {
 /** Marks the entity a reply row carries, so the conversation can find it again. */
 export const INBOX_REPLY_ENTITY = "inboundChat";
 
-/** The replies sent into these chats, oldest first. */
-export async function repliesForChats(chatIds: string[]): Promise<InboxReply[]> {
-  if (chatIds.length === 0) return [];
+/** The most recent replies for the displayed conversations, in reading order. */
+async function repliesForChats(chats: Pick<InboxRow, "channel" | "chatId">[]): Promise<InboxReply[]> {
+  const threads = [CHANNELS.BALE, CHANNELS.SMS].flatMap((channel) => {
+    const ids = [...new Set(chats.filter((row) => row.channel === channel).map((row) => row.chatId))];
+    return ids.length ? [{ channel, entityId: { in: ids } }] : [];
+  });
+  if (!threads.length) return [];
   const rows = await getDb().message.findMany({
-    where: { channel: CHANNELS.BALE, entityType: INBOX_REPLY_ENTITY, entityId: { in: chatIds } },
-    orderBy: { createdAt: "asc" },
+    where: { entityType: INBOX_REPLY_ENTITY, OR: threads },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: 500,
     select: { id: true, entityId: true, body: true, status: true, lastError: true, createdAt: true, sentAt: true, createdByName: true },
   });
-  return rows.map((r) => ({
+  return rows.reverse().map((r) => ({
     id: r.id, chatId: r.entityId ?? "", body: r.body, status: r.status, lastError: r.lastError,
     createdAt: r.createdAt, sentAt: r.sentAt, createdByName: r.createdByName,
   }));
 }
 
 /**
- * Answers a customer in the chat they wrote from.
- *
- * Through the outbox like every other message — `queueMessage` is the one
- * sending path, so the quiet hours, the dry-run switch, the retries and the
- * history all apply — and **by the bot**, addressed by the chat id, whatever
- * mode the Bale channel is set to: Safir writes to a mobile number, while a
- * reply belongs in the conversation the customer opened. The worker is kicked
- * so the answer goes in seconds rather than at the next minute. A customer who
- * asked not to be contacted is refused here as everywhere else, and answering
- * marks that chat's messages read.
+ * Replies use the same outbox rules as other customer messages. Address SMS to
+ * the number that wrote in. Bale replies use the bot and the stored chat ID.
  */
 export async function replyToInbox(
   inboundId: string,
@@ -399,22 +395,30 @@ export async function replyToInbox(
   const db = getDb();
   const inbound = await db.inboundMessage.findUnique({ where: { id: inboundId } });
   if (!inbound) return { ok: false, error: "پیام یافت نشد.", messageId: null };
-  if (inbound.channel !== CHANNELS.BALE) {
-    return { ok: false, error: "ارسال پاسخ به پیامک از این صندوق فعال نیست.", messageId: null };
+  const channel = inbound.channel;
+  if (channel !== CHANNELS.BALE && channel !== CHANNELS.SMS) {
+    return { ok: false, error: "روش ارسال پاسخ برای این پیام پشتیبانی نمی‌شود.", messageId: null };
   }
-  if (!(await botConfig())) {
+  const recipient = channel === CHANNELS.SMS ? normalizeSmsMobile(inbound.phone ?? "") : inbound.chatId;
+  if (channel === CHANNELS.SMS && !looksLikeMobile(recipient)) {
+    return { ok: false, error: "شماره موبایل فرستنده برای پاسخ پیامکی معتبر نیست.", messageId: null };
+  }
+  if (channel === CHANNELS.BALE && !(await botConfig())) {
     return { ok: false, error: "توکن ربات بله ثبت نشده است؛ پاسخ از طریق بازو ارسال نمی‌شود.", messageId: null };
   }
-  if (inbound.customerId) {
-    const customer = await db.customer.findUnique({ where: { id: inbound.customerId }, select: { doNotContact: true } });
-    if (customer?.doNotContact) {
+  const contacts: Prisma.CustomerWhereInput[] = [];
+  if (inbound.customerId) contacts.push({ id: inbound.customerId });
+  if (channel === CHANNELS.SMS) contacts.push({ mobileNormalized: recipient.slice(1) });
+  if (contacts.length) {
+    const optedOut = await db.customer.findFirst({ where: { doNotContact: true, OR: contacts }, select: { id: true } });
+    if (optedOut) {
       return { ok: false, error: "این مشتری درخواست کرده است برایش پیام فرستاده نشود.", messageId: null };
     }
   }
   const message = await queueMessage({
-    channel: CHANNELS.BALE,
-    baleMode: BALE_MODES.BOT,
-    recipient: inbound.chatId,
+    channel,
+    baleMode: channel === CHANNELS.BALE ? BALE_MODES.BOT : undefined,
+    recipient,
     recipientName: inbound.senderName ?? inbound.senderUsername ?? null,
     body: text,
     customerId: inbound.customerId,
@@ -423,10 +427,10 @@ export async function replyToInbox(
     createdByUserId: user.id,
     createdByName: user.fullName ?? null,
   });
-  await db.inboundMessage.updateMany({
-    where: { chatId: inbound.chatId, readAt: null },
+  await afterCommit("inbox reply read", () => db.inboundMessage.updateMany({
+    where: { channel, chatId: inbound.chatId, readAt: null, receivedAt: { lte: inbound.receivedAt } },
     data: { readAt: new Date(), readByName: user.fullName ?? null },
-  });
+  }));
   void processQueue().catch((err) => console.error("[inbox] sending the reply failed:", err));
   return { ok: true, error: null, messageId: message.id };
 }
