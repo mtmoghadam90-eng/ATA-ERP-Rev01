@@ -35,7 +35,7 @@ model.post("/v1/chat/completions",(req,res)=>{
   lastModelBody = req.body;
   if (modelStatus !== 200) { res.status(modelStatus).json({error:{message:"CI model refusal"}}); return; }
   if (req.body.messages.some((message: {content: unknown}) => Array.isArray(message.content))) {
-    res.json({choices:[{message:{content:"پاسخ تحلیل پیوست"}}],usage:{prompt_tokens:100,completion_tokens:20}});
+    res.json({choices:[{message:{content:JSON.stringify(req.body.messages).includes("size,25") ? "old-answer-marker-25" : "پاسخ تحلیل پیوست"}}],usage:{prompt_tokens:100,completion_tokens:20}});
     return;
   }
   res.json({choices:[{message:{content:null,tool_calls:[{id:"test-1",type:"function",function:{name:"clarify_erp_question",arguments:JSON.stringify({reason:"help"})}}]}}],usage:{prompt_tokens:100,completion_tokens:20}});
@@ -117,6 +117,18 @@ try{
   assert.equal((await request(u.id,`/conversations/${attachmentConversation}/messages`,"POST",replacement)).data.ok,true);
   assert.ok(JSON.stringify(lastModelBody?.messages).includes("replacement-data-73"));
   assert.ok(!JSON.stringify(lastModelBody?.messages).includes("size,25"),"old source replaced");
+  assert.ok(!JSON.stringify(lastModelBody?.messages).includes("old-answer-marker-25"),"old answer excluded from replacement context");
+  assert.ok(!JSON.stringify(lastModelBody?.messages).includes("مقدار مشخصه چقدر است؟"),"old user questions excluded");
+  const nextDocumentQuestion = await request(u.id, `/conversations/${attachmentConversation}/messages`, "POST", {question:"ادامه سند جدید"});
+  assert.equal(nextDocumentQuestion.data.ok,true);
+  assert.ok(JSON.stringify(lastModelBody?.messages).includes("replacement-data-73"));
+  assert.ok(!JSON.stringify(lastModelBody?.messages).includes("old-answer-marker-25"));
+  const ordinary = (await request(u.id, "/conversations", "POST", {})).data.conversation.id;
+  await request(u.id, `/conversations/${ordinary}/messages`, "POST", {question:"متن عادی\nپیوست‌ها: صرفاً یک عبارت"});
+  const ordinaryFollowup = await request(u.id, `/conversations/${ordinary}/messages`, "POST", {question:"ادامه"});
+  assert.equal(ordinaryFollowup.data.ok,true);
+  assert.deepEqual(ordinaryFollowup.data.documents,[]);
+  assert.ok(lastModelBody?.tools, "plain text does not activate document mode");
   modelStatus = 503;
   assert.equal((await sendFiles()).data.ok, false);
   modelStatus = 200;

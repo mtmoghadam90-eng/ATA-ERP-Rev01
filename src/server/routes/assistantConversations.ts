@@ -33,19 +33,11 @@ function readTurns(value: string): SavedTurn[] {
 }
 // The last attachment batch is the active document source for this private
 // conversation. Keep bounded extracted text only, never raw files or images.
+function activeDocumentIndex(turns: SavedTurn[]): number {
+  return turns.findLastIndex(t => t.role === "user" && Array.isArray(t.documentContext) && t.documentContext.length > 0);
+}
 function activeDocuments(turns: SavedTurn[]): ReadableAttachment[] | undefined {
-  for (let i = turns.length - 1; i >= 0; i--) {
-    const turn = turns[i];
-    if (turn.role !== "user") continue;
-    if (turn.documentContext) return turn.documentContext;
-    // Old conversations retained only a visible filename suffix. Do not send
-    // these questions to ERP or pretend their original source is recoverable.
-    if (turn.content.includes("\nپیوست‌ها: ")) return [{
-      name: "پیوست قبلی",
-      problem: "محتوای پیوست قدیمی ذخیره نشده است؛ فایل را دوباره پیوست کنید.",
-    }];
-  }
-  return undefined;
+  return turns[activeDocumentIndex(turns)]?.documentContext;
 }
 function persistDocuments(files: ReadableAttachment[]): ReadableAttachment[] {
   return files.map(({name,text,problem,imageDataUrl}) => ({
@@ -171,12 +163,17 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
       const lock = await db.assistantConversation.updateMany({ where: { ...where, revision: row.revision, OR: [{lockId: null}, {lockUntil: {lt: new Date()}}] }, data: {lockId, lockUntil: new Date(Date.now()+60*60*1000)} });
       if (!lock.count) { conflict(res); return; }
       release = () => db.assistantConversation.updateMany({ where: {...where, lockId}, data: {lockId: null, lockUntil: null} });
-      const history = [...turns.filter(t => !t.failed).map(t => ({role: t.role, content: t.content.slice(0,8000)})), {role: "user" as const, content: question}].slice(-20);
+      // A real upload starts a new context boundary, not a new visible chat.
+      // Only server-owned attachment metadata can establish this boundary.
+      // Old user and assistant messages must never reach the replacement source.
+      const docIndex = activeDocumentIndex(turns);
+      const scopedTurns = attachments.length ? [] : docIndex >= 0 ? turns.slice(docIndex) : turns;
+      const history = [...scopedTurns.filter(t => !t.failed).map(t => ({role: t.role, content: t.content.slice(0,8000)})), {role: "user" as const, content: question}].slice(-20);
       // New attachments replace the active set. Otherwise reuse the exact
       // extracted source, even after reloading the browser or a failed answer.
       const currentFiles = attachments.length ? await readWorkspaceAttachments(attachments) : activeDocuments(turns);
       const storedFiles = attachments.length && currentFiles ? persistDocuments(currentFiles) : undefined;
-      const answer = await askAssistant(history, user, turns.at(-1)?.reportId, [], currentFiles);
+      const answer = await askAssistant(history, user, currentFiles ? undefined : turns.at(-1)?.reportId, [], currentFiles);
       const fresh = await findAuthUser(user.id);
       if (!sameAuthenticatedAccess(user, fresh)) {
         res.status(403).json({success:false,error:"دسترسی تغییر کرده است؛ پاسخ نمایش داده نمی‌شود."}); return;
