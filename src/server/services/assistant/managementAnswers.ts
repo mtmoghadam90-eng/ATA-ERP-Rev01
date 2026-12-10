@@ -3,6 +3,7 @@ import type { DemandReport } from "../demandService";
 import type { projectLossReport } from "../projectLossReport";
 import type { followUpSummary } from "../followUpService";
 import { MANAGEMENT_METRICS, type MetricReport, type MetricRow } from "./managementMetrics";
+import type { readRelatedRecords } from "./relatedRecords";
 import type { purchaseRemittanceReport } from "./purchaseReports";
 import type { ChatToolDefinition } from "./provider";
 
@@ -105,6 +106,24 @@ export function formatLossReasons(report: LossReasons): string {
     report.missingReasons ? `برای **${n(report.missingReasons)} پروژه** دلیلی در گزارش پیدا نشد.` : "",
     report.distinctReasons > report.reasons.length
       ? `جدول ${n(report.reasons.length)} دلیل اول از ${n(report.distinctReasons)} دلیل ثبت‌شده را نشان می‌دهد.` : "",
+  ].filter(Boolean).join("\n\n");
+}
+
+export function formatRelatedRecords(report: Exclude<Awaited<ReturnType<typeof readRelatedRecords>>, { error: string }>): string {
+  const scope = `مبنای شمارش هر ${report.unit} ثبت‌شده است. ${report.condition}.`
+    + (report.from || report.to ? ` بازهٔ ${report.dateLabel} ${period(report.from, report.to)} است.` : "");
+  const grouped = report.groupBy === "supplier" ? "تأمین‌کننده" : report.groupBy === "project" ? "پروژه" : "وضعیت";
+  const leader = report.rows[0];
+  const headline = leader && report.groupBy === "supplier" && report.page === 1 && report.order === "desc"
+    ? `بیشترین تعداد **${n(leader.count)} ${report.unit}** است. ${report.rows.filter(row => row.count === leader.count).map(row => `**${text(row.label)}**`).join("، ")}${report.hasMore && report.rows.at(-1)?.count === leader.count ? " و احتمالاً ردیف‌های هم‌رتبه در صفحهٔ بعد" : ""}.`
+    : "";
+  return [
+    `**${report.label}**`, headline,
+    report.total ? `**${n(report.total)} ${report.unit}** در محدودهٔ گزارش ثبت شده است.` : "در این محدوده پرونده یا استعلامی ثبت نشده است.",
+    scope,
+    report.rows.length ? table([grouped, `تعداد ${report.unit}`], report.rows.map(row =>
+      [row.code ? `${row.code} · ${row.label}` : row.label, row.count])) : "",
+    report.hasMore ? `صفحهٔ ${n(report.page)} نمایش داده شده است. برای ادامه، «صفحهٔ بعد» را بپرسید.` : "",
   ].filter(Boolean).join("\n\n");
 }
 
