@@ -8,6 +8,14 @@ interface ReleaseNote {
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    id: 12,
+    date: '2026-12-10',
+    changes: [{
+      title: 'بررسی پیامک‌های جاافتادهٔ کاوه‌نگار',
+      description: 'دکمهٔ «بررسی پیام‌های جدید» در صندوق دریافتی، پیامک‌های اخیر را حتی اگر در پنل کاوه‌نگار خوانده شده باشند دوباره بررسی می‌کند. وضعیت دریافت پیامک در همان صفحه نمایش داده می‌شود.',
+    }],
+  },
+  {
     id: 11,
     date: '2026-12-10',
     changes: [{title:'مجوز عملیات و سقف مصرف هوش مصنوعی',description:'در مدیریت کاربران مجوز ثبت عملیات و سقف ریالی ۲۴ ساعت و ۳۰ روز قابل تنظیم است. تعرفه مدل در تنظیمات فعلی تعیین می‌شود و هزینه‌ها برآوردی هستند.'}],

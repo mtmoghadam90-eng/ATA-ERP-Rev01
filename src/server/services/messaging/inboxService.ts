@@ -4,7 +4,7 @@ import type { AuthUser } from "../../auth";
 import { BALE_MODES, CHANNELS, SMS_PROVIDERS, normalizeSenderLine, smsProviderOf } from "../../../utils/messaging";
 import { processQueue, queueMessage } from "./messageService";
 import { inboundSummary, parseBaleUpdate, parseKavenegarMessage, type ParsedInbound } from "../../../utils/inbound";
-import { baleUpdates, kavenegarInboxPage, type BaleConfig, type SmsConfig } from "./drivers";
+import { baleUpdates, readKavenegarInbox, type BaleConfig, type SmsConfig } from "./drivers";
 import { normalizeMobile } from "../customerService";
 import { notifyModuleResponsible } from "../notificationService";
 import { afterCommit } from "../../afterCommit";
@@ -29,6 +29,7 @@ import { ListQuery, ListResult, buildResult, paginationArgs } from "../../listin
  */
 
 let inFlight: Promise<InboxPollReport> | null = null;
+let recoveringRecentSms = false;
 let nextOffset: number | null = null;
 
 interface InboxChannelPoll {
@@ -78,20 +79,24 @@ async function customerFor(parsed: ParsedInbound): Promise<string | null> {
   return earlier?.customerId ?? null;
 }
 
-/** One poll; overlapping calls share it. */
-export function pollInbox(): Promise<InboxPollReport> {
-  if (inFlight) return inFlight;
-  inFlight = runPoll().finally(() => { inFlight = null; });
+/** A manual check also recovers recent messages read in the provider panel. */
+export function pollInbox(recoverRecentSms = false): Promise<InboxPollReport> {
+  if (inFlight) {
+    if (recoverRecentSms && !recoveringRecentSms) return inFlight.then(() => pollInbox(true));
+    return inFlight;
+  }
+  recoveringRecentSms = recoverRecentSms;
+  inFlight = runPoll(recoverRecentSms).finally(() => { inFlight = null; });
   return inFlight;
 }
 
-async function runPoll(): Promise<InboxPollReport> {
+async function runPoll(recoverRecentSms: boolean): Promise<InboxPollReport> {
   const at = new Date().toISOString();
   const [bale, sms] = await Promise.all([
     pollBale(at).catch(() => ({
       at, configured: true, ok: false, received: 0, error: "ثبت پیام‌های دریافتی بله ممکن نشد.",
     })),
-    pollSms(at).catch(() => ({
+    pollSms(at, recoverRecentSms).catch(() => ({
       at, configured: true, ok: false, received: 0, error: "خواندن تنظیمات دریافت پیامک ممکن نشد.",
     })),
   ]);
@@ -173,7 +178,7 @@ async function smsCustomerFor(chatId: string, phone: string): Promise<string | n
   return matches.length === 1 ? matches[0].id : null;
 }
 
-async function pollSms(at: string): Promise<InboxChannelPoll | null> {
+async function pollSms(at: string, recoverRecent: boolean): Promise<InboxChannelPoll | null> {
   const db = getDb();
   const provider = await db.messageProvider.findUnique({ where: { channel: CHANNELS.SMS } });
   if (!provider?.active) return null;
@@ -192,7 +197,7 @@ async function pollSms(at: string): Promise<InboxChannelPoll | null> {
 
   const to = Math.floor(new Date(at).getTime() / 1000);
   const earliest = to - SMS_LOOKBACK_SECONDS;
-  const readFrom = smsSyncedThrough?.line === line
+  const readFrom = !recoverRecent && smsSyncedThrough?.line === line
     ? Math.max(earliest, Math.min(to, smsSyncedThrough.time) - SMS_READ_OVERLAP_SECONDS)
     : earliest;
   let received = 0;
@@ -201,19 +206,22 @@ async function pollSms(at: string): Promise<InboxChannelPoll | null> {
     return { at, ok: false, received, error, configured: true };
   };
 
-  // Reading an unread page marks it read in the panel before we can save it.
-  // Recheck read messages to recover interrupted requests and panel reads.
-  // Start again at page one for unread messages because the results shrink.
+  // Receive drains unread messages. A separate read-history scan recovers
+  // interrupted requests and messages already opened in the provider panel.
+  let skipped = false;
   try {
     for (const read of [false, true]) {
+      let paged = read;
       for (let batch = 1; read || batch <= 5; batch += 1) {
-        const result = await kavenegarInboxPage(apiKey, {
-          line, read, from: read ? readFrom : earliest, to, page: read ? batch : 1,
-        });
+        const range = { from: read ? readFrom : earliest, to, page: read ? batch : 1 };
+        let result = await readKavenegarInbox(config, { line, read, window: paged ? range : undefined });
+        if (batch === 1 && result.ok === false && (result.status === 404 || result.status === 426)) {
+          paged = !paged;
+          result = await readKavenegarInbox(config, { line, read, window: paged ? range : undefined });
+        }
         if (result.ok === false) return failed(result.error);
-        const messages = result.entries
-          .map((entry) => parseKavenegarMessage(entry, line))
-          .filter((message) => message !== null);
+        const messages = result.entries.map((entry) => parseKavenegarMessage(entry, line)).filter((message) => message !== null);
+        skipped ||= messages.length !== result.entries.length;
         if (messages.length) {
           const stored = await db.inboundMessage.findMany({
             where: { channel: CHANNELS.SMS, updateId: { in: messages.map((message) => message.updateId) } },
@@ -233,13 +241,17 @@ async function pollSms(at: string): Promise<InboxChannelPoll | null> {
             known.add(message.updateId);
           }
         }
-        if (!result.hasMore) break;
+        if (!result.hasMore || (read && !paged)) break;
       }
     }
   } catch {
     return failed("ثبت پیامک‌های دریافتی در صندوق ممکن نشد.");
   }
   smsSyncedThrough = { line, time: to };
+  if (skipped) return {
+    at, ok: false, received, configured: true,
+    error: "کاوه‌نگار پیامک برگرداند، اما اطلاعات بعضی پیام‌ها برای ثبت در صندوق معتبر نبود.",
+  };
   return { at, ok: true, received, error: null, configured: true };
 }
 

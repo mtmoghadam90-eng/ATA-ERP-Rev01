@@ -502,7 +502,7 @@ export function registerMessagingRoutes(app: express.Express, deps: RouteDeps): 
     const user = await deps.requireKeyAccess(req, res, KEY, "write");
     if (!user) return;
     try {
-      res.json({ success: true, poll: await pollInbox() });
+      res.json({ success: true, poll: await pollInbox(true) });
     } catch (err) {
       sendError(res, err, "POST /api/messaging/inbox/poll");
     }

@@ -25689,7 +25689,8 @@ head("Replies to the Bale bot reach «صندوق دریافتی»");
   ok("a sender is matched by chat, by a shared phone, then by an earlier link",
     /where: \{ baleChatId: parsed\.chatId \}/.test(svc) && /mobileNormalized: mobile/.test(svc)
     && /channel: CHANNELS\.BALE, chatId: parsed\.chatId, customerId: \{ not: null \}/.test(svc));
-  ok("overlapping polls share one", /if \(inFlight\) return inFlight;/.test(svc));
+  ok("overlapping polls share one, with a manual recovery queued behind an automatic check",
+    /if \(inFlight\) \{[\s\S]{0,180}inFlight\.then\(\(\) => pollInbox\(true\)\);\s*return inFlight;/.test(svc));
   const server = readFileSync("server.ts", "utf8");
   ok("the server reads the bot every minute and stops on shutdown",
     /const inboxTimer = setInterval\(\(\) => \{\s*void pollInbox\(\)/.test(server) && /clearInterval\(inboxTimer\);/.test(server));
@@ -25702,7 +25703,7 @@ head("Replies to the Bale bot reach «صندوق دریافتی»");
 
 head("Kavenegar inbox requests preserve the incoming message and use the receiving line");
 {
-  const { kavenegarInboxPage } = await import("../src/server/services/messaging/drivers");
+  const { readKavenegarInbox } = await import("../src/server/services/messaging/drivers");
   const { parseKavenegarMessage } = await import("../src/utils/inbound");
   const entry = {
     messageid: "9007199254740993", sender: "۰۹۱۲۱۲۳۴۵۶۷", receptor: "30001234",
@@ -25713,6 +25714,8 @@ head("Kavenegar inbox requests preserve the incoming message and use the receivi
     parsed?.updateId === 9007199254740993n && parsed.phone === "09121234567"
     && parsed.text === entry.message && parsed.receivedAt?.getTime() === 1762700000000);
   eq("messages for a different line are ignored", parseKavenegarMessage(entry, "30008888"), null);
+  eq("a country prefix on the same line does not discard the message",
+    parseKavenegarMessage({ ...entry, receptor: "+9830001234" }, "30001234")?.phone, "09121234567");
   const realFetch = globalThis.fetch;
   const apiKey = "mock/key";
   const queries: URL[] = [];
@@ -25724,21 +25727,26 @@ head("Kavenegar inbox requests preserve the incoming message and use the receivi
         ? { return: { status: 412, message: apiKey }, entries: null }
         : { return: { status: 200 }, entries: [entry], metadata: { currentpage: "2", totalpages: "3" } });
     };
-    const params = { line: "30001234", read: true, from: 1762600000, to: 1762700000, page: 2 };
-    const received = await kavenegarInboxPage(apiKey, params);
+    const window = { from: 1762600000, to: 1762700000, page: 2 };
+    const params = { line: "30001234", read: true, window };
+    const received = await readKavenegarInbox({ apiKey }, params);
     ok("read messages can be retrieved from a bounded date range and paginated",
       received.ok && received.entries.length === 1 && received.hasMore
       && queries[0].pathname === "/v1/mock%2Fkey/sms/inboxpaged.json"
       && queries[0].searchParams.get("linenumber") === params.line
       && queries[0].searchParams.get("isread") === "1"
       && queries[0].searchParams.get("pagenumber") === "2"
-      && queries[0].searchParams.get("startdate") === String(params.from)
-      && queries[0].searchParams.get("enddate") === String(params.to));
+      && queries[0].searchParams.get("startdate") === String(window.from)
+      && queries[0].searchParams.get("enddate") === String(window.to));
+    const newMessages = await readKavenegarInbox({ apiKey, apiUrl: "https://gateway.example.test/v1" }, { line: params.line, read: false });
+    ok("unread SMS uses Receive at the configured gateway without a date or page restriction",
+      newMessages.ok && queries[1].hostname === "gateway.example.test"
+      && queries[1].pathname === "/v1/mock%2Fkey/sms/receive.json"
+      && queries[1].searchParams.toString() === "linenumber=30001234&isread=0");
     refused = true;
-    const denied = await kavenegarInboxPage(apiKey, { ...params, read: false, page: 1 });
+    const denied = await readKavenegarInbox({ apiKey }, { line: params.line, read: false });
     ok("a provider refusal explains the receiving-line error without relaying the key",
-      denied.ok === false && denied.error.includes("412") && !denied.error.includes(apiKey)
-      && queries[1].searchParams.get("isread") === "0");
+      denied.ok === false && denied.status === 412 && denied.error.includes("412") && !denied.error.includes(apiKey));
   } finally {
     globalThis.fetch = realFetch;
   }
