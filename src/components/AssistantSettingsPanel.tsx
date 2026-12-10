@@ -7,6 +7,7 @@ import { PROPOSAL_TTL_MINUTES } from '../utils/assistantActions';
 import NumberField from './NumberField';
 import { ADVISOR_THRESHOLD_FIELDS, resolveAdvisorThresholds } from '../utils/businessAdvisor';
 import type { WorkspaceReadiness } from '../utils/assistant';
+import { formatMoney } from '../numUtils';
 
 /**
  * The assistant's settings.
@@ -273,7 +274,7 @@ export default function AssistantSettingsPanel({ settings, updateSettings }: Pro
               {readiness.usage && (
                 <p>
                   {readiness.usage.input.toLocaleString('fa-IR')} توکن ورودی و {readiness.usage.output.toLocaleString('fa-IR')} توکن خروجی
-                  {readiness.usage.estimatedRial !== undefined && ` · هزینهٔ تخمینی ${readiness.usage.estimatedRial.toLocaleString('fa-IR')} ریال`}
+                  {readiness.usage.estimatedRial !== undefined && ` · هزینهٔ تخمینی ${formatMoney(readiness.usage.estimatedRial)} ریال`}
                 </p>
               )}
             </div>
