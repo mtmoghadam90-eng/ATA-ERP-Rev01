@@ -12,7 +12,7 @@ const DATA_DOMAINS = {
 
 export const initialReadTools = [
   'management_metrics', 'process_durations', 'project_loss_reasons', 'product_demand', 'activity_stats',
-  'follow_up_summary', 'search_customers',
+  'follow_up_summary', 'search_customers', 'purchase_remittance_cost',
 ];
 
 export const clarifyQuestionTool: ChatToolDefinition = {

@@ -18,6 +18,8 @@ export const DURATION_MEASURES = {
   proforma_issue_to_sent: "از صدور تا ارسال هر پیش‌فاکتور مالی",
   technical_offer_sent_to_approval: "از ارسال تا تأیید هر پیشنهاد فنی",
   purchase_to_shipment: "از ثبت سفارش خرید تا حمل همان سفارش",
+  purchase_to_goods_ready: "زمان آماده‌سازی کالا در سفارش خارجی از تاریخ ثبت سفارش تا تاریخ آماده‌شدن کالا",
+  payment_to_goods_ready: "زمان آماده‌سازی کالا در سفارش خارجی از تاریخ پرداخت تا تاریخ آماده‌شدن کالا، فقط اگر پرداخت به‌عنوان مبدأ خواسته شود",
   purchase_to_warehouse: "از ثبت سفارش خرید تا رسید انبار همان سفارش",
   shipment_to_clearance: "از حمل تا ترخیص همان سفارش",
   service_request_to_completion: "از دریافت درخواست خدمات پس از فروش تا پایان کار پروندهٔ بسته‌شده",
@@ -188,16 +190,22 @@ async function otherPairs(
   const rows = await db.purchaseOrder.findMany({
     where: {
       project, ...(measure === "shipment_to_clearance"
-        ? { OR: [{ shipmentDate: dateWindow }, { shipmentDate: null }] } : { orderDate: dateWindow }),
+        ? { OR: [{ shipmentDate: dateWindow }, { shipmentDate: null }] }
+        : measure === "payment_to_goods_ready"
+          ? { OR: [{ paymentDate: dateWindow }, { paymentDate: null }] }
+          : { orderDate: dateWindow }),
+      ...((measure === "purchase_to_goods_ready" || measure === "payment_to_goods_ready")
+        ? { status: { not: "پیش‌نویس" } } : {}),
     },
     orderBy: [{ orderDate: "desc" }, { id: "asc" }], take: SCAN_LIMIT + 1,
-    select: { poNumber: true, orderDate: true, shipmentDate: true, clearanceDate: true, receivedDate: true },
+    select: { poNumber: true, orderDate: true, shipmentDate: true, clearanceDate: true, receivedDate: true, paymentDate: true, goodsReadyDate: true },
   });
   return rows.map((row) => ({
     reference: row.poNumber,
-    start: measure === "shipment_to_clearance" ? row.shipmentDate : row.orderDate,
+    start: measure === "shipment_to_clearance" ? row.shipmentDate : measure === "payment_to_goods_ready" ? row.paymentDate : row.orderDate,
     end: measure === "purchase_to_shipment" ? row.shipmentDate
-      : measure === "shipment_to_clearance" ? row.clearanceDate : row.receivedDate,
+      : measure === "shipment_to_clearance" ? row.clearanceDate
+      : measure === "purchase_to_goods_ready" || measure === "payment_to_goods_ready" ? row.goodsReadyDate : row.receivedDate,
   }));
 }
 
@@ -300,7 +308,8 @@ export async function processDurations(
     return { error: "این محاسبه به دسترسی ماژول تأمین‌کنندگان نیاز دارد." };
   }
   if ((measure === "purchase_to_shipment" || measure === "purchase_to_warehouse" ||
-      measure === "shipment_to_clearance") && !hasPermission(user, "purchaseOrders")) {
+      measure === "shipment_to_clearance" || measure === "purchase_to_goods_ready" ||
+      measure === "payment_to_goods_ready") && !hasPermission(user, "purchaseOrders")) {
     return { error: "این محاسبه به دسترسی ماژول سفارش خرید نیاز دارد." };
   }
 

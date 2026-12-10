@@ -13,7 +13,7 @@ const sampleTool: ChatToolDefinition = {
   parameters: { type: "object", properties: {}, additionalProperties: false },
 };
 
-function samplePdf(lines: string[]): Buffer {
+export function samplePdf(lines: string[]): Buffer {
   const stream = "BT /F1 14 Tf 50 700 Td 24 TL\n" + lines.map(line => `(${line}) Tj T*`).join("\n") + "\nET\n";
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",

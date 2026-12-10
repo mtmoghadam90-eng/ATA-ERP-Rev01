@@ -3,6 +3,7 @@ import type { DemandReport } from "../demandService";
 import type { projectLossReport } from "../projectLossReport";
 import type { followUpSummary } from "../followUpService";
 import { MANAGEMENT_METRICS, type MetricReport, type MetricRow } from "./managementMetrics";
+import type { purchaseRemittanceReport } from "./purchaseReports";
 import type { ChatToolDefinition } from "./provider";
 
 const number = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 2 });
@@ -93,8 +94,9 @@ export function formatLossReasons(report: LossReasons): string {
   if (!report.totalProjects) return `در این گزارش پروژه‌ای با وضعیت «باخته» وجود ندارد. ${scope}`;
   const leader = report.reasons[0];
   if (!leader) return `برای هیچ‌یک از **${n(report.totalProjects)} پروژهٔ باخته** دلیلی در گزارش پیدا نشد. ${scope}`;
-  const headline = report.reasons[1]?.count === leader.count
-    ? `چند دلیل با **${n(leader.count)} پروژه** در رتبهٔ اول مشترک‌اند.`
+  const tied = report.reasons.filter(row => row.count === leader.count);
+  const headline = tied.length > 1
+    ? `دلایل صدر جدول با **${n(leader.count)} پروژه** برای هر دلیل، ${tied.map(row => `**«${text(row.reason)}»**`).join("، ")} هستند.`
     : `پرتکرارترین دلیل باخت **«${text(leader.reason)}»** بوده، با **${n(leader.count)} پروژه** (${n(leader.share)}٪).`;
   return [
     headline,
@@ -106,12 +108,26 @@ export function formatLossReasons(report: LossReasons): string {
   ].filter(Boolean).join("\n\n");
 }
 
+export function formatRemittance(report: Exclude<Awaited<ReturnType<typeof purchaseRemittanceReport>>, { error: string }>): string {
+  return [
+    report.averagePercent === null || report.weightedPercent === null
+      ? "در این بازه سفارش دارای ارزش کالا و هزینهٔ حوالهٔ قابل محاسبه پیدا نشد."
+      : `میانگین سهم هزینهٔ حواله از ارزش کالا در هر سفارش **${n(report.averagePercent)}٪** است. نسبت مجموع هزینه‌های حواله به مجموع ارزش کالاها **${n(report.weightedPercent)}٪** است.`,
+    `بازهٔ تاریخ ثبت سفارش ${period(report.from, report.to)} است.` + (report.projectCode ? ` پروژهٔ «${text(report.projectCode)}» بررسی شد.` : ""),
+    `**${n(report.sampleCount)}** سفارش از **${n(report.totalOrders)}** سفارش ثبت‌شده در محاسبه آمده‌اند.`,
+    report.missingFeeCount ? `هزینهٔ حواله برای **${n(report.missingFeeCount)}** سفارش خالی یا صفر است.` : "",
+    report.invalidGoodsCount ? `برای **${n(report.invalidGoodsCount)}** سفارش ارزش کالا یا نرخ تبدیل معتبر نبود.` : "",
+    "هزینهٔ ریالی و ارزی با نرخ ثبت‌شدهٔ همان سفارش جمع شده‌اند. مبنای مقایسه فقط ارزش خرید کالا است.",
+  ].filter(Boolean).join("\n\n");
+}
+
 export function formatDemand(report: DemandReport, args: Record<string, unknown>): string {
   if (report.truncated) return "حجم دادهٔ تقاضا از ظرفیت پردازش گزارش بیشتر بود. برای رتبه‌بندی معتبر، بازه یا دسته‌بندی را دقیق‌تر مشخص کنید.";
   const criteria = args.rankBy === "quantity" ? "تعداد واحد" : args.rankBy === "lines" ? "تعداد ردیف"
     : args.rankBy === "parties" ? "تعداد مشتری یا تأمین‌کننده" : "تعداد سند";
   return [
-    "**تقاضای کالا**",
+    report.grouping === "CATEGORY" ? "**تقاضا به تفکیک دستهٔ تجهیزات**" : "**تقاضای کالا**",
+    report.grouping === "CATEGORY" && report.rows.length ? `صدر جدول **${text(report.rows[0].label)}** است.` : "",
     text(report.measured),
     `جدول از ${args.order === "lowest" ? "کمترین" : "بیشترین"} ${criteria} مرتب شده است.`,
     report.rows.length ? table(

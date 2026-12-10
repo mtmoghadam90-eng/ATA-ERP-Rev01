@@ -24082,6 +24082,38 @@ head("Business adviser: the evidence behind every recommendation");
     settingsPanel.includes("advisorThresholds: { ...(assistant.advisorThresholds ?? {}), [f.key]: value }"));
 }
 
+head("Assistant: purchase order costs and preparation times");
+{
+  const { purchaseRemittanceReport } = await import("../src/server/services/assistant/purchaseReports");
+  const { processDurations } = await import("../src/server/services/assistant/processDurations");
+  const { jalaliToDate } = await import("../src/server/dates");
+  const day = (date: number) => jalaliToDate(`1405/09/${String(date).padStart(2, "0")}`)!;
+  const user = { id: "buyer", permissions: { costs: true, purchaseOrders: true } };
+  const costsDb = { purchaseOrder: { findMany: async () => [
+    { exchangeRate: 100, totalForeignAmount: 100, remittanceFeeForeign: 2, remittanceFeeRial: 300 },
+    { exchangeRate: 100, totalForeignAmount: 300, remittanceFeeForeign: 3, remittanceFeeRial: 0 },
+    { exchangeRate: 100, totalForeignAmount: 200, remittanceFeeForeign: 0, remittanceFeeRial: 0 },
+  ] } } as unknown as NonNullable<Parameters<typeof purchaseRemittanceReport>[3]>;
+  const costs = await purchaseRemittanceReport({}, user, "1405/09/20", costsDb);
+  if ("error" in costs) throw new Error(costs.error);
+  eq("remittance: average of the two order ratios", costs.averagePercent, 3);
+  eq("remittance: weighted share uses goods value only", costs.weightedPercent, 2);
+  eq("remittance: unrecorded or zero fees are counted separately", costs.missingFeeCount, 1);
+  ok("remittance: users without cost permission cannot read fees",
+    "error" in await purchaseRemittanceReport({}, { id: "buyer" }, "1405/09/20", costsDb));
+
+  const datesDb = { purchaseOrder: { findMany: async () => [
+    { poNumber: "A", orderDate: day(2), paymentDate: day(4), goodsReadyDate: day(8), shipmentDate: day(17) },
+    { poNumber: "B", orderDate: day(3), paymentDate: day(5), goodsReadyDate: null, shipmentDate: day(18) },
+  ] } } as unknown as NonNullable<Parameters<typeof processDurations>[3]>;
+  const orderStart = await processDurations({ measure: "purchase_to_goods_ready" }, user, "1405/09/20", datesDb);
+  const paymentStart = await processDurations({ measure: "payment_to_goods_ready" }, user, "1405/09/20", datesDb);
+  if ("error" in orderStart || "error" in paymentStart) throw new Error("Missing purchase duration report");
+  eq("preparation: order date to goods ready, independent of shipment", orderStart.summary.averageDays, 6);
+  eq("preparation: payment can be selected as the start date", paymentStart.summary.averageDays, 4);
+  eq("preparation: a shipment is never a substitute for goods ready", orderStart.summary.missingEndCount, 1);
+}
+
 head("Assistant: durations pair recorded dates on each project or document");
 {
   const { processDurations, summarizeDatePairs } = await import("../src/server/services/assistant/processDurations");

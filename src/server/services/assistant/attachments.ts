@@ -75,7 +75,33 @@ function readWorkbook(buffer: Buffer): string {
  * readable» is the honest outcome — the alternative is a confident answer to a
  * question nobody read.
  */
-async function readPdf(buffer: Buffer): Promise<string | null> {
+interface PdfTextPage {
+  pageNumber: number;
+  getTextContent(): Promise<{ items: { str: string; width: number; transform: number[] }[] }>;
+}
+
+async function renderPdfPage(page: PdfTextPage): Promise<string> {
+  const { items } = await page.getTextContent();
+  const rows: { y: number; cells: typeof items }[] = [];
+  for (const item of items.filter(item => item.str.trim()).sort((a, b) => b.transform[5] - a.transform[5])) {
+    const row = rows.at(-1);
+    if (row && Math.abs(row.y - item.transform[5]) <= 2) row.cells.push(item);
+    else rows.push({ y: item.transform[5], cells: [item] });
+  }
+  if (!rows.length) return "";
+  const lines = rows.map(({ cells }) => {
+    let right = 0;
+    return cells.sort((a, b) => a.transform[4] - b.transform[4]).map((cell, index) => {
+      const gap = cell.transform[4] - right;
+      right = cell.transform[4] + cell.width;
+      const height = Math.abs(cell.transform[3]);
+      return (index === 0 || gap < 1 ? "" : gap > Math.max(12, height * 1.5) ? " | " : " ") + cell.str;
+    }).join("").trimEnd();
+  });
+  return `[صفحه ${page.pageNumber}]\n${lines.join("\n")}`;
+}
+
+async function readPdf(buffer: Buffer, preserveLayout: boolean): Promise<string | null> {
   try {
     /*
      * Required at call time, not imported at the top.
@@ -86,10 +112,15 @@ async function readPdf(buffer: Buffer): Promise<string | null> {
      */
     const { createRequire } = await import("node:module");
     const requireFrom = createRequire(process.cwd() + "/package.json");
-    const pdfParse = requireFrom("pdf-parse") as (b: Buffer) => Promise<{ text?: string }>;
-    const parsed = await pdfParse(buffer);
+    const pdfParse = requireFrom("pdf-parse") as (b: Uint8Array, options?: {
+      max: number; pagerender: (page: PdfTextPage) => Promise<string>;
+    }) => Promise<{ text?: string; numpages: number }>;
+    const maxPages = 60;
+    const parsed = await pdfParse(new Uint8Array(buffer), preserveLayout ? { max: maxPages, pagerender: renderPdfPage } : undefined);
     const text = String(parsed?.text ?? "").trim();
-    return text || null;
+    if (!text) return null;
+    return preserveLayout && parsed.numpages > maxPages
+      ? text + `\n… (استخراج متن به ${maxPages} صفحهٔ اول محدود شد)` : text;
   } catch (err) {
     console.error("[assistant] could not read a pdf", err);
     return null;
@@ -116,7 +147,7 @@ async function readOne(url: string, budget: number, user: AuthUser): Promise<Rea
 }
 
 async function readBufferedAttachment(
-  { name, buffer }: AssistantInputFile, ext: string, budget: number,
+  { name, buffer }: AssistantInputFile, ext: string, budget: number, preservePdfLayout = false,
 ): Promise<ReadableAttachment> {
   if (IMAGE_TYPES[ext]) {
     if (buffer.byteLength > MAX_IMAGE_BYTES) {
@@ -129,7 +160,7 @@ async function readBufferedAttachment(
   }
 
   if (ext === ".pdf") {
-    const text = await readPdf(buffer);
+    const text = await readPdf(buffer, preservePdfLayout);
     return text
       ? { name, text: clip(text, Math.min(MAX_CHARS_PER_FILE, budget)) }
       : {
@@ -180,7 +211,7 @@ export function readAttachments(urls: string[], user: AuthUser): Promise<Readabl
 export function readWorkspaceAttachments(files: readonly AssistantInputFile[]): Promise<ReadableAttachment[]> {
   return readWithTextBudget(files, async (file, budget) => {
     const ext = path.extname(file.name).toLowerCase();
-    if (!IMAGE_TYPES[ext]) return readBufferedAttachment(file, ext, budget);
+    if (!IMAGE_TYPES[ext]) return readBufferedAttachment(file, ext, budget, true);
     try {
       // Match the existing ERP upload's resolution limit before encoding for vision.
       const pipeline = sharp(file.buffer, { limitInputPixels: 50_000_000 })
