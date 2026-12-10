@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Bot, KeyRound, Loader2, Plug } from 'lucide-react';
+import { Bot, ClipboardCheck, KeyRound, Loader2, Plug } from 'lucide-react';
 import type { ERPSettings } from '../types';
 import { ApiError } from '../api/client';
 import { assistantApi } from '../api/assistant';
 import { PROPOSAL_TTL_MINUTES } from '../utils/assistantActions';
 import NumberField from './NumberField';
 import { ADVISOR_THRESHOLD_FIELDS, resolveAdvisorThresholds } from '../utils/businessAdvisor';
+import type { WorkspaceReadiness } from '../utils/assistant';
 
 /**
  * The assistant's settings.
@@ -37,6 +38,8 @@ export default function AssistantSettingsPanel({ settings, updateSettings }: Pro
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [readiness, setReadiness] = useState<WorkspaceReadiness | null>(null);
+  const [checkingReadiness, setCheckingReadiness] = useState(false);
 
   /* Loaded once: this screen re-renders on every settings change. */
   const load = useCallback(async () => {
@@ -87,6 +90,22 @@ export default function AssistantSettingsPanel({ settings, updateSettings }: Pro
       setError(err instanceof ApiError ? err.message : 'آزمایش اتصال ممکن نشد.');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const checkReadiness = async () => {
+    setCheckingReadiness(true);
+    setError(null);
+    setNotice(null);
+    setReadiness(null);
+    try {
+      const result = await assistantApi.testWorkspaceReadiness();
+      if (result.error) setError(result.error);
+      else setReadiness(result);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'آزمون آمادگی مدل اجرا نشد.');
+    } finally {
+      setCheckingReadiness(false);
     }
   };
 
@@ -200,7 +219,7 @@ export default function AssistantSettingsPanel({ settings, updateSettings }: Pro
             />
             <button
               type="button"
-              disabled={busy || !keyDraft.trim()}
+              disabled={busy || checkingReadiness || !keyDraft.trim()}
               onClick={() => void saveKey()}
               className="px-4 py-2 bg-sky-500 hover:bg-sky-600 text-white rounded-lg text-xs font-bold disabled:opacity-50 shrink-0"
             >
@@ -208,7 +227,7 @@ export default function AssistantSettingsPanel({ settings, updateSettings }: Pro
             </button>
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || checkingReadiness}
               onClick={() => void test()}
               className="px-4 py-2 border border-slate-200 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50 shrink-0 flex items-center justify-center gap-1.5"
             >
@@ -219,6 +238,46 @@ export default function AssistantSettingsPanel({ settings, updateSettings }: Pro
           <p className="text-[10px] text-slate-400 mt-1">
             کلید فقط روی سرور ذخیره می‌شود و هیچ‌وقت به مرورگر برنمی‌گردد؛ خالی گذاشتن یعنی «همان کلید قبلی».
           </p>
+        </div>
+
+        <div className="border border-slate-200 rounded-xl p-3 space-y-3">
+          <button
+            type="button"
+            disabled={busy || checkingReadiness}
+            onClick={() => void checkReadiness()}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            {checkingReadiness ? <Loader2 size={14} className="animate-spin" /> : <ClipboardCheck size={14} />}
+            {checkingReadiness ? 'در حال آزمون مدل…' : 'آزمون آمادگی مدل'}
+          </button>
+          <p className="text-[11px] leading-5 text-slate-500">
+            با تنظیمات ذخیره‌شده و دادهٔ ساختگی اجرا می‌شود و حداکثر سه درخواست مشمول هزینهٔ سرویس دارد.
+          </p>
+          {readiness && (
+            <div className="space-y-2 text-xs text-slate-700" role="status">
+              <p>
+                <bdi>{readiness.model}</bdi> · {readiness.apiMode === 'responses' ? 'Responses API' : 'Chat Completions'} ·{' '}
+                {(readiness.elapsedMs / 1000).toLocaleString('fa-IR', { maximumFractionDigits: 1 })} ثانیه
+              </p>
+              <ul className="space-y-1">
+                {readiness.checks.map(check => (
+                  <li key={check.label}>
+                    {check.label}
+                    <span className={`mr-2 font-semibold ${check.state === 'passed' ? 'text-emerald-700' : check.state === 'failed' ? 'text-rose-700' : 'text-slate-500'}`}>
+                      {check.state === 'passed' ? 'موفق' : check.state === 'failed' ? 'نیاز به بررسی' : 'اجرا نشد'}
+                    </span>
+                    {check.detail && <p className="text-slate-500 mt-0.5">{check.detail}</p>}
+                  </li>
+                ))}
+              </ul>
+              {readiness.usage && (
+                <p>
+                  {readiness.usage.input.toLocaleString('fa-IR')} توکن ورودی و {readiness.usage.output.toLocaleString('fa-IR')} توکن خروجی
+                  {readiness.usage.estimatedRial !== undefined && ` · هزینهٔ تخمینی ${readiness.usage.estimatedRial.toLocaleString('fa-IR')} ریال`}
+                </p>
+              )}
+            </div>
+          )}
         </div>
 
         <div>

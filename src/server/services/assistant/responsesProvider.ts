@@ -1,4 +1,5 @@
 import type { ChatRequest, ChatResult, ChatToolCall } from "./provider";
+import { unsupportedParameterFrom } from "../../../utils/assistant";
 
 /** Stateless transport. ERP owns the context and tool authorization. */
 export function buildResponsesBody(request: ChatRequest): string {
@@ -27,12 +28,28 @@ export async function callResponsesProvider(request: ChatRequest, accessCurrent?
   const controller = new AbortController();
   const timer = setTimeout(()=>controller.abort(),request.timeoutSeconds*1000);
   try {
-    if(accessCurrent && !await accessCurrent()) return {ok:false,error:"اعتبار نشست یا دسترسی کاربر تغییر کرده است.",definitelyUnbilled:true};
-    const response=await fetch(request.baseUrl+"/responses",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+request.apiKey},body:buildResponsesBody(request),signal:controller.signal});
-    if(!response.ok) {
-      const code=response.status;
-      await response.body?.cancel().catch(()=>{});
-      return {ok:false,error:`Responses API پاسخ موفق نداد (HTTP ${code}). سازگاری مدل، کلید و تنظیمات را بررسی کنید.`,definitelyUnbilled:[401,403,404,429].includes(code)};
+    let response: Response;
+    let attempt = request;
+    for (;;) {
+      if (accessCurrent && !await accessCurrent()) {
+        return { ok: false, error: "اعتبار نشست یا دسترسی کاربر تغییر کرده است.", definitelyUnbilled: true };
+      }
+      response = await fetch(request.baseUrl + "/responses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + request.apiKey },
+        body: buildResponsesBody(attempt),
+        signal: controller.signal,
+      });
+      if (response.ok) break;
+      const code = response.status;
+      const rejectsTemperature = code === 400 && typeof attempt.temperature === "number"
+        && unsupportedParameterFrom(code, await response.text()) === "temperature";
+      if (rejectsTemperature) {
+        attempt = { ...attempt, temperature: null };
+        continue;
+      }
+      if (!response.bodyUsed) await response.body?.cancel().catch(() => {});
+      return { ok: false, error: `Responses API پاسخ موفق نداد (HTTP ${code}). سازگاری مدل، کلید و تنظیمات را بررسی کنید.`, definitelyUnbilled: [401, 403, 404, 429].includes(code) };
     }
     const p=await response.json() as {status?:string;error?:unknown;output_text?:string;output?:Record<string,unknown>[];usage?:{input_tokens?:number;output_tokens?:number}};
     const usage=typeof p.usage?.input_tokens==="number"&&typeof p.usage?.output_tokens==="number"?{promptTokens:p.usage.input_tokens,completionTokens:p.usage.output_tokens}:undefined;

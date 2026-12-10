@@ -2,6 +2,7 @@ import { api } from "./client";
 import type { WorkflowRule } from "../types";
 import type { AssistantProposal } from "../utils/assistantActions";
 import type { AssistantDurationReport, DurationReportPage, DurationReportView } from "../utils/assistantReports";
+import type { WorkspaceReadiness } from "../utils/assistant";
 
 export type { AssistantProposal } from "../utils/assistantActions";
 
@@ -204,4 +205,5 @@ export const assistantApi = {
     api.put<{ apiKeyHint: string | null }>("/api/assistant/key", { clear: true }),
 
   test: () => api.post<{ ok: boolean; error?: string; reply?: string }>("/api/assistant/test", {}),
+  testWorkspaceReadiness: () => api.postQuietly<WorkspaceReadiness>("/api/assistant/workspace-readiness", {}),
 };
