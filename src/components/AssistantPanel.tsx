@@ -86,6 +86,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [files, setFiles] = useState<File[]>([]);
+  const [documents,setDocuments] = useState<{name:string;read:boolean;problem?:string}[]>([]);
   const [fileError, setFileError] = useState('');
   const [historySearch, setHistorySearch] = useState('');
   const [historyPage, setHistoryPage] = useState(1);
@@ -136,6 +137,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
       const result = await assistantApi.conversation(id);
       setConversationId(id);
       setTurns(result.turns);
+      setDocuments(result.documents ?? []);
       setFiles([]); setFileError('');
       setDraft('');
       setShowSteps(null);
@@ -149,6 +151,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
     if (busy || working || historyLoading || sendGuard.current) return;
     setConversationId(null);
     setTurns([]);
+    setDocuments([]);
     setFiles([]); setFileError('');
     setDraft('');
     setShowSteps(null);
@@ -160,7 +163,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
     setHistoryLoading(true);
     try {
       await assistantApi.deleteConversation(conversationId);
-      setConversationId(null); setTurns([]); setDraft(''); setShowSteps(null); setFiles([]); setFileError('');
+      setConversationId(null); setTurns([]); setDocuments([]); setDraft(''); setShowSteps(null); setFiles([]); setFileError('');
       setHistoryRefresh(n => n + 1);
     } catch (err) {
       setHistoryError(err instanceof ApiError ? err.message : 'حذف گفتگو ناموفق بود.');
@@ -185,6 +188,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
         setConversationId(id);
         const result = await assistantApi.sendConversation(id, question, files);
         answer = result;
+        setDocuments(result.documents ?? []);
         setFiles([]); setFileError('');
         setHistoryRefresh(n => n + 1);
       } else {
@@ -486,7 +490,12 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
                     {files.map((file,i)=><span key={i} className="inline-flex items-center gap-1 border border-slate-200 bg-slate-50 rounded-lg px-2 py-1 text-xs"><Paperclip size={12}/>{file.name}<button type="button" aria-label="حذف پیوست" disabled={busy} onClick={()=>setFiles(old=>old.filter((_,n)=>n!==i))}><X size={12}/></button></span>)}
                   </div>}
                   {fileError && <p role="alert" className="text-xs text-rose-700">{fileError}</p>}
-                  {files.length > 0 && <p className="text-[11px] text-slate-500">فایل‌ها برای تحلیل به ارائه‌دهنده مدل ارسال می‌شوند. تحلیل پیوست فقط خواندنی است و اصل فایل برای پیام بعد دوباره ارسال نمی‌شود.</p>}
+                  {documents.length > 0 && <div className="rounded-lg border border-indigo-100 bg-indigo-50 p-2 text-xs space-y-1">
+                    <div className="font-semibold text-indigo-800">گفتگو درباره سند فعال</div>
+                    {documents.map((doc,i)=><div key={i} className="break-all">{doc.name}{!doc.read && <span className="text-amber-700"> — {doc.problem || 'نیاز به پیوست مجدد'}</span>}</div>)}
+                    <p className="text-slate-600">سوال بعدی نیز از همین سند پاسخ داده می‌شود. برای تغییر سند، فایل جدید بفرستید؛ برای کار با ERP، گفتگوی جدید بسازید.</p>
+                  </div>}
+                  {files.length > 0 && <p className="text-[11px] text-slate-500">فایل‌ها برای تحلیل به ارائه‌دهنده مدل ارسال می‌شوند. متن استخراج‌شده در تاریخچه خصوصی گفتگو نگهداری می‌شود؛ اصل فایل و تصویر ذخیره نمی‌شوند. پیوست جدید جایگزین سند فعال قبلی است.</p>}
                 </div>
               )}
               <div className="flex items-end gap-2">

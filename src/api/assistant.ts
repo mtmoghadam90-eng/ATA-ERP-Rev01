@@ -119,6 +119,8 @@ export interface ConversationSummary {
   updatedAt: string;
 }
 
+export type ConversationDocument = {name:string;read:boolean;problem?:string};
+
 export interface SavedAssistantTurn {
   role: "user" | "assistant";
   content: string;
@@ -132,7 +134,7 @@ export const assistantApi = {
   createConversation: () =>
     api.post<{ conversation: ConversationSummary }>("/api/assistant/conversations", {}),
   conversation: (id: string) =>
-    api.get<{ conversation: ConversationSummary; turns: SavedAssistantTurn[] }>(`/api/assistant/conversations/${encodeURIComponent(id)}`),
+    api.get<{ conversation: ConversationSummary; turns: SavedAssistantTurn[]; documents?: ConversationDocument[] }>(`/api/assistant/conversations/${encodeURIComponent(id)}`),
   sendConversation: (id: string, question: string, attachments: File[] = []) => {
     let body: FormData | { question: string } = { question };
     if (attachments.length) {
@@ -141,7 +143,7 @@ export const assistantApi = {
       for (const file of attachments) form.append("attachments", file);
       body = form;
     }
-    return api.post<AssistantAnswer & { conversation: ConversationSummary }>(
+    return api.post<AssistantAnswer & { conversation: ConversationSummary; documents?: ConversationDocument[] }>(
       `/api/assistant/conversations/${encodeURIComponent(id)}/messages`, body,
     );
   },

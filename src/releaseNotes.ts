@@ -7,6 +7,7 @@ interface ReleaseNote {
 // Add new releases at the top with a higher ID, even for releases on the same day.
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { id: 14, date: '2026-12-10', changes: [{title:'ادامه گفتگو درباره فایل پیوست',description:'سوال‌های بعدی از متن استخراج‌شده سند فعال پاسخ داده می‌شوند، حتی پس از باز کردن دوباره گفتگو. برای فایل‌های قدیمی یا بررسی دوباره تصویر، فایل را مجدداً پیوست کنید؛ برای کار با ERP گفتگوی جدید بسازید.'}] },
   {
     id: 13,
     date: '2026-12-10',
