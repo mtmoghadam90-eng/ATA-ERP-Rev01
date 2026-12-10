@@ -131,6 +131,14 @@ export default function AssistantSettingsPanel({ settings, updateSettings }: Pro
           </span>
         </label>
 
+        <div>
+          <label className={label}>موتور ارتباط فضای کار هوشمند</label>
+          <select className={field} value={assistant.workspaceApiMode ?? 'chat-completions'} onChange={e=>patch({workspaceApiMode:e.target.value==='responses'?'responses':'chat-completions'})}>
+            <option value="chat-completions">Chat Completions (سازگار با نسخه فعلی)</option>
+            <option value="responses">Responses API (آزمایشی)</option>
+          </select>
+          <p className="text-[11px] text-slate-500 mt-1">موتور جدید در همان فضای کار و با مجوز و سقف هزینه فعلی کار می‌کند. پس از ذخیره تنظیمات، اتصال را آزمایش کنید. مدل باید از Responses و برای PDF مستقیم از ورودی فایل پشتیبانی کند. در فضای کار، «پرسش عمومی» با انتخاب کاربر فعال می‌شود.</p>
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
           <div>
             <label className={label}>آدرس پایه سرویس (Base URL)</label>

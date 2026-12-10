@@ -15,6 +15,7 @@
 import { DroppableParameter, unsupportedParameterFrom } from "../../../utils/assistant";
 import type { AuthUser } from "../../auth";
 import { authenticatedAccessCurrent } from "../userService";
+import { buildResponsesBody, callResponsesProvider } from "./responsesProvider";
 
 export interface ChatToolDefinition {
   name: string;
@@ -40,18 +41,20 @@ export interface ChatToolCall {
  */
 export type ChatContentPart =
   | { type: "text"; text: string }
-  | { type: "image_url"; image_url: { url: string } };
+  | { type: "image_url"; image_url: { url: string } }
+  | { type: "input_file"; filename: string; file_data: string };
 
 export type ChatMessage =
   | { role: "system"; content: string }
   | { role: "user"; content: string | ChatContentPart[] }
-  | { role: "assistant"; content: string | null; tool_calls?: ChatToolCall[] }
+  | { role: "assistant"; content: string | null; tool_calls?: ChatToolCall[]; responseItems?: Record<string, unknown>[] }
   | { role: "tool"; content: string; tool_call_id: string };
 
 export interface ChatResult {
   ok: boolean;
   content?: string;
   toolCalls?: ChatToolCall[];
+  responseItems?: Record<string, unknown>[];
   error?: string;
   usage?: { promptTokens: number; completionTokens: number };
   /** The request was blocked locally or explicitly refused before inference. */
@@ -111,6 +114,7 @@ function describeFailure(status: number, body: string): string {
 }
 
 export interface ChatRequest {
+  apiMode?: "chat-completions" | "responses";
   baseUrl: string;
   apiKey: string;
   model: string;
@@ -161,19 +165,20 @@ function buildBody(request: ChatRequest, dropped: Set<DroppableParameter>): stri
 }
 
 export async function chat(request: ChatRequest): Promise<ChatResult> {
+  const invoke = request.apiMode === "responses" ? callResponsesProvider : callProvider;
   const actor = request.usageContext?.actor;
-  if (!actor) return callProvider(request);
+  if (!actor) return invoke(request);
   const { reserveAssistantUsage, settleAssistantUsage } = await import("./usage");
   let reservation: Awaited<ReturnType<typeof reserveAssistantUsage>>;
   try {
-    reservation = await reserveAssistantUsage(request, Buffer.byteLength(buildBody(request, new Set()), "utf8"));
+    reservation = await reserveAssistantUsage(request, Buffer.byteLength(request.apiMode === "responses" ? buildResponsesBody(request) : buildBody(request, new Set()), "utf8"));
   } catch (err) {
     console.error("[assistant] reservation failed", err);
     return {ok:false,error:"کنترل سقف مصرف ممکن نشد؛ درخواست به سرویس ارسال نشد."};
   }
   if ("error" in reservation) return {ok:false,error:reservation.error};
   const stillAuthorized = () => authenticatedAccessCurrent(actor).catch(() => false);
-  const result = await callProvider(request, stillAuthorized);
+  const result = await invoke(request, stillAuthorized);
   try {
     await settleAssistantUsage(reservation, result);
   } catch (err) {

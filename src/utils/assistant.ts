@@ -10,6 +10,7 @@
 /** What the settings screen stores. The API key is **not** here — see below. */
 export interface AssistantConfig {
   enabled: boolean;
+  workspaceApiMode?: 'chat-completions' | 'responses';
   /**
    * The provider's base URL, up to and including `/v1`.
    *
@@ -107,6 +108,7 @@ export function resolveAssistantConfig(
   const raw = stored ?? {};
   return {
     enabled: raw.enabled === true,
+    ...(raw.workspaceApiMode === 'responses' ? {workspaceApiMode:'responses' as const} : {}),
     baseUrl: String(raw.baseUrl ?? "").trim().replace(/\/+$/, "")
       || DEFAULT_ASSISTANT_CONFIG.baseUrl,
     model: String(raw.model ?? "").trim() || DEFAULT_ASSISTANT_CONFIG.model,

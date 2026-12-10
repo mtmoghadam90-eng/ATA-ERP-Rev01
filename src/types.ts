@@ -902,6 +902,7 @@ export interface ERPSettings {
    * fills in and bounds every field.
    */
   assistant?: {
+    workspaceApiMode?: 'chat-completions' | 'responses';
     enabled?: boolean;
     /** Base URL up to and including `/v1`; OpenAI-compatible. */
     baseUrl?: string;

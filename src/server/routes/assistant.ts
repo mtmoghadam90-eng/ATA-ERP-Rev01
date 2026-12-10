@@ -79,6 +79,7 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
         enabled: config.enabled,
         configured: !!(await loadApiKey()),
         actionsAllowed: config.allowActions && mayUseAssistantActions(user),
+        generalQuestions: config.workspaceApiMode === "responses",
       });
     } catch (err) {
       sendError(res, err, "GET /api/assistant/status");
