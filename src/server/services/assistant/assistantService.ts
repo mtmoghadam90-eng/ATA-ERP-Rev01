@@ -1,7 +1,7 @@
 import { getDb } from "../../db";
 import { AuthUser, canSeeCosts } from "../../auth";
 import { loadSettings } from "../../settings";
-import { routeWorkspaceQuestion, type PlannedReport, type WorkspaceSource } from "./workspaceRouting";
+import { routeWorkspaceQuestion, type PlannedRead, type WorkspaceSource } from "./workspaceRouting";
 export type { WorkspaceSource } from "./workspaceRouting";
 import { getTodayShamsi } from "../../../dateUtils";
 import {
@@ -136,14 +136,6 @@ const reportFormatters: Record<string, (value: unknown, args: Record<string, unk
 };
 const adviceReads = new Set(["business_health_check", "process_bottlenecks", "customer_opportunities"]);
 const noEvidenceReply = "برای این سؤال هنوز گزارش قابل استنادی از ERP به دست نیامد. معیار، بازه یا موضوع مورد نظر را مشخص‌تر بگویید.";
-const plannedReports: Record<PlannedReport, { tool: string; arguments: Record<string, string> }> = {
-  demand_by_category: { tool: "product_demand", arguments: { groupBy: "CATEGORY" } },
-  purchase_ready: { tool: "process_durations", arguments: { measure: "purchase_to_goods_ready" } },
-  payment_to_goods_ready: { tool: "process_durations", arguments: { measure: "payment_to_goods_ready" } },
-  remittance: { tool: "purchase_remittance_cost", arguments: {} },
-  loss_reasons: { tool: "project_loss_reasons", arguments: {} },
-};
-
 function clarification(args: Record<string, unknown>): string {
   if (args.reason === "unsupported") return "در گزارش‌های فعلی ERP، شاخص خواسته‌شده به این شکل قابل محاسبه نیست.";
   if (args.reason === "help") return "سلام. می‌توانید دربارهٔ پروژه‌ها، فروش، سود ناخالص، دلایل باخت، تقاضای کالا یا زمان انجام کارها بپرسید.";
@@ -218,7 +210,10 @@ export async function answerWorkspaceQuestion({
   };
   const last = history.at(-1);
   const names = attachmentsInput.length ? attachmentsInput.map(f => f.name) : activeDocuments.map(f => f.name);
-  const routing = workspace ? await routeWorkspaceQuestion(providerRequest, history, names, !!attachmentsInput.length) : null;
+  const availableTools = assistantTools();
+  const routing = workspace ? await routeWorkspaceQuestion(
+    providerRequest, history, names, !!attachmentsInput.length, toolDefinitions(availableTools), getTodayShamsi(),
+  ) : null;
   if (routing && "error" in routing) return { answer: { ok: false, error: routing.error } };
   const source = routing?.source ?? "erp";
   const finish = (answer: AssistantAnswer, documentContext?: ReadableAttachment[]) => ({
@@ -311,8 +306,8 @@ export async function answerWorkspaceQuestion({
   const settings = await loadSettings() as { companyInfo?: { name?: string } } | undefined;
   const answer = await runAssistantTurn({
     history, user, priorReportId, config, apiKey: apiKey!, companyName: settings?.companyInfo?.name,
-    documentParts, plannedReport: routing?.report, mixed: source === "erp_document" || source === "erp_general",
-  });
+    documentParts, plannedReads: routing?.reads, mixed: source === "erp_document" || source === "erp_general",
+  }, availableTools);
   const reply = [answer.reply, documentNotice].filter(Boolean).join("\n\n");
   return finish({ ...answer, ...(reply ? { reply } : {}), attachments: attachmentStatus }, answer.ok ? documentContext : undefined);
 }
@@ -325,11 +320,14 @@ export async function runAssistantTurn(input: {
   apiKey: string;
   companyName?: string;
   documentParts?: ChatContentPart[];
-  plannedReport?: PlannedReport;
+  plannedReads?: PlannedRead[];
   mixed?: boolean;
 }, tools = assistantTools(), callModel = chat): Promise<AssistantAnswer> {
   const { history, user, priorReportId, config, apiKey, companyName, documentParts, mixed } = input;
-  const plan = input.plannedReport ? plannedReports[input.plannedReport] : undefined;
+  const planned = new Map((input.plannedReads ?? []).map(read => [read.tool, read.arguments]));
+  const plan = planned.size > 0;
+  const completedReads = new Set<string>();
+  const hasPendingReads = () => [...planned.keys()].some(name => !completedReads.has(name));
   const byName = new Map<string, AssistantTool>(tools.map((t) => [t.definition.name, t]));
   const todayJalali = getTodayShamsi();
 
@@ -342,14 +340,14 @@ export async function runAssistantTurn(input: {
    * There is no path from here to a row in the database; that is
    * `confirmProposal`, and it runs when a person presses a button.
    */
-  const actions = config.allowActions && !plan ? assistantActionsFor(user) : [];
+  const actions = config.allowActions ? assistantActionsFor(user) : [];
   const actionByName = new Map(actions.map((a) => [a.definition.name, a]));
   const scoped = !plan && config.maxToolCalls >= 3;
   const enabledReadTools = new Set(initialReadTools);
   const fixedDefinitions = [
     clarifyQuestionTool,
     ...(scoped ? [requestDataTool] : []),
-    ...(priorReportId && !plan ? [previousDurationTool] : []),
+    ...(priorReportId ? [previousDurationTool] : []),
     ...actions.map((a) => a.definition),
   ];
 
@@ -366,8 +364,8 @@ export async function runAssistantTurn(input: {
         extra: config.systemPrompt,
       })
         + (scoped ? "\nاگر ابزار خواندن لازم هنوز در فهرست فعلی نیست، اول با request_erp_data فقط حوزه‌های لازم را فعال کن و بعد ابزار مربوط را صدا بزن." : "")
-        + (plan ? `\nگزارش بخش ERP را با ${plan.tool} اجرا کن. مقدارهای ثابت ${JSON.stringify(plan.arguments)} هستند. محدودیت‌های صریح کاربر را در فیلترهای همان ابزار اعمال کن.` : "")
-        + (priorReportId && !plan ? "\nبرای فهرست یا تنظیم حذف دادهٔ پرت روی همان گزارش قبلی، reopen_duration_report را اجرا کن." : "")
+        + (plan ? `\nبرنامهٔ خواندن بخش ERP ${JSON.stringify(input.plannedReads)} است. معیارهای مشخص را حفظ کن. شناسه‌های نامعلوم را از نتیجهٔ ابزار جستجو بگیر. هر خواندن لازم را اجرا کن و اگر دادهٔ لازم را پیدا نکردی مشخص کن کدام بخش ناقص است.` : "")
+        + (priorReportId ? "\nبرای فهرست یا تنظیم حذف دادهٔ پرت روی همان گزارش قبلی، reopen_duration_report را اجرا کن." : "")
         + (mixed ? "\nپرسش ترکیبی است. بخش مربوط به ERP به ابزار نیاز دارد. ERP گزارش و ارقام تأییدشده را جداگانه اضافه می‌کند. در متن، فقط بخش عمومی یا سند را پاسخ بده و ارتباطش با نتیجهٔ ERP را کوتاه توضیح بده. اگر ERP خطا داد دربارهٔ وضعیت شرکت ادعا نکن." : "")
         + (documentParts ? "\n" + documentInstructions : ""),
     },
@@ -393,7 +391,7 @@ export async function runAssistantTurn(input: {
 
   for (let round = 0; round < config.maxToolCalls; round++) {
     const offered = plan
-      ? tools.filter(({ definition }) => definition.name === plan.tool || definition.name === "search_customers")
+      ? tools.filter(({ definition }) => planned.has(definition.name))
       : scoped ? tools.filter((tool) => enabledReadTools.has(tool.definition.name)) : tools;
     const result = await callModel({
       apiMode: config.workspaceApiMode,
@@ -403,7 +401,7 @@ export async function runAssistantTurn(input: {
       model: config.model,
       messages,
       tools: [...toolDefinitions(offered), ...fixedDefinitions],
-      requireTool: !hasRecordEvidence && !hasAdviceEvidence && !recordPage && !reports.length && !verifiedAnswers.length && !proposals.length,
+      requireTool: hasPendingReads() || (!hasRecordEvidence && !hasAdviceEvidence && !recordPage && !reports.length && !verifiedAnswers.length && !proposals.length),
       temperature: config.temperature,
       maxTokens: config.maxTokens,
       timeoutSeconds: config.timeoutSeconds,
@@ -415,17 +413,17 @@ export async function runAssistantTurn(input: {
 
     const calls = result.toolCalls ?? [];
     if (calls.length === 0) {
-      if (mixed && (verifiedAnswers.length || reports.length || (!plan && recordPage))) {
+      if (mixed && !hasPendingReads() && (verifiedAnswers.length || reports.length || recordPage)) {
         return {
           ok: true, steps, reports, proposals, usage: { promptTokens, completionTokens },
-          reply: [result.content?.trim(), ...verifiedAnswers, plan ? null : recordPage, ...reportErrors].filter(Boolean).join("\n\n") || undefined,
+          reply: [result.content?.trim(), ...verifiedAnswers, recordPage, ...reportErrors].filter(Boolean).join("\n\n") || undefined,
         };
       }
-      const grounded = !plan && (proposals.length > 0 || (!reportErrors.length && (
+      const grounded = !hasPendingReads() && (proposals.length > 0 || (!reportErrors.length && (
         purpose === "business_advice" ? hasAdviceEvidence : hasRecordEvidence
       )));
       if (!grounded) {
-        if (!plan && recordPage && !reportErrors.length && purpose !== "business_advice") {
+        if (!hasPendingReads() && recordPage && !reportErrors.length && purpose !== "business_advice") {
           return { ok: true, reply: recordPage, steps, usage: { promptTokens, completionTokens } };
         }
         if (!retriedWithoutEvidence && round + 1 < config.maxToolCalls) {
@@ -483,7 +481,7 @@ export async function runAssistantTurn(input: {
       }
 
       const tool = byName.get(call.name);
-      const reopen = !plan && !!priorReportId && call.name === previousDurationTool.name;
+      const reopen = !!priorReportId && call.name === previousDurationTool.name;
       const requestData = scoped && call.name === requestDataTool.name;
       const clarify = call.name === clarifyQuestionTool.name;
       const formatter = Object.hasOwn(reportFormatters, call.name) ? reportFormatters[call.name] : undefined;
@@ -519,7 +517,8 @@ export async function runAssistantTurn(input: {
 
       try {
         let value: unknown;
-        if (plan?.tool === call.name) Object.assign(parsed, plan.arguments);
+        const criteria = planned.get(call.name);
+        if (criteria) Object.assign(parsed, criteria);
         const invalid = management || clarify
           ? reportArgsError(clarify ? clarifyQuestionTool : reopen ? previousDurationTool : tool!.definition, parsed) : null;
         if (invalid) value = { error: invalid };
@@ -564,6 +563,7 @@ export async function runAssistantTurn(input: {
         const { content, complete } = serialiseResult(value);
         const partialDemand = call.name === "product_demand" && (value as DemandReport | undefined)?.truncated;
         const ok = !error && !partialDemand && (management || complete);
+        if (ok) completedReads.add(call.name);
         if (ok && tool && !management) {
           const page = formatRecordPage(call.name, value);
           if (page) recordPage = page;
@@ -596,7 +596,7 @@ export async function runAssistantTurn(input: {
       }
     }
     if (roundReportErrors.length) reportErrors = [...new Set(roundReportErrors)];
-    if ((!mixed && (verifiedAnswers.length || reports.length)) || followUpQuestion) {
+    if ((!mixed && !hasPendingReads() && (verifiedAnswers.length || reports.length)) || followUpQuestion) {
       return {
         ok: true, reports, proposals, steps,
         reply: [...verifiedAnswers, ...(verifiedAnswers.length || reports.length ? roundReportErrors : reportErrors), followUpQuestion]
@@ -608,10 +608,10 @@ export async function runAssistantTurn(input: {
 
   if (verifiedAnswers.length || reports.length) return {
     ok: true, reports, proposals, steps, usage: { promptTokens, completionTokens },
-    reply: [...verifiedAnswers, ...reportErrors].join("\n\n") || undefined,
+    reply: [...verifiedAnswers, ...reportErrors, ...(hasPendingReads() ? ["بخشی از داده‌های لازم برای پاسخ از ERP دریافت نشد."] : [])].join("\n\n") || undefined,
   };
   if (reportErrors.length) return { ok: true, reply: reportErrors.join("\n\n"), steps, proposals };
-  if (!plan && recordPage) return { ok: true, reply: recordPage, steps, proposals };
+  if (!hasPendingReads() && recordPage) return { ok: true, reply: recordPage, steps, proposals };
   return {
     ok: false,
     error: `پاسخ در ${config.maxToolCalls} مرحله جمع نشد. سوال را کوچک‌تر بپرسید یا سقف مراحل را در تنظیمات بالا ببرید.`,

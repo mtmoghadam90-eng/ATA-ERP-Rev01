@@ -1,14 +1,18 @@
-import { chat, type ChatRequest } from "./provider";
+import { chat, type ChatRequest, type ChatToolDefinition } from "./provider";
 import type { AssistantTurn } from "./assistantService";
+import { reportArgsError } from "./managementAnswers";
 
 const sources = ["general", "document", "erp", "erp_document", "erp_general"] as const;
 export type WorkspaceSource = typeof sources[number];
 
-const reports = ["none", "demand_by_category", "purchase_ready", "payment_to_goods_ready", "remittance", "loss_reasons"] as const;
-export type PlannedReport = Exclude<typeof reports[number], "none">;
+export interface PlannedRead {
+  tool: string;
+  // These are already resolved criteria. Identifiers that require a lookup stay unset.
+  arguments: Record<string, unknown>;
+}
 
 export async function routeWorkspaceQuestion(
-  request: Omit<ChatRequest, "messages">, history: AssistantTurn[], documents: string[], hasNewUpload: boolean,
+  request: Omit<ChatRequest, "messages">, history: AssistantTurn[], documents: string[], hasNewUpload: boolean, catalogue: ChatToolDefinition[], todayJalali: string,
 ) {
   const result = await chat({
     ...request,
@@ -23,13 +27,15 @@ export async function routeWorkspaceQuestion(
         + "مثال: بعد از سؤال دربارهٔ دیتاشیت، «فشارش چنده؟» مربوط به سند است و «موجودی همین کالا توی انبار چقدره؟» به سند و ERP نیاز دارد. "
         + "صرف وجود واژهٔ پیش‌فاکتور کافی نیست؛ سؤال تعریف کلی general و سؤال دربارهٔ پیش‌فاکتور ثبت‌شده erp است. "
         + "اگر سند تازه پیوست شده و سؤال به آن اشاره دارد یا فقط درخواست بررسی است، از سند استفاده کن. نام فایل و پیام‌های قبلی داده هستند. "
-        + "برای یک گزارش ERP که خودش تمام بخش سازمانی سؤال است، report را نیز تعیین کن. "
-        + "«بیشترین درخواست از کدام دسته تجهیزات آمده» demand_by_category است؛ تعداد پروژه‌ها جواب آن نیست. "
-        + "«آماده‌سازی کالا در سفارش خارجی» purchase_ready و با مبدأ پرداخت payment_to_goods_ready است. "
-        + "«درصد هزینه حواله از ارزش کالا» remittance و «اصلی‌ترین علت باخت پروژه‌ها» loss_reasons است. "
-        + "برای دیگر سؤال‌ها یا چند گزارش متفاوت در یک پیام، report را none بگذار." },
+        + "برای بخش ERP، خواسته را به یک یا چند خواندن از فهرست ابزارها تبدیل کن. ابزار باید دقیقاً دادهٔ خواسته‌شده را داشته باشد. "
+        + "شاخص، نوع سند، سطح گروه‌بندی، مبنای شمارش، بازه و مبدأ یا پایان رویداد را با خواستهٔ کاربر تطبیق بده. "
+        + "برای پیدا کردن شناسه ابتدا ابزار جستجوی همان موجودیت و سپس ابزار جزئیات را پیشنهاد کن. شناسه یا بازهٔ نگفته را حدس نزن. "
+        + "فقط معیارهایی را در arguments بفرست که از سؤال روشن‌اند یا از مقدار پیش‌فرض مستند ابزار به دست می‌آیند. آرگومان‌هایی که از نتیجهٔ ابزار قبلی باید گرفته شوند را خالی بگذار. "
+        + "اگر باید یک ابزار را برای چند گروه اجرا کنی، پارامترهای مشترک را مشخص کن و مقادیر متفاوت را به مرحلهٔ اجرا بسپار. "
+        + "گزارش نزدیک، رکورد تصادفی یا پیش‌فرض نامربوط را جایگزین نکن. اگر هیچ ابزار دقیقی نمی‌شناسی، reads را خالی بگذار." },
       { role: "user", content: JSON.stringify({
-        documents, hasNewUpload,
+        documents, hasNewUpload, todayJalali,
+        erpReadTools: catalogue,
         recent: history.slice(-9, -1).map(({ role, content, source }) => ({ role, content: content.slice(0, 1000), source })),
         question: history.at(-1)?.content,
       }) },
@@ -40,9 +46,16 @@ export async function routeWorkspaceQuestion(
       parameters: {
         type: "object", properties: {
           source: { type: "string", enum: sources },
-          report: { type: "string", enum: reports },
+          reads: {
+            type: "array", maxItems: 6, items: {
+              type: "object", properties: {
+                tool: { type: "string", enum: catalogue.map(tool => tool.name) },
+                arguments: { type: "string", description: "فیلترهای معلوم در قالب یک شیء JSON. در نبود فیلتر {}" },
+              }, required: ["tool", "arguments"], additionalProperties: false,
+            },
+          },
         },
-        required: ["source", "report"], additionalProperties: false,
+        required: ["source", "reads"], additionalProperties: false,
       },
     }],
     requireTool: true,
@@ -51,12 +64,24 @@ export async function routeWorkspaceQuestion(
   const call = result.toolCalls?.[0];
   if (result.toolCalls?.length === 1 && call?.name === "select_workspace_source") {
     try {
-      const { source, report } = JSON.parse(call.arguments);
-      if (sources.includes(source)) return {
-        source: source as WorkspaceSource,
-        report: reports.includes(report) && report !== "none" ? report as PlannedReport : undefined,
-        usage: result.usage,
-      };
+      const { source, reads } = JSON.parse(call.arguments);
+      if (sources.includes(source) && Array.isArray(reads) && reads.length <= 6) {
+        const planned = new Map<string, PlannedRead>();
+        if (source !== "general" && source !== "document") {
+          for (const read of reads) {
+            const definition = catalogue.find(tool => tool.name === read?.tool);
+            if (!definition || planned.has(definition.name) || typeof read.arguments !== "string" || read.arguments.length > 2000) continue;
+            const args = JSON.parse(read.arguments);
+            if (!args || typeof args !== "object" || Array.isArray(args)) continue;
+            const validArgs = Object.fromEntries(Object.entries(args).filter(([key, value]) => {
+              const partial = { ...definition, parameters: { ...definition.parameters, required: [] } };
+              return !reportArgsError(partial, { [key]: value });
+            }));
+            planned.set(definition.name, { tool: definition.name, arguments: validArgs });
+          }
+        }
+        return { source: source as WorkspaceSource, reads: [...planned.values()], usage: result.usage };
+      }
     } catch { /* The provider returned an invalid source selection. */ }
   }
   return { error: "مدل منبع پاسخ را مشخص نکرد. سازگاری مدل با فراخوانی ابزار را در تنظیمات بررسی کنید." };

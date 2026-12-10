@@ -32,12 +32,25 @@ let calls = 0;
 let modelStatus = 200;
 let lastModelBody: { messages: {content: unknown}[]; tools?: unknown } | null = null;
 function mockSource(input: string) {
-  const { question, documents } = JSON.parse(input) as { question: string; documents: string[] };
-  if (question.includes("general-history-marker")) return { source: "general", report: "none" };
-  if (question.includes("سند و ERP")) return { source: "erp_document", report: "purchase_ready" };
-  if (question.includes("دسته تجهیزات")) return { source: "erp", report: "demand_by_category" };
-  if (documents.length && !/گزارش انبار|فروش قطعی|سفارش خارجی/.test(question)) return { source: "document", report: "none" };
-  return { source: "erp", report: "none" };
+  const { question, documents, erpReadTools } = JSON.parse(input) as {
+    question: string; documents: string[]; erpReadTools: { name: string }[];
+  };
+  const read = (tool: string, args: object) => {
+    assert.ok(erpReadTools.some(definition => definition.name === tool));
+    return { tool, arguments: JSON.stringify(args) };
+  };
+  if (question.includes("general-history-marker")) return { source: "general", reads: [] };
+  if (question.includes("سند و ERP")) return {
+    source: "erp_document", reads: [read("process_durations", { measure: "purchase_to_goods_ready" })],
+  };
+  if (question.includes("دسته تجهیزات")) return {
+    source: "erp", reads: [read("product_demand", { groupBy: "CATEGORY" })],
+  };
+  if (question.includes("دو گزارش مستقل")) return {
+    source: "erp", reads: [read("process_durations", { measure: "shipment_to_clearance" }), read("project_loss_reasons", {})],
+  };
+  if (documents.length && !/گزارش انبار|فروش قطعی|سفارش خارجی/.test(question)) return { source: "document", reads: [] };
+  return { source: "erp", reads: [] };
 }
 model.post("/v1/chat/completions",(req,res)=>{
   calls++;
@@ -79,8 +92,14 @@ model.post("/v1/responses",(req,res)=>{
   }
   const prompt = JSON.stringify(input.at(-1));
   const continuation = input.filter((item: {type: string}) => item.type === "function_call_output");
+  const lastQuestion = JSON.stringify(input.filter((item: {role?: string}) => item.role === "user").at(-1));
+  if (lastQuestion.includes("دو گزارش مستقل")) {
+    return output(continuation.length
+      ? [tool("project_loss_reasons", {})]
+      : [tool("process_durations", { measure: "purchase_to_warehouse" })]);
+  }
   if (continuation.length) {
-    if (JSON.stringify(input.filter((item: {role?: string}) => item.role === "user").at(-1)).includes("دسته تجهیزات")) {
+    if (lastQuestion.includes("دسته تجهیزات")) {
       return output([tool("product_demand", { groupBy: "PRODUCT" })]);
     }
     return output(continuation.some((item: {output: string}) => item.output.includes("displayedByErp"))
@@ -253,6 +272,11 @@ try{
   assert.deepEqual(categories.data.steps.map(({tool, ok}: {tool: string; ok: boolean}) => [tool, ok]), [
     ["management_metrics", false], ["product_demand", true],
   ]);
+  const twoReports = await request(u.id, `/conversations/${pilot}/messages`, "POST", { question: "دو گزارش مستقل از فاصله حمل تا ترخیص و علت باخت‌ها بده" });
+  assert.equal(twoReports.data.ok, true);
+  assert.match(twoReports.data.reports[0].measured, /از حمل تا ترخیص/);
+  assert.match(twoReports.data.reply, /پروژه.*باخته/);
+  assert.deepEqual(twoReports.data.steps.map(({tool}: {tool: string}) => tool), ["process_durations", "project_loss_reasons"]);
   const direct=new FormData();
   const datasheet = samplePdf([
     "Tag: 200-FIT-202",
@@ -276,6 +300,10 @@ try{
   assert.equal(erpAfterPdf.data.ok, true);
   assert.ok(lastResponsesBody.tools, "ERP remains available in a chat with an active document");
   assert.ok(!JSON.stringify(lastResponsesBody.input).includes("base64,"));
+  const generalAfterPdf = await request(u.id, `/conversations/${pilot}/messages`, "POST", { question: "general-history-marker توضیح عمومی" });
+  assert.match(generalAfterPdf.data.reply, /پاسخ عمومی آزمایشی/);
+  assert.equal(lastResponsesBody.tools, undefined);
+  assert.ok(!JSON.stringify(lastResponsesBody.input).includes("200-FIT-202"));
   const textSource = new FormData();
   textSource.append("question", "سند جدید");
   textSource.append("attachments", new Blob(["pressure-barg-1-3-6"]), "pressure.txt");

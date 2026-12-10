@@ -53,7 +53,7 @@ export async function purchaseRemittanceReport(
   return {
     from: dateToJalali(from), to: dateToJalali(to), projectCode: query.projectCode,
     sampleCount, totalOrders: rows.length, missingFeeCount, invalidGoodsCount,
-    averagePercent: sampleCount ? ratioTotal * 100 / sampleCount : null,
-    weightedPercent: sampleCount ? feeTotal * 100 / goodsTotal : null,
+    averagePercent: sampleCount ? Math.round(ratioTotal * 10_000 / sampleCount) / 100 : null,
+    weightedPercent: sampleCount ? Math.round(feeTotal * 10_000 / goodsTotal) / 100 : null,
   };
 }
