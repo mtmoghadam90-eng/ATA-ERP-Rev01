@@ -137,7 +137,7 @@ export default function AssistantSettingsPanel({ settings, updateSettings }: Pro
             <option value="chat-completions">Chat Completions (سازگار با نسخه فعلی)</option>
             <option value="responses">Responses API (آزمایشی)</option>
           </select>
-          <p className="text-[11px] text-slate-500 mt-1">موتور جدید در همان فضای کار و با مجوز و سقف هزینه فعلی کار می‌کند. ابتدا ذخیره تنظیمات و تست اتصال؛ مدل باید از Responses و برای PDF مستقیم از ورودی فایل پشتیبانی کند. اصل PDF فقط هنگام پیوست ارسال می‌شود.</p>
+          <p className="text-[11px] text-slate-500 mt-1">موتور جدید در همان فضای کار و با مجوز و سقف هزینه فعلی کار می‌کند. پس از ذخیره تنظیمات، اتصال را آزمایش کنید. مدل باید از Responses و برای PDF مستقیم از ورودی فایل پشتیبانی کند. در فضای کار، «پرسش عمومی» با انتخاب کاربر فعال می‌شود.</p>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
           <div>

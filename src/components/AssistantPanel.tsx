@@ -3,7 +3,7 @@ import { AlertTriangle, Bot, Check, ChevronDown, Loader2, Paperclip, Send, Spark
 import { ApiError } from '../api/client';
 import { MAX_ASSISTANT_ATTACHMENTS, assistantAttachmentProblem } from '../utils/assistantAttachments';
 import { dataChanged } from '../api/liveData';
-import { AssistantAnswer, AssistantProposal, AssistantStep, ConversationSummary, assistantApi } from '../api/assistant';
+import { AssistantAnswer, AssistantProposal, AssistantStatus, AssistantStep, ConversationSummary, assistantApi } from '../api/assistant';
 import { actionResource } from '../utils/assistantActions';
 import type { AssistantDurationReport } from '../utils/assistantReports';
 import AssistantMarkdown from './AssistantMarkdown';
@@ -75,7 +75,7 @@ export const ADVISOR_PROMPTS: { label: string; text: string; fillOnly?: boolean 
 ];
 
 export default function AssistantPanel({ canOpenProjects = false, workspace = false }: { canOpenProjects?: boolean; workspace?: boolean }) {
-  const [status, setStatus] = useState<{ enabled: boolean; configured: boolean } | null>(null);
+  const [status, setStatus] = useState<AssistantStatus | null>(null);
   const [visible, setVisible] = useState(false);
   const [open, setOpen] = useState(true);
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -87,6 +87,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [documents,setDocuments] = useState<{name:string;read:boolean;problem?:string}[]>([]);
+  const [general, setGeneral] = useState(false);
   const [fileError, setFileError] = useState('');
   const [historySearch, setHistorySearch] = useState('');
   const [historyPage, setHistoryPage] = useState(1);
@@ -97,6 +98,8 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
   const sendGuard = useRef(false);
   const endRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const canChooseQuestionMode = workspace && status?.generalQuestions === true && !files.length && !documents.length;
+  const generalQuestion = canChooseQuestionMode && general;
 
   /*
    * Asked once, on mount, with no dependencies.
@@ -111,7 +114,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
       .then((result) => {
         if (cancelled) return;
         setVisible(result.allowed);
-        setStatus({ enabled: result.enabled, configured: result.configured });
+        setStatus(result);
       })
       .catch(() => { if (!cancelled) setVisible(false); });
     return () => { cancelled = true; };
@@ -138,6 +141,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
       setConversationId(id);
       setTurns(result.turns);
       setDocuments(result.documents ?? []);
+      setGeneral(false);
       setFiles([]); setFileError('');
       setDraft('');
       setShowSteps(null);
@@ -152,6 +156,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
     setConversationId(null);
     setTurns([]);
     setDocuments([]);
+    setGeneral(false);
     setFiles([]); setFileError('');
     setDraft('');
     setShowSteps(null);
@@ -163,7 +168,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
     setHistoryLoading(true);
     try {
       await assistantApi.deleteConversation(conversationId);
-      setConversationId(null); setTurns([]); setDocuments([]); setDraft(''); setShowSteps(null); setFiles([]); setFileError('');
+      setConversationId(null); setTurns([]); setDocuments([]); setGeneral(false); setDraft(''); setShowSteps(null); setFiles([]); setFileError('');
       setHistoryRefresh(n => n + 1);
     } catch (err) {
       setHistoryError(err instanceof ApiError ? err.message : 'حذف گفتگو ناموفق بود.');
@@ -186,7 +191,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
       if (workspace) {
         const id = conversationId ?? (await assistantApi.createConversation()).conversation.id;
         setConversationId(id);
-        const result = await assistantApi.sendConversation(id, question, files);
+        const result = await assistantApi.sendConversation(id, question, files, generalQuestion);
         answer = result;
         setDocuments(result.documents ?? []);
         setFiles([]); setFileError('');
@@ -210,7 +215,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
       setBusy(false);
       sendGuard.current = false;
     }
-  }, [busy, turns, workspace, conversationId, historyLoading, files]);
+  }, [busy, turns, workspace, conversationId, historyLoading, files, generalQuestion]);
 
   /**
    * Replaces one proposal wherever it sits, leaving the conversation alone.
@@ -457,7 +462,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center gap-1.5 mb-2" data-advisor-prompts>
+              {!generalQuestion && <div className="flex flex-wrap items-center gap-1.5 mb-2" data-advisor-prompts>
                 <span className="text-[10px] font-bold text-slate-500 flex items-center gap-1">
                   <Sparkles size={11} className="text-indigo-500" />
                   مشاور کسب‌وکار:
@@ -482,7 +487,22 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
                     {prompt.label}
                   </button>
                 ))}
-              </div>
+              </div>}
+
+              {canChooseQuestionMode && (
+                <label className="flex items-center gap-2 text-xs text-slate-600">
+                  <span>نوع پرسش</span>
+                  <select
+                    value={general ? 'general' : 'erp'}
+                    onChange={(event) => setGeneral(event.target.value === 'general')}
+                    disabled={busy || historyLoading}
+                    className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-slate-700"
+                  >
+                    <option value="erp">اطلاعات ERP</option>
+                    <option value="general">پرسش عمومی</option>
+                  </select>
+                </label>
+              )}
 
               {workspace && (
                 <div className="space-y-2">
@@ -495,7 +515,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
                     {documents.map((doc,i)=><div key={i} className="break-all">{doc.name}{!doc.read && <span className="text-amber-700"> — {doc.problem || 'نیاز به پیوست مجدد'}</span>}</div>)}
                     <p className="text-slate-600">سوال بعدی نیز از همین سند پاسخ داده می‌شود. برای تغییر سند، فایل جدید بفرستید؛ برای کار با ERP، گفتگوی جدید بسازید.</p>
                   </div>}
-                  {files.length > 0 && <p className="text-[11px] text-slate-500">فایل‌ها برای تحلیل به ارائه‌دهنده مدل ارسال می‌شوند. متن استخراج‌شده در تاریخچه خصوصی گفتگو نگهداری می‌شود؛ اصل فایل و تصویر ذخیره نمی‌شوند. پیوست جدید جایگزین سند فعال قبلی است.</p>}
+                  {files.length > 0 && <p className="text-[11px] text-slate-500">فایل‌ها برای تحلیل به ارائه‌دهنده مدل ارسال می‌شوند. پس از تحلیل موفق، متن استخراج‌شده در تاریخچه خصوصی ذخیره و جایگزین سند فعال می‌شود.</p>}
                 </div>
               )}
               <div className="flex items-end gap-2">
@@ -507,6 +527,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
                     const problem = selected.map(assistantAttachmentProblem).find(Boolean);
                     if (problem || files.length + selected.length > MAX_ASSISTANT_ATTACHMENTS) {setFileError(problem || 'حداکثر ۳ فایل در هر پیام.');return;}
                     setFileError('');setFiles(old=>[...old,...selected]);
+                    if (selected.length) setGeneral(false);
                   }}/>
                 </label>}
                 <textarea

@@ -21,6 +21,7 @@ export interface AssistantStatus {
   /** Whether a provider key has been stored. */
   configured: boolean;
   actionsAllowed: boolean;
+  generalQuestions: boolean;
 }
 
 export interface AssistantStep {
@@ -136,8 +137,8 @@ export const assistantApi = {
     api.post<{ conversation: ConversationSummary }>("/api/assistant/conversations", {}),
   conversation: (id: string) =>
     api.get<{ conversation: ConversationSummary; turns: SavedAssistantTurn[]; documents?: ConversationDocument[] }>(`/api/assistant/conversations/${encodeURIComponent(id)}`),
-  sendConversation: (id: string, question: string, attachments: File[] = []) => {
-    let body: FormData | { question: string } = { question };
+  sendConversation: (id: string, question: string, attachments: File[] = [], general = false) => {
+    let body: FormData | { question: string; mode?: "general" } = general ? { question, mode: "general" } : { question };
     if (attachments.length) {
       const form = new FormData();
       form.append("question", question);

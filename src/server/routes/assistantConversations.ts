@@ -4,14 +4,15 @@ import { randomUUID } from "node:crypto";
 import { getDb } from "../db";
 import { AuthUser, sameAuthenticatedAccess } from "../auth";
 import { findAuthUser } from "../services/userService";
-import { askAssistant, type AssistantAnswer } from "../services/assistant/assistantService";
-import { readWorkspaceAttachments, type AssistantInputFile, type ReadableAttachment } from "../services/assistant/attachments";
+import { answerWorkspaceQuestion, loadAssistantConfig, type AssistantAnswer } from "../services/assistant/assistantService";
+import type { AssistantInputFile, ReadableAttachment } from "../services/assistant/attachments";
 import { authenticateBeforeBody, createRequestSlots, readRequestBody, refuseBody } from "../requestBodies";
 import { sendError } from "./types";
 import { assistantAttachmentProblem, MAX_ASSISTANT_ATTACHMENTS, MAX_ASSISTANT_ATTACHMENT_BYTES } from "../../utils/assistantAttachments";
+import { assistantUnavailableReason } from "../../utils/assistant";
 
 type Guard = (req: express.Request, res: express.Response) => Promise<AuthUser | null>;
-type SavedTurn = { role: "user" | "assistant"; content: string; failed?: boolean; reportId?: string; usage?: AssistantAnswer["usage"]; documentContext?: ReadableAttachment[] };
+type SavedTurn = { role: "user" | "assistant"; content: string; failed?: boolean; reportId?: string; usage?: AssistantAnswer["usage"]; documentContext?: ReadableAttachment[]; general?: boolean };
 
 const pageSize = 30;
 const summary = { id: true, title: true, updatedAt: true } as const;
@@ -39,12 +40,6 @@ function activeDocumentIndex(turns: SavedTurn[]): number {
 }
 function activeDocuments(turns: SavedTurn[]): ReadableAttachment[] | undefined {
   return turns[activeDocumentIndex(turns)]?.documentContext;
-}
-function persistDocuments(files: ReadableAttachment[]): ReadableAttachment[] {
-  return files.map(({name,text,problem,imageDataUrl}) => ({
-    name, ...(text ? {text} : {}),
-    ...(!text ? {problem: imageDataUrl ? "اصل تصویر ذخیره نمی‌شود؛ برای بررسی دوباره آن را پیوست کنید." : (problem || "متن قابل خواندن نیست؛ فایل را دوباره پیوست کنید.")} : {}),
-  }));
 }
 function documentInfo(files?: ReadableAttachment[]) {
   return files?.map(f => ({name:f.name,read:!!f.text,problem:f.problem})) ?? [];
@@ -100,7 +95,8 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
       const user = await owner(req, res); if (!user) return;
       const row = await getDb().assistantConversation.findFirst({ where: { id: req.params.id, ...scope(user) } });
       if (!row) { missing(res); return; }
-      res.json({ success: true, conversation: { id: row.id, title: row.title, updatedAt: row.updatedAt }, turns: readTurns(row.turns).map(({reportId: _reportId, documentContext: _context, ...turn}) => turn), documents: documentInfo(activeDocuments(readTurns(row.turns))) });
+      const turns = readTurns(row.turns);
+      res.json({ success: true, conversation: { id: row.id, title: row.title, updatedAt: row.updatedAt }, turns: turns.map(({reportId: _reportId, documentContext: _context, general: _general, ...turn}) => turn), documents: documentInfo(activeDocuments(turns)) });
     } catch(err) { sendError(res, err, "GET assistant conversation"); }
   });
   app.delete("/api/assistant/conversations/:id", async (req, res) => {
@@ -121,6 +117,11 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
       const user = await owner(req, res); if (!user) return;
       const attachments: AssistantInputFile[] = [];
       if (req.is("multipart/form-data")) {
+        const config = await loadAssistantConfig();
+        if (!config.enabled) {
+          refuseBody(req, res, 503, assistantUnavailableReason(config, false));
+          return;
+        }
         releaseAttachmentSlot = takeAttachmentSlot();
         if (!releaseAttachmentSlot) {
           refuseBody(req, res, 429, "درخواست‌های دارای پیوست در حال پردازش‌اند. کمی صبر کنید و دوباره تلاش کنید.");
@@ -152,6 +153,12 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
         refuseBody(req, res, 400, "پیوست‌ها را همراه فایل پیام ارسال کنید.");
         return;
       }
+      const mode = req.body?.mode;
+      if (mode !== undefined && mode !== "general") {
+        refuseBody(req, res, 400, "نوع پرسش معتبر نیست.");
+        return;
+      }
+      const general = mode === "general";
       const question = typeof req.body?.question === "string" ? req.body.question.trim() : "";
       if (!question || question.length > 8000) { res.status(400).json({ success: false, error: "پیام باید بین ۱ تا ۸۰۰۰ نویسه باشد." }); return; }
       const db = getDb();
@@ -169,24 +176,40 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
       // Old user and assistant messages must never reach the replacement source.
       const docIndex = activeDocumentIndex(turns);
       const scopedTurns = attachments.length ? [] : docIndex >= 0 ? turns.slice(docIndex) : turns;
-      const history = [...scopedTurns.filter(t => !t.failed).map(t => ({role: t.role, content: t.content.slice(0,8000)})), {role: "user" as const, content: question}].slice(-20);
-      // New attachments replace the active set. Otherwise reuse the exact
-      // extracted source, even after reloading the browser or a failed answer.
-      const currentFiles = attachments.length ? await readWorkspaceAttachments(attachments) : activeDocuments(turns);
-      const storedFiles = attachments.length && currentFiles ? persistDocuments(currentFiles) : undefined;
-      const answer = await askAssistant(history, user, currentFiles ? undefined : turns.at(-1)?.reportId, attachments, currentFiles);
+      const matchingTurns = scopedTurns.filter(t => !!t.general === general);
+      const history = [
+        ...matchingTurns.filter(t => !t.failed).map(t => ({ role: t.role, content: t.content.slice(0, 8000) })),
+        { role: "user" as const, content: question },
+      ].slice(-20);
+      const currentDocuments = turns[docIndex]?.documentContext;
+      const { answer, documentContext: storedFiles } = await answerWorkspaceQuestion({
+        history, user, general, priorReportId: matchingTurns.at(-1)?.reportId,
+        attachmentsInput: attachments, activeDocuments: currentDocuments,
+      });
       const fresh = await findAuthUser(user.id);
       if (!sameAuthenticatedAccess(user, fresh)) {
         res.status(403).json({success:false,error:"دسترسی تغییر کرده است؛ پاسخ نمایش داده نمی‌شود."}); return;
       }
+      if (storedFiles) {
+        const config = await loadAssistantConfig();
+        if (!config.enabled) {
+          refuseBody(req, res, 503, assistantUnavailableReason(config, false));
+          return;
+        }
+      }
       const savedQuestion = question + (attachments.length ? "\nپیوست‌ها: " + attachments.map(f => f.name).join("، ") : "");
       const previousTurns = storedFiles ? turns.map(({documentContext: _context, ...turn}) => turn) : turns;
-      const saved: SavedTurn[] = [...previousTurns, {role:"user", content:savedQuestion, ...(storedFiles ? {documentContext:storedFiles} : {})}, {role:"assistant", content:responseText(answer), failed: !answer.ok, reportId:answer.reports?.at(-1)?.id, usage:answer.usage}];
+      const questionMode = general ? { general: true } : {};
+      const saved: SavedTurn[] = [
+        ...previousTurns,
+        { role: "user", content: savedQuestion, ...questionMode, ...(storedFiles ? { documentContext: storedFiles } : {}), ...(attachments.length && !answer.ok ? { failed: true } : {}) },
+        { role: "assistant", content: responseText(answer), ...questionMode, failed: !answer.ok, reportId: answer.reports?.at(-1)?.id, usage: answer.usage },
+      ];
       const title = turns.length ? row.title : question.replace(/\s+/g," ").slice(0,100);
       const updated = await db.assistantConversation.updateMany({ where: {...where, revision:row.revision, lockId}, data: {title, turns:JSON.stringify(saved), revision:{increment:1}, lockId:null, lockUntil:null} });
       if (!updated.count) { conflict(res); return; }
       release = undefined;
-      res.json({success:true, ...answer, documents:documentInfo(storedFiles ?? currentFiles), conversation:{id:row.id,title,updatedAt:new Date()}});
+      res.json({success:true, ...answer, documents:documentInfo(storedFiles ?? currentDocuments), conversation:{id:row.id,title,updatedAt:new Date()}});
     } catch(err) { sendError(res, err, "POST assistant conversation message"); }
     finally {
       releaseAttachmentSlot?.();
