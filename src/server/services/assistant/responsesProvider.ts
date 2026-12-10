@@ -45,7 +45,7 @@ export async function callResponsesProvider(request: ChatRequest, accessCurrent?
       if(item.type==="function_call" && typeof item.call_id==="string" && typeof item.name==="string" && typeof item.arguments==="string") {
         calls.push({id:item.call_id,name:item.name,arguments:item.arguments});
         replay.push({type:"function_call",call_id:item.call_id,name:item.name,arguments:item.arguments});
-      } else if(item.type==="reasoning" && typeof item.encrypted_content==="string") {
+      } else if(item.type==="reasoning" && typeof item.id==="string" && typeof item.encrypted_content==="string") {
         replay.push({type:"reasoning",id:item.id,summary:Array.isArray(item.summary)?item.summary:[],encrypted_content:item.encrypted_content});
       } else if(item.type==="message" && Array.isArray(item.content)) {
         const parts=(item.content as Record<string,unknown>[]).filter(x=>x.type==="output_text" && typeof x.text==="string");

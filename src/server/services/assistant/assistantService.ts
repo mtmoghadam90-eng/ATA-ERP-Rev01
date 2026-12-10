@@ -359,7 +359,7 @@ export async function runAssistantTurn(input: {
     if (config.workspaceApiMode === "responses" && steps.length === 0 && calls.length === 1 && calls[0].name === generalAnswerTool.name) {
       try {
         const args = JSON.parse(calls[0].arguments);
-        if (typeof args.reply === "string" && args.reply.trim()) return {ok:true,reply:args.reply.trim(),usage:{promptTokens,completionTokens}};
+        if (typeof args.reply === "string" && args.reply.trim()) return {ok:true,reply:args.reply.trim()+"\n\n*پاسخ عمومی؛ اطلاعات ERP برای این پاسخ خوانده یا تغییر داده نشده است.*",usage:{promptTokens,completionTokens}};
       } catch { /* malformed answer is rejected by the normal tool loop */ }
     }
     messages.push({ role: "assistant", content: result.content ?? "", tool_calls: calls, responseItems: result.responseItems });
