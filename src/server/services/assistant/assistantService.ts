@@ -602,7 +602,7 @@ export async function runAssistantTurn(input: {
           else hasRecordEvidence = true;
           hasAdviceEvidence ||= adviceReads.has(call.name);
         }
-        steps.push({ tool: call.name, arguments: call.arguments, ok });
+        steps.push({ tool: call.name, arguments: criteria ? JSON.stringify(parsed) : call.arguments, ok });
         messages.push({
           role: "tool",
           tool_call_id: call.id,

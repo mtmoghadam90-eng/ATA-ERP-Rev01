@@ -119,7 +119,9 @@ export function formatRelatedRecords(report: Exclude<Awaited<ReturnType<typeof r
     : "";
   return [
     `**${report.label}**`, headline,
-    report.total ? `**${n(report.total)} ${report.unit}** در محدودهٔ گزارش ثبت شده است.` : "در این محدوده پرونده یا استعلامی ثبت نشده است.",
+    report.total ? `**${n(report.total)} ${report.unit}**`
+      + (report.groupTotal === undefined ? "" : ` برای **${n(report.groupTotal)} ${grouped}**`) + " در محدودهٔ گزارش ثبت شده است."
+      : "در این محدوده پرونده یا استعلامی ثبت نشده است.",
     scope,
     report.rows.length ? table([grouped, `تعداد ${report.unit}`], report.rows.map(row =>
       [row.code ? `${row.code} · ${row.label}` : row.label, row.count])) : "",

@@ -98,6 +98,7 @@ export async function readRelatedRecords(args: Record<string, unknown>, user: Au
   const database = db ?? getDb();
   let buckets: Bucket[] = [];
   let total: number;
+  let groupTotal: number | undefined;
   const missingProject = groupBy === "project" ? { projectId: { not: null } } : {};
 
   if (dataset === "supplier_inquiry") {
@@ -108,12 +109,14 @@ export async function readRelatedRecords(args: Record<string, unknown>, user: Au
     };
     total = await database.supplierInquiry.count({ where });
     if (groupBy === "supplier") {
+      groupTotal = await database.supplier.count({ where: { inquiries: { some: where } } });
       const rows = await database.supplierInquiry.groupBy({
         where, by: ["supplierId"], _count: { id: true }, ...paging,
         orderBy: [{ _count: { id: sort } }, { supplierId: "asc" }],
       });
       buckets = rows.map(row => ({ id: row.supplierId, count: row._count.id }));
     } else if (groupBy === "project") {
+      groupTotal = await database.project.count({ where: { ...project, inquiries: { some: where } } });
       const rows = await database.supplierInquiry.groupBy({
         where, by: ["projectId"], _count: { id: true }, ...paging,
         orderBy: [{ _count: { id: sort } }, { projectId: "asc" }],
@@ -127,6 +130,7 @@ export async function readRelatedRecords(args: Record<string, unknown>, user: Au
     };
     total = await database.afterSalesService.count({ where });
     if (groupBy === "project") {
+      groupTotal = await database.project.count({ where: { ...project, services: { some: where } } });
       const rows = await database.afterSalesService.groupBy({
         where, by: ["projectId"], _count: { id: true }, ...paging,
         orderBy: [{ _count: { id: sort } }, { projectId: "asc" }],
@@ -161,6 +165,6 @@ export async function readRelatedRecords(args: Record<string, unknown>, user: Au
   return {
     label: source.label, unit: source.unit, condition: stateLabels[String(state)],
     dateLabel, from: dateToJalali(from), to: dateToJalali(to),
-    groupBy, total, page, rows, hasMore: buckets.length > limit, order: sort,
+    groupBy, total, groupTotal, page, rows, hasMore: buckets.length > limit, order: sort,
   };
 }

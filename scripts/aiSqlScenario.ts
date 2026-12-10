@@ -326,6 +326,7 @@ try{
   const services = await request(u.id, `/conversations/${pilot}/messages`, "POST", { question: "کدام پروژه ها خدمات پس از فروش داشتن؟" });
   assert.match(services.data.reply, /CI-RELATED-1/);
   assert.match(services.data.reply, /CI-RELATED-2/);
+  assert.match(services.data.reply, /۳ پرونده.*۲ پروژه/);
   assert.ok(!services.data.reply.includes("CI-NO-SERVICE"));
   assert.deepEqual(services.data.steps.map(({tool}: {tool: string}) => tool), ["search_projects", "related_erp_records"]);
   const limitedUser = { id: u.id, permissions: { projects: false, packagingDelivery: true, suppliers: false } };
