@@ -19,6 +19,7 @@ import { reserveAssistantUsage, settleAssistantUsage, assistantUsageSummary } fr
 import { estimatedReservation } from "../src/utils/assistantBudget";
 import { checkSchema } from "../src/server/schemaCheck";
 import { chat, type ChatRequest } from "../src/server/services/assistant/provider";
+import { samplePdf } from "../src/server/services/assistant/workspaceReadiness";
 import { UPLOADS_DIR } from "../src/server/uploadsDir";
 
 if (process.env.AI_SQL_CI !== "1" || !/^sqlserver:\/\/127\.0\.0\.1:1433;database=ata_erp_ai_ci;/.test(process.env.DATABASE_URL ?? "")) {
@@ -30,10 +31,22 @@ model.use(express.json({limit:"4mb"}));
 let calls = 0;
 let modelStatus = 200;
 let lastModelBody: { messages: {content: unknown}[]; tools?: unknown } | null = null;
+function mockSource(input: string) {
+  const { question, documents } = JSON.parse(input) as { question: string; documents: string[] };
+  if (question.includes("general-history-marker")) return { source: "general", report: "none" };
+  if (question.includes("سند و ERP")) return { source: "erp_document", report: "purchase_ready" };
+  if (question.includes("دسته تجهیزات")) return { source: "erp", report: "demand_by_category" };
+  if (documents.length && !/گزارش انبار|فروش قطعی|سفارش خارجی/.test(question)) return { source: "document", report: "none" };
+  return { source: "erp", report: "none" };
+}
 model.post("/v1/chat/completions",(req,res)=>{
   calls++;
   lastModelBody = req.body;
   if (modelStatus !== 200) { res.status(modelStatus).json({error:{message:"CI model refusal"}}); return; }
+  if (req.body.tools?.some((tool: {function: {name: string}}) => tool.function.name === "select_workspace_source")) {
+    const source = mockSource(req.body.messages.at(-1).content);
+    return res.json({choices:[{message:{tool_calls:[{id:"route",type:"function",function:{name:"select_workspace_source",arguments:JSON.stringify(source)}}]}}],usage:{prompt_tokens:100,completion_tokens:20}});
+  }
   if (req.body.messages.some((message: {content: unknown}) => Array.isArray(message.content))) {
     res.json({choices:[{message:{content:JSON.stringify(req.body.messages).includes("size,25") ? "old-answer-marker-25" : "پاسخ تحلیل پیوست"}}],usage:{prompt_tokens:100,completion_tokens:20}});
     return;
@@ -61,8 +74,20 @@ model.post("/v1/responses",(req,res)=>{
     const [temp, pressure] = [...pdf.matchAll(/: (\d+ \/ \d+ \/ \d+)\)/g)].map(match => match[1]);
     return output([message(`${tag}|${temp}|${pressure}`)]);
   }
-  if(input.some((x:any)=>x.type==="function_call_output")) return output([tool("clarify_erp_question",{reason:"help"})]);
-  const prompt=JSON.stringify(input.at(-1));
+  if (req.body.tools?.some((item: {name: string}) => item.name === "select_workspace_source")) {
+    return output([tool("select_workspace_source", mockSource(input.at(-1).content))]);
+  }
+  const prompt = JSON.stringify(input.at(-1));
+  const continuation = input.filter((item: {type: string}) => item.type === "function_call_output");
+  if (continuation.length) {
+    if (JSON.stringify(input.filter((item: {role?: string}) => item.role === "user").at(-1)).includes("دسته تجهیزات")) {
+      return output([tool("product_demand", { groupBy: "PRODUCT" })]);
+    }
+    return output(continuation.some((item: {output: string}) => item.output.includes("displayedByErp"))
+      ? [message("یادداشت خواندن سند")] : [tool("clarify_erp_question", { reason: "help" })]);
+  }
+  if (prompt.includes("دسته تجهیزات")) return output([tool("management_metrics", { metric: "projects_created" })]);
+  if (prompt.includes("سند و ERP")) return output([tool("process_durations", { measure: "purchase_to_shipment" })]);
   if (!req.body.tools?.length) return output([message(prompt.includes("general-history-marker") ? "پاسخ عمومی آزمایشی" : "پاسخ آزمایشی")]);
   if (prompt.includes("فروش قطعی")) {
     return output([tool("answer_general_question", { reply: "ungrounded-sales-marker-900" })]);
@@ -207,12 +232,11 @@ try{
   assert.equal((await assistantUsageSummary(settingsUser.id)).day.estimatedCostRial, 420);
   assert.equal(await db.assistantConversation.count({ where: { userId: settingsUser.id } }), 0);
   const pilot=(await request(u.id,"/conversations","POST",{})).data.conversation.id;
-  assert.equal((await request(u.id, "/status")).data.generalQuestions, true);
   const unsupported = await request(u.id, `/conversations/${pilot}/messages`, "POST", {question:"فروش قطعی آذر شرکت در ERP چقدر بوده؟"});
   assert.equal(unsupported.data.ok, true);
   assert.ok(!lastResponsesBody.tools.some((x:any) => x.name === "answer_general_question"));
   assert.ok(!JSON.stringify(unsupported.data).includes("ungrounded-sales-marker-900"), "an ERP question cannot accept a general tool reply");
-  const general=await request(u.id,`/conversations/${pilot}/messages`,"POST",{question:"سوال عمومی general-history-marker",mode:"general"});
+  const general=await request(u.id,`/conversations/${pilot}/messages`,"POST",{question:"سوال عمومی general-history-marker"});
   assert.ok(general.data.reply.startsWith("پاسخ عمومی آزمایشی"));
   assert.equal(lastResponsesBody.store,false);
   assert.equal(lastResponsesBody.max_output_tokens>0,true);
@@ -222,13 +246,46 @@ try{
   assert.equal(multi.data.ok,true);
   assert.ok(lastResponsesBody.input.some((x:any)=>x.type==="function_call_output"));
   assert.ok(lastResponsesBody.input.some((x:any)=>x.type==="reasoning"&&x.encrypted_content==="ci-reasoning"));
-  assert.ok(!JSON.stringify(lastResponsesBody.input).includes("general-history-marker"));
+  assert.ok(JSON.stringify(lastResponsesBody.input).includes("general-history-marker"), "switching to ERP keeps conversational context");
+  const categories = await request(u.id, `/conversations/${pilot}/messages`, "POST", { question: "بیشترین درخواست از کدام دسته تجهیزات آمده؟" });
+  assert.equal(categories.data.ok, true);
+  assert.match(categories.data.reply, /تقاضا به تفکیک دستهٔ تجهیزات/);
+  assert.deepEqual(categories.data.steps.map(({tool, ok}: {tool: string; ok: boolean}) => [tool, ok]), [
+    ["management_metrics", false], ["product_demand", true],
+  ]);
   const direct=new FormData();
+  const datasheet = samplePdf([
+    "Tag: 200-FIT-202",
+    "Temperature, deg C [min / normal / max]: 5 / 25 / 50",
+    "Pressure, barg [min / normal / max]: 1 / 3 / 6",
+  ]);
   direct.append("question","این PDF را بخوان");
-  direct.append("attachments",new Blob(["%PDF-1.4\n%%EOF"],{type:"application/pdf"}),"synthetic.pdf");
+  direct.append("attachments",new Blob([new Uint8Array(datasheet)],{type:"application/pdf"}),"synthetic.pdf");
   assert.equal((await request(u.id,`/conversations/${pilot}/messages`,"POST",direct)).data.ok,true);
   assert.ok(lastResponsesBody.input.at(-1).content.some((x:any)=>x.type==="input_file"&&x.filename==="synthetic.pdf"&&x.file_data.startsWith("data:application/pdf;base64,")));
   assert.equal(lastResponsesBody.tools,undefined);
+  assert.equal((await request(u.id, `/conversations/${pilot}`)).data.documents[0].read, true);
+  await request(u.id, `/conversations/${pilot}/messages`, "POST", { question: "فشار و دما چقدر است؟" });
+  const extractedParts = lastResponsesBody.input.at(-1).content;
+  const extracted = JSON.parse(extractedParts[1].text).extractedText;
+  assert.match(extracted, /صفحه 1/);
+  assert.match(extracted, /Temperature.*5 \/ 25 \/ 50/);
+  assert.match(extracted, /Pressure.*1 \/ 3 \/ 6/);
+  assert.ok(!extractedParts.some((part: {type: string}) => part.type === "input_file"));
+  const erpAfterPdf = await request(u.id, `/conversations/${pilot}/messages`, "POST", { question: "گزارش انبار" });
+  assert.equal(erpAfterPdf.data.ok, true);
+  assert.ok(lastResponsesBody.tools, "ERP remains available in a chat with an active document");
+  assert.ok(!JSON.stringify(lastResponsesBody.input).includes("base64,"));
+  const textSource = new FormData();
+  textSource.append("question", "سند جدید");
+  textSource.append("attachments", new Blob(["pressure-barg-1-3-6"]), "pressure.txt");
+  assert.equal((await request(u.id, `/conversations/${pilot}/messages`, "POST", textSource)).data.ok, true);
+  const mixed = await request(u.id, `/conversations/${pilot}/messages`, "POST", { question: "سند و ERP را بررسی کن" });
+  assert.equal(mixed.data.ok, true);
+  assert.ok(JSON.stringify(lastResponsesBody.input).includes("pressure-barg-1-3-6"), "mixed turn reads the active source");
+  assert.ok(lastResponsesBody.input.some((item: {type: string}) => item.type === "function_call_output"));
+  assert.match(mixed.data.reply, /یادداشت خواندن سند/);
+  assert.match(mixed.data.reports[0].measured, /آماده‌سازی کالا/);
   assert.ok(!JSON.stringify((await request(u.id,`/conversations/${pilot}`)).data).includes("base64,"));
   assert.equal((await request(denied.id,`/conversations/${pilot}/messages`,"POST",{question:"read"})).status,403);
   await db.appSetting.update({where:{id:"singleton"},data:{data:before.data}});

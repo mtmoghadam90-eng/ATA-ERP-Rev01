@@ -1033,15 +1033,12 @@ head("AI workspace: server-owned conversations");
     await click('بپرس');
     ok('a new workspace chat is created once',posts.filter(p=>p.path==='/api/assistant/conversations').length===1);
     ok('the question is sent to the newly created conversation',posts.some(p=>p.path.endsWith('/new-chat/messages')&&p.body.question==='گفتگوی مستقل'));
-    const mode = host.querySelector('select');
-    ok('ERP is the default question mode', mode?.value === 'erp');
-    if (mode) act(() => handlers(mode).onChange?.({ target: { value: 'general' } }));
+    ok('workspace has no question mode selector', !host.querySelector('select'));
     const generalQuestion = host.querySelector('textarea');
     if (generalQuestion) act(() => handlers(generalQuestion).onChange?.({ target: { value: 'یک پرسش عمومی' } }));
     await click('بپرس');
-    ok('general mode is requested only after the user selects it',
-      posts.some(p => p.path.endsWith('/new-chat/messages') && p.body.question === 'یک پرسش عمومی' && p.body.mode === 'general')
-      && !posts.some(p => p.body.question === 'گفتگوی مستقل' && p.body.mode));
+    ok('the same conversation accepts another topic without a mode query',
+      posts.some(p => p.path.endsWith('/new-chat/messages') && p.body.question === 'یک پرسش عمومی' && !('mode' in p.body)));
     const picker = host.querySelector('input[type=file]');
     if (picker) act(() => handlers(picker).onChange?.({ currentTarget: { files: [new File(['test content'], 'report.txt')], value: '' } }));
     await click('بپرس');

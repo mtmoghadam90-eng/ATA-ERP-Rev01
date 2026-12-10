@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { getDb } from "../db";
 import { AuthUser, sameAuthenticatedAccess } from "../auth";
 import { findAuthUser } from "../services/userService";
-import { answerWorkspaceQuestion, loadAssistantConfig, type AssistantAnswer } from "../services/assistant/assistantService";
+import { answerWorkspaceQuestion, loadAssistantConfig, type AssistantAnswer, type WorkspaceSource } from "../services/assistant/assistantService";
 import type { AssistantInputFile, ReadableAttachment } from "../services/assistant/attachments";
 import { authenticateBeforeBody, createRequestSlots, readRequestBody, refuseBody } from "../requestBodies";
 import { sendError } from "./types";
@@ -12,7 +12,7 @@ import { assistantAttachmentProblem, MAX_ASSISTANT_ATTACHMENTS, MAX_ASSISTANT_AT
 import { assistantUnavailableReason } from "../../utils/assistant";
 
 type Guard = (req: express.Request, res: express.Response) => Promise<AuthUser | null>;
-type SavedTurn = { role: "user" | "assistant"; content: string; failed?: boolean; reportId?: string; usage?: AssistantAnswer["usage"]; documentContext?: ReadableAttachment[]; general?: boolean };
+type SavedTurn = { role: "user" | "assistant"; content: string; failed?: boolean; reportId?: string; usage?: AssistantAnswer["usage"]; documentContext?: ReadableAttachment[]; general?: boolean; source?: WorkspaceSource };
 
 const pageSize = 30;
 const summary = { id: true, title: true, updatedAt: true } as const;
@@ -96,7 +96,7 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
       const row = await getDb().assistantConversation.findFirst({ where: { id: req.params.id, ...scope(user) } });
       if (!row) { missing(res); return; }
       const turns = readTurns(row.turns);
-      res.json({ success: true, conversation: { id: row.id, title: row.title, updatedAt: row.updatedAt }, turns: turns.map(({reportId: _reportId, documentContext: _context, general: _general, ...turn}) => turn), documents: documentInfo(activeDocuments(turns)) });
+      res.json({ success: true, conversation: { id: row.id, title: row.title, updatedAt: row.updatedAt }, turns: turns.map(({reportId: _reportId, documentContext: _context, general: _general, source: _source, ...turn}) => turn), documents: documentInfo(activeDocuments(turns)) });
     } catch(err) { sendError(res, err, "GET assistant conversation"); }
   });
   app.delete("/api/assistant/conversations/:id", async (req, res) => {
@@ -153,12 +153,6 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
         refuseBody(req, res, 400, "پیوست‌ها را همراه فایل پیام ارسال کنید.");
         return;
       }
-      const mode = req.body?.mode;
-      if (mode !== undefined && mode !== "general") {
-        refuseBody(req, res, 400, "نوع پرسش معتبر نیست.");
-        return;
-      }
-      const general = mode === "general";
       const question = typeof req.body?.question === "string" ? req.body.question.trim() : "";
       if (!question || question.length > 8000) { res.status(400).json({ success: false, error: "پیام باید بین ۱ تا ۸۰۰۰ نویسه باشد." }); return; }
       const db = getDb();
@@ -171,19 +165,17 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
       const lock = await db.assistantConversation.updateMany({ where: { ...where, revision: row.revision, OR: [{lockId: null}, {lockUntil: {lt: new Date()}}] }, data: {lockId, lockUntil: new Date(Date.now()+60*60*1000)} });
       if (!lock.count) { conflict(res); return; }
       release = () => db.assistantConversation.updateMany({ where: {...where, lockId}, data: {lockId: null, lockUntil: null} });
-      // A real upload starts a new context boundary, not a new visible chat.
-      // Only server-owned attachment metadata can establish this boundary.
-      // Old user and assistant messages must never reach the replacement source.
       const docIndex = activeDocumentIndex(turns);
-      const scopedTurns = attachments.length ? [] : docIndex >= 0 ? turns.slice(docIndex) : turns;
-      const matchingTurns = scopedTurns.filter(t => !!t.general === general);
-      const history = [
-        ...matchingTurns.filter(t => !t.failed).map(t => ({ role: t.role, content: t.content.slice(0, 8000) })),
-        { role: "user" as const, content: question },
-      ].slice(-20);
+      const history = turns.filter((turn, index) => !turn.failed && (
+        turn.source === "general" || turn.source === "erp" || turn.source === "erp_general" || turn.general
+        || docIndex < 0 || (!attachments.length && index >= docIndex)
+      )).map(turn => ({
+        role: turn.role, content: turn.content.slice(0, 8000), source: turn.source ?? (turn.general ? "general" as const : undefined),
+      }));
       const currentDocuments = turns[docIndex]?.documentContext;
-      const { answer, documentContext: storedFiles } = await answerWorkspaceQuestion({
-        history, user, general, priorReportId: matchingTurns.at(-1)?.reportId,
+      const { answer, documentContext: storedFiles, source } = await answerWorkspaceQuestion({
+        history: [...history, { role: "user" as const, content: question }].slice(-20),
+        user, workspace: true, priorReportId: turns.at(-1)?.reportId,
         attachmentsInput: attachments, activeDocuments: currentDocuments,
       });
       const fresh = await findAuthUser(user.id);
@@ -199,11 +191,10 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
       }
       const savedQuestion = question + (attachments.length ? "\nپیوست‌ها: " + attachments.map(f => f.name).join("، ") : "");
       const previousTurns = storedFiles ? turns.map(({documentContext: _context, ...turn}) => turn) : turns;
-      const questionMode = general ? { general: true } : {};
       const saved: SavedTurn[] = [
         ...previousTurns,
-        { role: "user", content: savedQuestion, ...questionMode, ...(storedFiles ? { documentContext: storedFiles } : {}), ...(attachments.length && !answer.ok ? { failed: true } : {}) },
-        { role: "assistant", content: responseText(answer), ...questionMode, failed: !answer.ok, reportId: answer.reports?.at(-1)?.id, usage: answer.usage },
+        { role: "user", content: savedQuestion, source, ...(storedFiles ? { documentContext: storedFiles } : {}), ...(attachments.length && !answer.ok ? { failed: true } : {}) },
+        { role: "assistant", content: responseText(answer), source, failed: !answer.ok, reportId: answer.reports?.at(-1)?.id, usage: answer.usage },
       ];
       const title = turns.length ? row.title : question.replace(/\s+/g," ").slice(0,100);
       const updated = await db.assistantConversation.updateMany({ where: {...where, revision:row.revision, lockId}, data: {title, turns:JSON.stringify(saved), revision:{increment:1}, lockId:null, lockUntil:null} });

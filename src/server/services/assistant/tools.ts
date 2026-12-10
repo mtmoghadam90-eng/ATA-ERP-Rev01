@@ -29,6 +29,7 @@ import { businessHealthCheck, customerOpportunities, processBottlenecks } from "
 import { projectLossReport } from "../projectLossReport";
 import { MANAGEMENT_METRICS, managementMetrics } from "./managementMetrics";
 import { DURATION_MEASURES, processDurations, type DurationMeasure, type DurationQuery } from "./processDurations";
+import { purchaseRemittanceReport } from "./purchaseReports";
 import { saveDurationReport } from "./durationReports";
 import { dateToJalali, jalaliToDate, normalizeJalali } from "../../dates";
 import type { ChatToolDefinition } from "./provider";
@@ -168,6 +169,24 @@ export const projectLossReasonsTool = {
   },
 } satisfies AssistantTool;
 
+export const purchaseRemittanceTool = {
+  definition: {
+    name: "purchase_remittance_cost",
+    description: "میانگین درصد هزینه حواله پول یا کارمزد انتقال ارز نسبت به ارزش خود کالا در سفارش خارجی. "
+      + "گزارش بر اساس هزینه حواله و ارزش کالای ثبت‌شده است و دو درصد ساده و وزنی را می‌دهد. فقط در صورت درخواست کاربر فیلتر بگذار.",
+    parameters: object({
+      fromDate: { type: "string", description: "اولین تاریخ ثبت سفارش به شمسی، اختیاری" },
+      toDate: { type: "string", description: "آخرین تاریخ ثبت سفارش به شمسی، اختیاری" },
+      projectCode: { type: "string", description: "کد پروژه، اختیاری" },
+      customerId: { type: "string", description: "شناسه مشتری از search_customers، اختیاری" },
+    }),
+  },
+  run: (args, ctx) => purchaseRemittanceReport({
+    fromDate: str(args.fromDate), toDate: str(args.toDate),
+    projectCode: str(args.projectCode), customerId: str(args.customerId),
+  }, ctx.user, ctx.todayJalali),
+} satisfies AssistantTool;
+
 export const managementMetricsTool = {
   definition: {
     name: "management_metrics",
@@ -203,6 +222,7 @@ export function assistantTools(): AssistantTool[] {
   return [
     managementMetricsTool,
     projectLossReasonsTool,
+    purchaseRemittanceTool,
     {
       definition: {
         name: "dashboard_summary",
