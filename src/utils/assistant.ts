@@ -314,3 +314,12 @@ export function buildSystemPrompt(input: {
 
   return lines.join("\n");
 }
+
+export interface WorkspaceReadiness {
+  model: string;
+  apiMode: "chat-completions" | "responses";
+  checks: { label: string; state: "passed" | "failed" | "skipped"; detail?: string }[];
+  elapsedMs: number;
+  usage?: { input: number; output: number; estimatedRial?: number };
+  error?: string;
+}

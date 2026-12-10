@@ -48,6 +48,19 @@ model.post("/v1/responses",(req,res)=>{
   const output=(items:unknown[])=>res.json({status:"completed",output:items,usage:{input_tokens:100,output_tokens:20}});
   const message=(text:string)=>({type:"message",role:"assistant",content:[{type:"output_text",text}]});
   const tool=(name:string,args:unknown)=>({type:"function_call",call_id:"ci-call-"+responseCalls,name,arguments:JSON.stringify(args)});
+  if (req.body.temperature === 0) return res.status(400).json({ error: { message: "'temperature' is not supported by this model." } });
+  if (req.body.tools?.some((item: { name: string }) => item.name === "read_workspace_sample_code")) {
+    const sample = input.find((item: { type: string }) => item.type === "function_call_output");
+    return output(sample ? [message(JSON.parse(sample.output).code)] : [tool("read_workspace_sample_code", {})]);
+  }
+  const samplePdf = input.at(-1)?.content?.find?.((part: { filename?: string }) => part.filename === "workspace-sample.pdf");
+  if (samplePdf) {
+    const pdf = Buffer.from(samplePdf.file_data.split(",")[1], "base64").toString();
+    assert.ok(pdf.startsWith("%PDF-1.4"));
+    const tag = pdf.match(/Tag: ([\w-]+)/)?.[1];
+    const [temp, pressure] = [...pdf.matchAll(/: (\d+ \/ \d+ \/ \d+)\)/g)].map(match => match[1]);
+    return output([message(`${tag}|${temp}|${pressure}`)]);
+  }
   if(input.some((x:any)=>x.type==="function_call_output")) return output([tool("clarify_erp_question",{reason:"help"})]);
   const prompt=JSON.stringify(input.at(-1));
   if (!req.body.tools?.length) return output([message(prompt.includes("general-history-marker") ? "پاسخ عمومی آزمایشی" : "پاسخ آزمایشی")]);
@@ -172,8 +185,27 @@ try{
   });
   assert.deepEqual(uploads, [], "workspace originals are not saved to permanent uploads");
   config.assistant.workspaceApiMode="responses";
+  config.assistant.temperature = 0;
   await db.appSetting.update({where:{id:"singleton"},data:{data:JSON.stringify(config)}});
   invalidateSettingsCache();
+  const settingsUser = await db.user.create({ data: {
+    username: "ai-ci-settings-" + randomUUID(),
+    fullName: "CI fixture", passwordHash: hash,
+    permissions: JSON.stringify({ settings: true, assistant: false }),
+  } });
+  const beforeReadiness = responseCalls;
+  assert.equal((await request(u.id, "/workspace-readiness", "POST", {})).status, 403);
+  assert.equal(responseCalls, beforeReadiness);
+  const readiness = await request(settingsUser.id, "/workspace-readiness", "POST", {});
+  assert.equal(readiness.status, 200);
+  assert.deepEqual(readiness.data.checks.map((check: {state: string}) => check.state), ["passed", "passed", "passed"]);
+  assert.deepEqual(readiness.data.usage, { input: 300, output: 60, estimatedRial: 420 });
+  assert.equal(responseCalls, beforeReadiness + 6, "each temperature rejection retries once using the model default");
+  assert.equal(lastResponsesBody.temperature, undefined);
+  assert.equal(lastResponsesBody.store, false);
+  assert.ok(!JSON.stringify(readiness.data).includes("base64,"));
+  assert.equal((await assistantUsageSummary(settingsUser.id)).day.estimatedCostRial, 420);
+  assert.equal(await db.assistantConversation.count({ where: { userId: settingsUser.id } }), 0);
   const pilot=(await request(u.id,"/conversations","POST",{})).data.conversation.id;
   assert.equal((await request(u.id, "/status")).data.generalQuestions, true);
   const unsupported = await request(u.id, `/conversations/${pilot}/messages`, "POST", {question:"فروش قطعی آذر شرکت در ERP چقدر بوده؟"});

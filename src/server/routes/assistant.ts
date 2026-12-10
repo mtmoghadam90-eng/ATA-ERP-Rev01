@@ -15,6 +15,7 @@ import { draftWorkflowRule } from "../services/assistant/workflowDraft";
 import { durationReportPage } from "../services/assistant/durationReports";
 import { registerConversationRoutes } from "./assistantConversations";
 import { authenticatedAccessCurrent } from "../services/userService";
+import { testWorkspaceReadiness } from "../services/assistant/workspaceReadiness";
 
 /**
  * The AI workspace.
@@ -298,6 +299,18 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
       if (await stillAuthorized(user, res)) res.json({ success: true, ...result });
     } catch (err) {
       sendError(res, err, "POST /api/assistant/test");
+    }
+  });
+
+  app.post("/api/assistant/workspace-readiness", async (req, res) => {
+    const user = await requireSettings(req, res);
+    if (!user) return;
+    res.setHeader("Cache-Control", "private, no-store");
+    try {
+      const result = await testWorkspaceReadiness(user);
+      if (await stillAuthorized(user, res)) res.json({ success: true, ...result });
+    } catch (err) {
+      sendError(res, err, "POST /api/assistant/workspace-readiness");
     }
   });
 }
