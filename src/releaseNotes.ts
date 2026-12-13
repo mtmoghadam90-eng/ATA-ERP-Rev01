@@ -7,6 +7,9 @@ interface ReleaseNote {
 // Add new releases at the top with a higher ID, even for releases on the same day.
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { id: 19, date: '2026-12-13', changes: [
+    { title: 'تحلیل اجزای هزینهٔ سفارش خرید', description: 'در فضای کار هوشمند می‌توانید سهم ترخیص، حمل و حواله از ارزش کالا یا بهای تمام‌شده را بپرسید و نتایج را به تفکیک تأمین‌کننده، پروژه یا ارز سفارش ببینید.' },
+  ] },
   { id: 18, date: '2026-12-10', changes: [
     { title: 'گزارش استعلام تأمین‌کنندگان و پرونده‌های خدمات', description: 'فضای کار هوشمند می‌تواند استعلام‌ها را بر اساس تأمین‌کننده و پروژه، و پرونده‌های خدمات را بر اساس پروژه و وضعیت بشمارد. نسبت این اسناد از ارتباط ثبت‌شده در ERP خوانده می‌شود.' },
   ] },

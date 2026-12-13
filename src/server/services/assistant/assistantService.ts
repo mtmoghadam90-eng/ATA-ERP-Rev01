@@ -11,14 +11,14 @@ import {
 import { AssistantProposal } from "../../../utils/assistantActions";
 import { ChatMessage, type ChatContentPart, type ChatToolDefinition, chat } from "./provider";
 import { readWorkspaceAttachments, type AssistantInputFile, type ReadableAttachment } from "./attachments";
-import { AssistantTool, assistantTools, durationAdjustment, durationTool, managementMetricsTool, projectLossReasonsTool, purchaseRemittanceTool, toolDefinitions } from "./tools";
+import { AssistantTool, assistantTools, durationAdjustment, durationTool, managementMetricsTool, projectLossReasonsTool, purchaseCostTool, toolDefinitions } from "./tools";
 import { assistantActionsFor, prepareProposal, mayUseAssistantActions } from "./actions";
 import type { AssistantDurationReport } from "../../../utils/assistantReports";
 import { isDurationListFollowUp, reopenDurationReport } from "./durationReports";
 import { clarifyQuestionTool, initialReadTools, requestedReadTools, requestDataTool } from "./toolScope";
 import {
   formatActivityTime, formatDemand, formatFollowUpSummary, formatLossReasons,
-  formatMetricReport, formatRecordPage, formatRelatedRecords, formatRemittance, reportArgsError,
+  formatMetricReport, formatRecordPage, formatRelatedRecords, formatPurchaseCosts, reportArgsError,
 } from "./managementAnswers";
 import type { DemandReport } from "../demandService";
 import type { MetricReport } from "./managementMetrics";
@@ -130,7 +130,7 @@ function serialiseResult(value: unknown): { content: string; complete: boolean }
 const reportFormatters: Record<string, (value: unknown, args: Record<string, unknown>) => string> = {
   [managementMetricsTool.definition.name]: (value, args) => formatMetricReport(value as MetricReport, args),
   [projectLossReasonsTool.definition.name]: (value) => formatLossReasons(value as Parameters<typeof formatLossReasons>[0]),
-  [purchaseRemittanceTool.definition.name]: (value) => formatRemittance(value as Parameters<typeof formatRemittance>[0]),
+  [purchaseCostTool.definition.name]: (value) => formatPurchaseCosts(value as Parameters<typeof formatPurchaseCosts>[0]),
   related_erp_records: (value) => formatRelatedRecords(value as Parameters<typeof formatRelatedRecords>[0]),
   product_demand: (value, args) => formatDemand(value as DemandReport, args),
   activity_stats: (value) => formatActivityTime(value as Parameters<typeof formatActivityTime>[0]),

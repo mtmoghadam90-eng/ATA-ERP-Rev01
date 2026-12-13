@@ -4,7 +4,7 @@ import type { projectLossReport } from "../projectLossReport";
 import type { followUpSummary } from "../followUpService";
 import { MANAGEMENT_METRICS, type MetricReport, type MetricRow } from "./managementMetrics";
 import type { readRelatedRecords } from "./relatedRecords";
-import type { purchaseRemittanceReport } from "./purchaseReports";
+import type { purchaseCostReport } from "./purchaseReports";
 import type { ChatToolDefinition } from "./provider";
 
 const number = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 2 });
@@ -129,16 +129,28 @@ export function formatRelatedRecords(report: Exclude<Awaited<ReturnType<typeof r
   ].filter(Boolean).join("\n\n");
 }
 
-export function formatRemittance(report: Exclude<Awaited<ReturnType<typeof purchaseRemittanceReport>>, { error: string }>): string {
+export function formatPurchaseCosts(report: Exclude<Awaited<ReturnType<typeof purchaseCostReport>>, { error: string }>): string {
+  const primary = report.components.length === 1 ? report.components[0] : undefined;
+  const share = (value: number | null) => value === null ? "—" : `${n(value)}٪`;
+  const figures = (row: typeof report.components[number]) => [
+    share(row.averagePercent), share(row.weightedPercent), row.samples ? `${n(row.totalRial)} ریال` : "—", row.samples, row.missing, row.invalid,
+  ];
+  const columns = ["میانگین درصد سفارش‌ها", "درصد وزنی", "مبلغ در نمونهٔ محاسبه", "تعداد نمونه", "صفر یا ثبت‌نشده", "دادهٔ نامعتبر"];
+  const dimension = report.groupBy === "supplier" ? "تأمین‌کننده" : report.groupBy === "project" ? "پروژه" : "ارز سفارش";
   return [
-    report.averagePercent === null || report.weightedPercent === null
-      ? "در این بازه سفارش دارای ارزش کالا و هزینهٔ حوالهٔ قابل محاسبه پیدا نشد."
-      : `میانگین سهم هزینهٔ حواله از ارزش کالا در هر سفارش **${n(report.averagePercent)}٪** است. نسبت مجموع هزینه‌های حواله به مجموع ارزش کالاها **${n(report.weightedPercent)}٪** است.`,
-    `بازهٔ تاریخ ثبت سفارش ${period(report.from, report.to)} است.` + (report.projectCode ? ` پروژهٔ «${text(report.projectCode)}» بررسی شد.` : ""),
-    `**${n(report.sampleCount)}** سفارش از **${n(report.totalOrders)}** سفارش ثبت‌شده در محاسبه آمده‌اند.`,
-    report.missingFeeCount ? `هزینهٔ حواله برای **${n(report.missingFeeCount)}** سفارش خالی یا صفر است.` : "",
-    report.invalidGoodsCount ? `برای **${n(report.invalidGoodsCount)}** سفارش ارزش کالا یا نرخ تبدیل معتبر نبود.` : "",
-    "هزینهٔ ریالی و ارزی با نرخ ثبت‌شدهٔ همان سفارش جمع شده‌اند. مبنای مقایسه فقط ارزش خرید کالا است.",
+    `**${primary?.label ?? "ترکیب هزینه‌های سفارش خرید خارجی"}**`,
+    primary && primary.averagePercent !== null
+      ? `میانگین نسبت در هر سفارش **${share(primary.averagePercent)}** و نسبت مجموع مبالغ به مجموع مبنا **${share(primary.weightedPercent)}** است.`
+      : primary ? "در این بازه نمونهٔ دارای مبلغ و مبنای قابل محاسبه پیدا نشد." : "",
+    `مبنای درصد **${report.basisLabel}** است. ${n(report.scanned)} سفارش بر اساس ${report.dateLabel} ${period(report.from, report.to)} بررسی شد.`
+      + (report.projectCode ? ` پروژهٔ «${text(report.projectCode)}».` : "")
+      + (report.supplierName ? ` تأمین‌کنندهٔ «${text(report.supplierName)}».` : ""),
+    table(["جزء هزینه", ...columns], report.components.map(row => [row.label, ...figures(row)])),
+    report.groups.length ? table([dimension, "جزء هزینه", ...columns], report.groups.flatMap(group =>
+      group.components.map(row => [group.label, row.label, ...figures(row)]))) : "",
+    report.groupCount > report.groups.length ? `${n(report.groups.length)} گروه از ${n(report.groupCount)} گروه نمایش داده شده است.` : "",
+    "ارزش کالا و حواله با نرخ ثبت‌شدهٔ سفارش، حمل با نرخ حمل و ترخیص با مبلغ ریالی ثبت‌شده محاسبه شده‌اند. "
+      + "برای هر جزء، سفارش دارای مبلغ صفر یا ثبت‌نشده در میانگین آن جزء وارد نمی‌شود. بهای تمام‌شده بر اساس اجزای ثبت‌شده است.",
   ].filter(Boolean).join("\n\n");
 }
 
