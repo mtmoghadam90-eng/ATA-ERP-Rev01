@@ -41,6 +41,13 @@ function mockSource(input: string) {
     return { tool, arguments: JSON.stringify(args) };
   };
   if (question.includes("general-history-marker")) return { source: "general", reads: [] };
+  if (question.includes("هزینه ترخیص کالا")) return {
+    source: "erp", reads: review?.reason === "unsupported"
+      ? [read("purchase_cost_analysis", { component: "customs", basis: "goods" })] : [],
+  };
+  if (question.includes("ترکیب هزینه‌های جانبی")) return {
+    source: "erp", reads: [read("purchase_cost_analysis", { component: "all", basis: "landed", groupBy: "supplier" })],
+  };
   if (question.includes("استعلام برنده")) return {
     source: "erp", reads: review?.reason === "unsupported"
       ? [read("related_erp_records", { dataset: "supplier_inquiry", groupBy: "supplier", state: "won" })] : [],
@@ -103,6 +110,12 @@ model.post("/v1/responses",(req,res)=>{
   const prompt = JSON.stringify(input.at(-1));
   const continuation = input.filter((item: {type: string}) => item.type === "function_call_output");
   const lastQuestion = JSON.stringify(input.filter((item: {role?: string}) => item.role === "user").at(-1));
+  if (lastQuestion.includes("هزینه ترخیص کالا") || lastQuestion.includes("ترکیب هزینه‌های جانبی")) {
+    const selected = req.body.tools?.some((item: {name: string}) => item.name === "purchase_cost_analysis")
+      && !req.body.tools.some((item: {name: string}) => item.name === "request_erp_data");
+    return output(selected ? [tool("purchase_cost_analysis", { component: "remittance" })]
+      : [tool("clarify_erp_question", { reason: "unsupported" })]);
+  }
   if (lastQuestion.includes("استعلام برنده") || lastQuestion.includes("خدمات پس از فروش")) {
     const allowed = req.body.tools?.map((item: {name: string}) => item.name) ?? [];
     if (lastQuestion.includes("استعلام برنده")) {
@@ -338,6 +351,34 @@ try{
   assert.equal(byStatus.total, 2);
   assert.equal(byStatus.rows.length, 2);
   assert.ok("error" in await readRelatedRecords({ dataset: "supplier_inquiry", groupBy: "supplier" }, limitedUser));
+  const costUser = await db.user.create({ data: {
+    username: "ai-ci-cost-" + randomUUID(), fullName: "CI cost fixture", passwordHash: hash,
+    permissions: JSON.stringify({ assistant: true, purchaseOrders: true, costs: true }),
+  } });
+  await db.purchaseOrder.createMany({ data: [
+    { poNumber: "CI-COST-1", supplierId: suppliers[0].id, projectId: owned.id,
+      orderDate: testDate, status: "ترخیص گمرک", currency: "دلار", exchangeRate: 100, totalForeignAmount: 100,
+      customsDutyRial: 1000, remittanceFeeRial: 500, shippingCostForeign: 10, shippingCurrency: "درهم", shippingExchangeRate: 25 },
+    { poNumber: "CI-COST-2", supplierId: suppliers[1].id, projectId: other.id,
+      orderDate: testDate, status: "ترخیص گمرک", currency: "یورو", exchangeRate: 100, totalForeignAmount: 300, customsDutyRial: 1500 },
+    { poNumber: "CI-COST-DRAFT", supplierId: suppliers[1].id,
+      orderDate: testDate, status: "پیش‌نویس", exchangeRate: 100, totalForeignAmount: 50, customsDutyRial: 9000 },
+  ] });
+  const costChat = (await request(costUser.id, "/conversations", "POST", {})).data.conversation.id;
+  const customsQuestion = "هزینه ترخیص کالا چند درصد از ارزش کالا رو شامل میشه";
+  const customs = await request(costUser.id, `/conversations/${costChat}/messages`, "POST", { question: customsQuestion });
+  assert.match(customs.data.reply, /هزینهٔ ترخیص گمرک/);
+  assert.match(customs.data.reply, /۷٫۵٪.*۶٫۲۵٪/);
+  assert.deepEqual(customs.data.steps.map(({tool}: {tool: string}) => tool), ["clarify_erp_question", "purchase_cost_analysis"]);
+  assert.deepEqual(JSON.parse(customs.data.steps.at(-1).arguments), { component: "customs", basis: "goods" });
+  const breakdown = await request(costUser.id, `/conversations/${costChat}/messages`, "POST", { question: "ترکیب هزینه‌های جانبی از بهای تمام‌شده هر تأمین‌کننده" });
+  assert.match(breakdown.data.reply, /هزینهٔ حمل و باربری/);
+  assert.match(breakdown.data.reply, /تأمین‌کننده الف/);
+  assert.match(breakdown.data.reply, /تأمین‌کننده ب/);
+  assert.match(breakdown.data.reply, /۲۵۰ ریال/);
+  const deniedCost = await request(u.id, `/conversations/${pilot}/messages`, "POST", { question: customsQuestion });
+  assert.match(deniedCost.data.reply, /دسترسی سفارش خرید و مشاهدهٔ هزینه‌ها/);
+  assert.ok(!deniedCost.data.reply.includes("۶٫۲۵٪"));
   const direct=new FormData();
   const datasheet = samplePdf([
     "Tag: 200-FIT-202",

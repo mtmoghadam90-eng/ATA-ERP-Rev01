@@ -30,7 +30,7 @@ import { projectLossReport } from "../projectLossReport";
 import { MANAGEMENT_METRICS, managementMetrics } from "./managementMetrics";
 import { DURATION_MEASURES, processDurations, type DurationMeasure, type DurationQuery } from "./processDurations";
 import { readRelatedRecords, relatedRecordsDefinition } from "./relatedRecords";
-import { purchaseRemittanceReport } from "./purchaseReports";
+import { purchaseCostReport, PURCHASE_COST_BASES, PURCHASE_COST_COMPONENTS, PURCHASE_COST_DATES } from "./purchaseReports";
 import { saveDurationReport } from "./durationReports";
 import { dateToJalali, jalaliToDate, normalizeJalali } from "../../dates";
 import type { ChatToolDefinition } from "./provider";
@@ -170,22 +170,32 @@ export const projectLossReasonsTool = {
   },
 } satisfies AssistantTool;
 
-export const purchaseRemittanceTool = {
+export const purchaseCostTool = {
   definition: {
-    name: "purchase_remittance_cost",
-    description: "میانگین درصد هزینه حواله پول یا کارمزد انتقال ارز نسبت به ارزش خود کالا در سفارش خارجی. "
-      + "گزارش بر اساس هزینه حواله و ارزش کالای ثبت‌شده است و دو درصد ساده و وزنی را می‌دهد. فقط در صورت درخواست کاربر فیلتر بگذار.",
+    name: "purchase_cost_analysis",
+    description: "تحلیل اجزای هزینهٔ سفارش خرید خارجی به ریال. برای درصد هزینه نسبت به ارزش کالا، ترکیب بهای تمام‌شده، "
+      + "یا مقایسهٔ هزینه بین تأمین‌کنندگان، پروژه‌ها و ارزها استفاده کن. «هزینه ترخیص کالا» یعنی مبلغ ریالی ترخیص ثبت‌شده، component=customs. "
+      + "برای مدت ترخیص، process_durations را انتخاب کن. هر نسبت از دادهٔ همان سفارش محاسبه می‌شود.",
     parameters: object({
-      fromDate: { type: "string", description: "اولین تاریخ ثبت سفارش به شمسی، اختیاری" },
-      toDate: { type: "string", description: "آخرین تاریخ ثبت سفارش به شمسی، اختیاری" },
+      component: { type: "string", enum: [...Object.keys(PURCHASE_COST_COMPONENTS), "all"],
+        description: Object.entries(PURCHASE_COST_COMPONENTS).map(([key, label]) => `${key}: ${label}`).join("، ")
+          + "، all: مقایسهٔ اجزا در یک پاسخ." },
+      basis: { type: "string", enum: Object.keys(PURCHASE_COST_BASES),
+        description: "مخرج نسبت. goods برای ارزش خود کالا (پیش‌فرض)، landed فقط وقتی مبنا بهای تمام‌شده است." },
+      dateBy: { type: "string", enum: Object.keys(PURCHASE_COST_DATES),
+        description: "ordered تاریخ ثبت (پیش‌فرض)، cleared تاریخ ترخیص، received تاریخ رسید انبار." },
+      fromDate: { type: "string", description: "آغاز بازه شمسی YYYY/MM/DD، اختیاری" },
+      toDate: { type: "string", description: "پایان بازه شمسی YYYY/MM/DD، اختیاری" },
       projectCode: { type: "string", description: "کد پروژه، اختیاری" },
       customerId: { type: "string", description: "شناسه مشتری از search_customers، اختیاری" },
-    }),
+      supplierName: { type: "string", description: "نام تأمین‌کننده در صورت درخواست فیلتر، اختیاری" },
+      groupBy: { type: "string", enum: ["total", "supplier", "currency", "project"], description: "کل سفارش‌ها یا تفکیک تأمین‌کننده، ارز سفارش یا پروژه." },
+      order: { type: "string", enum: ["highest", "lowest"], description: "ترتیب گروه‌ها، پیش‌فرض بیشترین." },
+      sortBy: { type: "string", enum: ["share", "amount"], description: "مرتب‌سازی گروه‌ها بر اساس درصد وزنی یا مبلغ، پیش‌فرض درصد." },
+      limit: { type: "integer", minimum: 1, maximum: 20 },
+    }, ["component"]),
   },
-  run: (args, ctx) => purchaseRemittanceReport({
-    fromDate: str(args.fromDate), toDate: str(args.toDate),
-    projectCode: str(args.projectCode), customerId: str(args.customerId),
-  }, ctx.user, ctx.todayJalali),
+  run: (args, ctx) => purchaseCostReport(args as Parameters<typeof purchaseCostReport>[0], ctx.user, ctx.todayJalali),
 } satisfies AssistantTool;
 
 export const managementMetricsTool = {
@@ -223,7 +233,7 @@ export function assistantTools(): AssistantTool[] {
   return [
     managementMetricsTool,
     projectLossReasonsTool,
-    purchaseRemittanceTool,
+    purchaseCostTool,
     { definition: relatedRecordsDefinition, run: (args, ctx) => readRelatedRecords(args, ctx.user) },
     {
       definition: {

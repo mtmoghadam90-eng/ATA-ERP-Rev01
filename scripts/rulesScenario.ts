@@ -24084,23 +24084,37 @@ head("Business adviser: the evidence behind every recommendation");
 
 head("Assistant: purchase order costs and preparation times");
 {
-  const { purchaseRemittanceReport } = await import("../src/server/services/assistant/purchaseReports");
+  const { purchaseCostReport } = await import("../src/server/services/assistant/purchaseReports");
   const { processDurations } = await import("../src/server/services/assistant/processDurations");
   const { jalaliToDate } = await import("../src/server/dates");
   const day = (date: number) => jalaliToDate(`1405/09/${String(date).padStart(2, "0")}`)!;
   const user = { id: "buyer", permissions: { costs: true, purchaseOrders: true } };
+  const sharedCost = {
+    currency: "دلار", exchangeRate: 100, shippingCostRial: 0, shippingCostForeign: 0,
+    shippingCurrency: null, shippingExchangeRate: null, customsDutyRial: 0, remittanceFeeForeign: 0, remittanceFeeRial: 0,
+  };
   const costsDb = { purchaseOrder: { findMany: async () => [
-    { exchangeRate: 100, totalForeignAmount: 100, remittanceFeeForeign: 2, remittanceFeeRial: 300 },
-    { exchangeRate: 100, totalForeignAmount: 300, remittanceFeeForeign: 3, remittanceFeeRial: 0 },
-    { exchangeRate: 100, totalForeignAmount: 200, remittanceFeeForeign: 0, remittanceFeeRial: 0 },
-  ] } } as unknown as NonNullable<Parameters<typeof purchaseRemittanceReport>[3]>;
-  const costs = await purchaseRemittanceReport({}, user, "1405/09/20", costsDb);
+    { ...sharedCost, totalForeignAmount: 100, remittanceFeeForeign: 2, remittanceFeeRial: 300, customsDutyRial: 1000,
+      shippingCostForeign: 10, shippingCurrency: "درهم", shippingExchangeRate: 25 },
+    { ...sharedCost, totalForeignAmount: 300, remittanceFeeForeign: 3, customsDutyRial: 1500 },
+    { ...sharedCost, totalForeignAmount: 200 },
+  ] } } as unknown as NonNullable<Parameters<typeof purchaseCostReport>[3]>;
+  const costs = await purchaseCostReport({ component: "all" }, user, "1405/09/20", costsDb);
   if ("error" in costs) throw new Error(costs.error);
-  eq("remittance: average of the two order ratios", costs.averagePercent, 3);
-  eq("remittance: weighted share uses goods value only", costs.weightedPercent, 2);
-  eq("remittance: unrecorded or zero fees are counted separately", costs.missingFeeCount, 1);
-  ok("remittance: users without cost permission cannot read fees",
-    "error" in await purchaseRemittanceReport({}, { id: "buyer" }, "1405/09/20", costsDb));
+  const [customs, freight, remittance, overhead, landed] = costs.components;
+  eq("customs: average per order uses customs and goods values only", customs.averagePercent, 7.5);
+  eq("customs: weighted share uses the value of the same orders", customs.weightedPercent, 6.25);
+  eq("customs: zero fees are counted separately", customs.missing, 1);
+  eq("freight: applies the rate of the freight currency", freight.totalRial, 250);
+  eq("remittance: average of the two order ratios", remittance.averagePercent, 3);
+  eq("remittance: weighted share uses goods value only", remittance.weightedPercent, 2);
+  eq("overhead: sums every recorded component", overhead.totalRial, 3550);
+  eq("landed: adds overhead to goods in every order with a basis", landed.totalRial, 63550);
+  const alternate = await purchaseCostReport({ component: "customs", basis: "landed" }, user, "1405/09/20", costsDb);
+  if ("error" in alternate) throw new Error(alternate.error);
+  eq("customs share can also use the landed cost as the denominator", alternate.components[0].weightedPercent, 5.74);
+  ok("cost analysis: users without cost permission cannot read fees",
+    "error" in await purchaseCostReport({ component: "customs" }, { id: "buyer" }, "1405/09/20", costsDb));
 
   const datesDb = { purchaseOrder: { findMany: async () => [
     { poNumber: "A", orderDate: day(2), paymentDate: day(4), goodsReadyDate: day(8), shipmentDate: day(17) },
