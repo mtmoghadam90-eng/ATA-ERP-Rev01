@@ -1985,6 +1985,10 @@ export default function ProjectsView({
   };
 
   const handlePreviewOrDownload = (doc: any) => {
+    if (doc.type === "purchaseOrderDocument") {
+      window.open(doc.url, "_blank", "noopener,noreferrer");
+      return;
+    }
     if (isGeneratedDoc(doc)) {
       openGeneratedDoc(doc);
       return;
@@ -2901,7 +2905,7 @@ export default function ProjectsView({
                         <td className="p-3 text-slate-500 text-[10px]">{doc.size}</td>
                         <td className="p-3">
                           <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${isSystem ? 'bg-sky-50 text-sky-700 border-sky-100' : doc.type === 'attachment' ? 'bg-amber-50 text-amber-700 border-amber-100' : 'bg-indigo-50 text-indigo-700 border-indigo-100'}`}>
-                            {isSystem ? 'سیستمی (خودکار)' : doc.type === 'attachment' ? 'پیوست درخواست' : 'آپلود دستی'}
+                            {isSystem ? 'سیستمی (خودکار)' : doc.type === 'attachment' ? 'پیوست درخواست' : doc.type === 'purchaseOrderDocument' ? 'پیوست سفارش خرید' : 'آپلود دستی'}
                           </span>
                         </td>
                         <td className="p-3 text-center">
@@ -2913,7 +2917,7 @@ export default function ProjectsView({
                             >
                               {isSystem ? <ExternalLink size={14} /> : <Eye size={14} />}
                             </button>
-                            {!isSystem && (
+                            {!isSystem && doc.type !== 'purchaseOrderDocument' && (
                               <button
                                 onClick={() => handleFileDelete(doc.id || '', doc.name, doc.type as any)}
                                 className="p-1.5 hover:bg-red-50 rounded text-red-600 hover:text-red-700 transition"

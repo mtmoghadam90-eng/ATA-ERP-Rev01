@@ -1,3 +1,6 @@
+import { parsePurchaseOrderDocuments, purchaseOrderDocumentsValid } from "../../utils/purchaseOrderDocuments";
+import { stat } from "node:fs/promises";
+import { resolveUploadPath } from "../uploadsDir";
 import { normalizeTagNumbers } from '../../utils/tagNumbers';
 import { Prisma } from "@prisma/client";
 import { COST_SOURCES } from "../../utils/costOfGoods";
@@ -357,6 +360,7 @@ export interface PurchaseOrderInput {
   shippingExchangeRate?: unknown;
   notes?: string | null;
   customValues?: unknown;
+  documents?: unknown;
   items?: PurchaseOrderItemInput[];
 }
 
@@ -538,9 +542,23 @@ function scalarData(input: PurchaseOrderInput): Record<string, unknown> {
   if ("status" in input) set("status", toNullableString(input.status, 60));
   if ("currency" in input) set("currency", toNullableString(input.currency, 20) ?? "دلار");
   if ("notes" in input) set("notes", toNullableString(input.notes));
+  if (input.documents !== undefined) {
+    set("documents", toJsonColumn(parsePurchaseOrderDocuments(input.documents)));
+  }
   if ("customValues" in input) set("customValues", toJsonColumn(input.customValues));
 
   return { ...out, ...expandDateFields(input as Record<string, unknown>, PO_DATE_FIELDS) };
+}
+
+async function checkDocuments(input: unknown): Promise<void> {
+  if (input === undefined) return;
+  if (!purchaseOrderDocumentsValid(input)) throw new Error("برای هر مدرک سفارش یک فایل بارگذاری‌شده و نوع مدرک مشخص کنید.");
+  for (const doc of parsePurchaseOrderDocuments(input)) {
+    const file = resolveUploadPath(doc.url);
+    if (!file || !(await stat(file).catch(() => null))?.isFile()) {
+      throw new Error("یکی از فایل‌های سفارش پیدا نشد. آن را دوباره بارگذاری کنید.");
+    }
+  }
 }
 
 /**
@@ -687,6 +705,7 @@ export async function createPurchaseOrder(
   todayJalali: string,
 ) {
   if (!allowed(user)) return null;
+  await checkDocuments(input.documents);
   const db = getDb();
 
   const po = await db.$transaction(async (tx) => {
@@ -904,6 +923,7 @@ export async function updatePurchaseOrder(
   todayJalali: string,
 ) {
   if (!allowed(user)) return null;
+  await checkDocuments(input.documents);
   const db = getDb();
 
   // Get before state for audit log

@@ -1,3 +1,4 @@
+import { parsePurchaseOrderDocuments, type PurchaseOrderDocument } from "../utils/purchaseOrderDocuments";
 import { ListResponse, api } from "./client";
 import type { PurchaseOrder } from "../types";
 import { assertComplete, markComplete, markPartial } from "./partial";
@@ -67,6 +68,7 @@ export interface PurchaseOrderDetail extends Omit<PurchaseOrderRow, "_count"> {
   shippingCurrency: string | null;
   shippingExchangeRate: string | null;
   notes: string | null;
+  documents?: string | null;
   items: PurchaseOrderItemRow[];
 }
 
@@ -99,6 +101,7 @@ export interface PurchaseOrderWriteInput {
   shippingExchangeRate?: unknown;
   notes?: string | null;
   customValues?: unknown;
+  documents?: PurchaseOrderDocument[];
   items?: Record<string, unknown>[];
 }
 
@@ -219,6 +222,7 @@ export function detailToPurchaseOrder(detail: PurchaseOrderDetail): PurchaseOrde
     shippingCurrency: detail.shippingCurrency ?? undefined,
     shippingExchangeRate: detail.shippingExchangeRate != null ? money(detail.shippingExchangeRate) : undefined,
     notes: detail.notes ?? "",
+    documents: parsePurchaseOrderDocuments(detail.documents),
     items: (detail.items ?? []).map((item) => ({
       id: item.id,
       productId: item.productId ?? "",
@@ -281,6 +285,7 @@ export function purchaseOrderToWriteInput(po: Partial<PurchaseOrder>): PurchaseO
     shippingExchangeRate: po.shippingExchangeRate ?? null,
     notes: po.notes ?? null,
     customValues: p.customValues,
+    documents: po.documents,
     items: ((po.items ?? []) as unknown as Record<string, unknown>[]).map((item) => ({
       // "generic" marks a line typed by hand rather than chosen from the
       // catalogue — the inquiry autofill sets it on every line it builds. It is

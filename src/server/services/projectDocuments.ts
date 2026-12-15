@@ -1,6 +1,7 @@
+import { parsePurchaseOrderDocuments } from "../../utils/purchaseOrderDocuments";
 import { getDb } from "../db";
 import { fromJsonColumn } from "../childSync";
-import type { AuthUser } from "../auth";
+import { canSeeCosts, hasPermission, type AuthUser } from "../auth";
 import { visibilityClause as meetingVisibility } from "./meetingService";
 import { MEETING_STATUS_LABELS, meetingStatus } from "../../utils/meetingMinutes";
 
@@ -109,7 +110,8 @@ export async function listProjectDocuments(projectId: string, user?: AuthUser): 
       }),
       db.purchaseOrder.findMany({
         where: { projectId },
-        select: { id: true, poNumber: true, orderDateJalali: true, supplier: { select: { name: true } } },
+        select: { id: true, poNumber: true, orderDateJalali: true, supplier: { select: { name: true } },
+          documents: !!user && hasPermission(user, "purchaseOrders") && canSeeCosts(user) },
       }),
       db.packagingDelivery.findMany({
         where: { projectId },
@@ -203,6 +205,16 @@ export async function listProjectDocuments(projectId: string, user?: AuthUser): 
       type: "purchaseOrder",
       generated: true,
     });
+    for (const doc of parsePurchaseOrderDocuments(po.documents)) {
+      folders["سفارشات خرید تامین‌کنندگان"].push({
+        id: `po-file-${po.id}-${doc.url}`,
+        name: `${doc.description} · ${po.poNumber} · ${doc.name}`,
+        url: doc.url,
+        size: doc.size,
+        date: po.orderDateJalali ?? fallbackDate,
+        type: "purchaseOrderDocument",
+      });
+    }
   }
 
   for (const del of deliveries) {

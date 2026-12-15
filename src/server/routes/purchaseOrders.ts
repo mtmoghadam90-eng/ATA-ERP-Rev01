@@ -26,7 +26,7 @@ const WRITABLE: (keyof PurchaseOrderInput)[] = [
   "shippingCostRial", "customsDutyRial", "remittanceFeeRial",
   "shippingCostForeign", "remittanceFeeForeign",
   "shippingCurrency", "shippingExchangeRate",
-  "notes", "customValues", "items",
+  "notes", "customValues", "documents", "items",
 ];
 
 function pickInput(body: unknown): PurchaseOrderInput {

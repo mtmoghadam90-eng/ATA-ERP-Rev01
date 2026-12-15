@@ -1,3 +1,5 @@
+import PurchaseOrderDocuments from "./PurchaseOrderDocuments";
+import type { PurchaseOrderDocument } from "../utils/purchaseOrderDocuments";
 import NumberField from "./NumberField";
 import { purchaseOrderLandedCost, resolveShippingTerms, RIAL, shippingRateRefusal } from '../utils/purchaseOrderCost';
 import React, { useEffect, useRef, useState } from 'react';
@@ -299,6 +301,9 @@ export default function PurchaseOrdersView({
   const poNotes = useModuleNotes('purchaseOrder', selectedPO?.id, (m) => alert(m));
 
   // Editing state
+  const [documents, setDocuments] = useState<PurchaseOrderDocument[]>([]);
+  const [uploadingDocuments, setUploadingDocuments] = useState(false);
+  const [savingOrder, setSavingOrder] = useState(false);
   const [editingPO, setEditingPO] = useState<PurchaseOrder | null>(null);
 
   // Dynamic Custom Fields State
@@ -618,6 +623,7 @@ export default function PurchaseOrdersView({
     setClearanceDate('');
     setReceivedDate('');
     setNotes('');
+    setDocuments([]);
     setCustomValues({});
     setShowCreateModal(true);
   };
@@ -677,6 +683,7 @@ export default function PurchaseOrdersView({
     setClearanceDate(po.clearanceDate || '');
     setReceivedDate(po.receivedDate || '');
     setNotes(po.notes || '');
+    setDocuments(po.documents ?? []);
     setCustomValues(po.customValues || {});
     setShowCreateModal(true);
   };
@@ -856,11 +863,16 @@ export default function PurchaseOrdersView({
   // Handle Save
   const nextAction = useNextAction();
 
-  const handleSavePO = (e: React.FormEvent) => {
+  const handleSavePO = async (e: React.FormEvent) => {
     e.preventDefault();
     // Read once, at the top: the supplier check below can refuse this save, and
     // a flag left set would arm the next one instead.
     const wantsNextAction = nextAction.takeArmed();
+    if (uploadingDocuments || savingOrder) return;
+    if (documents.some(doc => !doc.description.trim())) {
+      alert("نوع هر مدرک سفارش را وارد کنید.");
+      return;
+    }
     if (!supplierId) return;
     // The server refuses this too; saying so here names the box.
     if (shippingRefusal) { alert(shippingRefusal); return; }
@@ -909,6 +921,7 @@ export default function PurchaseOrdersView({
       return;
     }
 
+    setSavingOrder(true);
     let saved;
     if (editingPO) {
       saved = updatePurchaseOrder({
@@ -955,6 +968,7 @@ export default function PurchaseOrdersView({
         clearanceDate: clearanceDate || undefined,
         receivedDate: receivedDate || undefined,
         customValues,
+        documents,
         notes
       }, editingPO.status);
     } else {
@@ -1001,12 +1015,15 @@ export default function PurchaseOrdersView({
         clearanceDate: clearanceDate || undefined,
         receivedDate: receivedDate || undefined,
         customValues,
+        documents,
         notes
       });
     }
 
+    const savedOrder = await saved.finally(() => setSavingOrder(false));
+    if (!savedOrder) return;
     setShowCreateModal(false);
-    void nextAction.ask(wantsNextAction, saved, (po) => ({
+    void nextAction.ask(wantsNextAction, Promise.resolve(savedOrder), (po) => ({
       relatedToType: 'سفارش خرید',
       relatedToId: po.id,
       relatedToName: po.poNumber || '',
@@ -1097,7 +1114,7 @@ export default function PurchaseOrdersView({
     }
 
     // The record this modal loaded knows what the status *was*; the page may not.
-    void updatePurchaseOrder(updatedPO, po.status);
+    void updatePurchaseOrder({ ...updatedPO, documents: undefined }, po.status);
     setShowStatusModal(false);
     })();
   };
@@ -1613,6 +1630,8 @@ export default function PurchaseOrdersView({
                   <span>مکانیزم لندد کاست به بازرگان اجازه می‌دهد قیمت دقیق پایه هر یک از محصولات وارداتی را با احتساب هزینه‌های ارزی حواله و حمل، به انضمام هزینه‌های ترخیص ریالی محاسبه کند.</span>
                 </div>
 
+                {showCosts && <PurchaseOrderDocuments documents={selectedPO.documents ?? []} />}
+
                 {/* Purchase Order Special Notes & Agreements */}
                 <div className="pt-4 border-t border-slate-100">
                   <ModuleNotesSection
@@ -1713,6 +1732,7 @@ export default function PurchaseOrdersView({
                 </button>
                 <button 
                   type="button"
+                  disabled={savingOrder || uploadingDocuments}
                   onClick={() => { setShowCreateModal(false); setEditingPO(null); setIsCreateModalFullscreen(false); }} 
                   className="p-1 hover:bg-slate-200 text-slate-500 rounded-lg transition flex items-center justify-center"
                 >
@@ -2420,6 +2440,9 @@ export default function PurchaseOrdersView({
                 />
               </div>
 
+              {showCosts && <PurchaseOrderDocuments documents={documents} onChange={setDocuments}
+                onUploading={setUploadingDocuments} disabled={savingOrder} />}
+
               {/* Dynamic Custom Fields Form Section */}
               <div className="border-t border-slate-100 pt-5">
                 <CustomFieldsForm
@@ -2434,14 +2457,16 @@ export default function PurchaseOrdersView({
               <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
                 <button
                   type="button"
+                  disabled={savingOrder || uploadingDocuments}
                   onClick={() => setShowCreateModal(false)}
                   className="px-4 py-2 border border-slate-200 hover:bg-slate-50 text-slate-600 rounded-xl text-sm font-medium transition"
                 >
                   انصراف
                 </button>
-                <SaveWithNextActionButton onArm={nextAction.arm} />
+                <SaveWithNextActionButton onArm={nextAction.arm} disabled={savingOrder || uploadingDocuments} />
                 <button
                   type="submit"
+                  disabled={savingOrder || uploadingDocuments}
                   className="px-5 py-2 bg-sky-500 hover:bg-sky-600 text-white rounded-xl text-sm font-medium transition shadow-lg shadow-sky-500/15"
                 >
                   ذخیره و ایجاد سند واردات

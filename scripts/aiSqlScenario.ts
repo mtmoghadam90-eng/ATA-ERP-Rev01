@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
-import { readdir } from "node:fs/promises";
+import { mkdir, readdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import express from "express";
 import bcrypt from "bcryptjs";
@@ -21,7 +21,11 @@ import { checkSchema } from "../src/server/schemaCheck";
 import { chat, type ChatRequest } from "../src/server/services/assistant/provider";
 import { readRelatedRecords } from "../src/server/services/assistant/relatedRecords";
 import { samplePdf } from "../src/server/services/assistant/workspaceReadiness";
-import { UPLOADS_DIR } from "../src/server/uploadsDir";
+import { PURCHASE_ORDER_DOCUMENT_FOLDER } from "../src/utils/purchaseOrderDocuments";
+import { accessibleUpload } from "../src/server/services/uploadAccess";
+import { listProjectDocuments } from "../src/server/services/projectDocuments";
+import { createPurchaseOrder, getPurchaseOrder, updatePurchaseOrder } from "../src/server/services/purchaseOrderService";
+import { saveUploadInfo, UPLOADS_DIR } from "../src/server/uploadsDir";
 
 if (process.env.AI_SQL_CI !== "1" || !/^sqlserver:\/\/127\.0\.0\.1:1433;database=ata_erp_ai_ci;/.test(process.env.DATABASE_URL ?? "")) {
   throw new Error("This test may only run on the isolated CI database.");
@@ -176,6 +180,7 @@ async function request(userId:string,path:string,method="GET",body?:unknown){
   const res = await fetch(base + path, { method, headers, body: body instanceof FormData ? body : JSON.stringify(body) });
   return {status:res.status,data:await res.json() as any};
 }
+const orderUploadFixturePaths: string[] = [];
 try{
   const schema=await checkSchema();assert.equal(schema.error,undefined);assert.deepEqual(schema.missing,[]);assert.deepEqual(schema.missingColumns,[]);
   const hash=await bcrypt.hash("ci-fixture-only-"+randomUUID(),4);
@@ -326,6 +331,42 @@ try{
     { projectId: other.id, itemName: "بازدید پ", status: "تحویل داده شده", requestDate: testDate },
   ] });
   const suppliers = await Promise.all(["تأمین‌کننده الف", "تأمین‌کننده ب"].map(name => db.supplier.create({ data: { name } })));
+  const shippingActor = { id: u.id, permissions: { costs: true, purchaseOrders: true } };
+  const authorizedReader = { id: v.id, permissions: { costs: true, purchaseOrders: true } };
+  const withoutCosts = { id: u.id, permissions: { costs: false, purchaseOrders: true } };
+  const folder = path.join(UPLOADS_DIR, PURCHASE_ORDER_DOCUMENT_FOLDER);
+  await mkdir(folder, { recursive: true });
+  const attachments = [];
+  for (const [name, description] of [["packing.pdf", "پکینگ لیست"], ["payment.pdf", "رسید حواله"]]) {
+    const filename = `${randomUUID()}.pdf`;
+    const file = path.join(folder, filename);
+    orderUploadFixturePaths.push(file, `${file}.upload-info.json`);
+    await writeFile(file, samplePdf([name]), { flag: "wx" });
+    await saveUploadInfo(file, shippingActor.id, name);
+    attachments.push({ url: `/uploads/${PURCHASE_ORDER_DOCUMENT_FOLDER}/${filename}`, name, size: "1 KB", description });
+  }
+  assert.ok(await accessibleUpload(attachments[0].url, shippingActor));
+  assert.equal(await accessibleUpload(attachments[0].url, authorizedReader), null);
+  const shippingOrder = await createPurchaseOrder({
+    poNumber: "CI-SHIPPING-FILES", status: "پیش‌نویس", supplierId: suppliers[0].id,
+    projectId: owned.id, orderDate: "1405/09/02", documents: attachments,
+  }, shippingActor, "1405/09/20");
+  assert.ok(shippingOrder);
+  const orderDetail = await getPurchaseOrder(shippingOrder.id, shippingActor);
+  assert.deepEqual(JSON.parse(orderDetail?.documents ?? "[]"), attachments);
+  assert.ok(await accessibleUpload(attachments[0].url, authorizedReader));
+  assert.equal(await accessibleUpload(attachments[1].url, withoutCosts), null);
+  assert.equal((await getPurchaseOrder(shippingOrder.id, withoutCosts))?.documents, null);
+  const archive = async (projectId: string, user = shippingActor) =>
+    (await listProjectDocuments(projectId, user))["سفارشات خرید تامین‌کنندگان"].filter(doc => doc.type === "purchaseOrderDocument");
+  assert.deepEqual((await archive(owned.id)).map(doc => doc.url), attachments.map(doc => doc.url));
+  assert.equal((await archive(owned.id, withoutCosts)).length, 0);
+  await updatePurchaseOrder(shippingOrder.id, { projectId: other.id }, shippingActor, "1405/09/20");
+  assert.equal((await archive(owned.id)).length, 0);
+  assert.equal((await archive(other.id)).length, 2);
+  await updatePurchaseOrder(shippingOrder.id, { documents: [attachments[0]] }, shippingActor, "1405/09/20");
+  assert.equal((await archive(other.id)).length, 1);
+  assert.equal(await accessibleUpload(attachments[1].url, authorizedReader), null);
   await db.supplierInquiry.createMany({ data: [
     { supplierId: suppliers[0].id, projectId: owned.id, isWinner: true, creationDate: testDate, winnerDate: testDate },
     { supplierId: suppliers[0].id, projectId: other.id, isWinner: true, creationDate: testDate, winnerDate: testDate },
@@ -447,6 +488,7 @@ try{
   assert.ok((await assistantUsageSummary(v.id)).day.reservedCostRial > 0, "an ambiguous provider failure retains the reservation");
   console.log("AI SQL integration: migrations, private histories, temporary attachments, permissions and spending controls passed.");
 }finally{
+  await Promise.all(orderUploadFixturePaths.map(filename => unlink(filename).catch(() => undefined)));
   await Promise.all([new Promise<void>(r=>server.close(()=>r())),new Promise<void>(r=>modelServer.close(()=>r()))]);
   await disconnectDb();
 }
