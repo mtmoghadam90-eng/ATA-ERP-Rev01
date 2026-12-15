@@ -1,4 +1,5 @@
-import { hasPermission, type AuthUser } from "../auth";
+import { isPurchaseOrderDocumentUrl, PURCHASE_ORDER_DOCUMENT_FOLDER, parsePurchaseOrderDocuments } from "../../utils/purchaseOrderDocuments";
+import { canSeeCosts, hasPermission, type AuthUser } from "../auth";
 import { getDb } from "../db";
 import { loadSettings } from "../settings";
 import { isUploadUrl, readUploadInfo, resolveUploadPath } from "../uploadsDir";
@@ -94,6 +95,12 @@ export async function accessibleUpload(url: string, user: AuthUser) {
   if (!filePath) return null;
   const info = await readUploadInfo(filePath);
   const access = { filePath, name: info.name };
+  if (url.startsWith(`/uploads/${PURCHASE_ORDER_DOCUMENT_FOLDER}/`)) {
+    if (!isPurchaseOrderDocumentUrl(url) || !hasPermission(user, "purchaseOrders") || !canSeeCosts(user)) return null;
+    if (user.isSystemAdmin || info.ownerId === user.id) return access;
+    const orders = await getDb().purchaseOrder.findMany(fields(url, "documents"));
+    return orders.some(order => parsePurchaseOrderDocuments(order.documents).some(doc => doc.url === url)) ? access : null;
+  }
   if (user.isSystemAdmin || info.ownerId === user.id) return access;
 
   const db = getDb();

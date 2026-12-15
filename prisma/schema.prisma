@@ -1046,6 +1046,7 @@ model PurchaseOrder {
   landedCostForeign    Decimal @default(0) @db.Decimal(19, 4)
 
   notes        String? @db.NVarChar(Max)
+  documents   String? @db.NVarChar(Max)
   customValues String? @db.NVarChar(Max)
 
   createdAt DateTime @default(now())

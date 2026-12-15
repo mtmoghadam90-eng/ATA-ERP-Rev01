@@ -1,3 +1,5 @@
+import { canSeeCosts, hasPermission } from "../auth";
+import { PURCHASE_ORDER_DOCUMENT_FOLDER } from "../../utils/purchaseOrderDocuments";
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -82,6 +84,11 @@ export function registerUploadWrites(app: express.Express, authenticate: Authent
     try {
       const user = await authenticateBeforeBody(req, res, authenticate);
       if (!user) return;
+      const folder = String(req.query.folder ?? "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+      if (folder === PURCHASE_ORDER_DOCUMENT_FOLDER && (!hasPermission(user, "purchaseOrders") || !canSeeCosts(user))) {
+        refuseBody(req, res, 403, "شما دسترسی بارگذاری مدرک سفارش خرید را ندارید.");
+        return;
+      }
       if (!req.is("multipart/form-data")) {
         refuseBody(req, res, 400, "فایلی بارگذاری نشده است.");
         return;
@@ -125,7 +132,6 @@ export function registerUploadWrites(app: express.Express, authenticate: Authent
         return;
       }
 
-      const folder = String(req.query.folder ?? "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
       const mime = await fileRasterMime(file.path);
       if (folder === SPEC_IMAGE_FOLDER && !mime) {
         refuseBody(req, res, 415, "برای مشخصات فنی یک فایل تصویری مانند PNG یا JPG انتخاب کنید.");

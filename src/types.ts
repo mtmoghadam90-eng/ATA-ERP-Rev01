@@ -1,3 +1,4 @@
+import type { PurchaseOrderDocument } from "./utils/purchaseOrderDocuments";
 /**
  * Types & Interfaces for Abzar Tamin Arshia ERP
  */
@@ -523,6 +524,7 @@ export interface PurchaseOrder {
   expectedDeliveryDate: string;
   currency: 'دلار' | 'یورو' | 'درهم' | 'ریال' | 'یوان';
   exchangeRate: number; // Rate to IRR at order time
+  documents?: PurchaseOrderDocument[];
   items: PurchaseOrderItem[];
   totalForeignAmount: number; // Sum of foreign currency items
   shippingCostRIYAL: number; // Cost of freight (هزینه حمل)

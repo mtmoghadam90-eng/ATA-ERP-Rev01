@@ -42,6 +42,8 @@ import ProductConfiguratorModal from "../src/components/ProductConfiguratorModal
 import RichTextField from "../src/components/RichTextField";
 import { RICH_COLOURS, RICH_MARKS, TABLE_SKELETON } from "../src/utils/richText";
 import { SPEC_IMAGE_FOLDER, specImageLine } from "../src/utils/specImages";
+import PurchaseOrderDocuments from "../src/components/PurchaseOrderDocuments";
+import type { PurchaseOrderDocument } from "../src/utils/purchaseOrderDocuments";
 import AssistantPanel from "../src/components/AssistantPanel";
 import NumberField from "../src/components/NumberField";
 import InquiryPriceHistoryTab from "../src/components/InquiryPriceHistoryTab";
@@ -986,6 +988,47 @@ head("Assistant: rich formatting and a follow-up that opens the same ERP report"
  * `type="number"` that eats the decimal point, so it needs a render and one
  * keystroke at a time.
  */
+head("Purchase orders: attach and label several files");
+{
+  const realFetch = g.fetch;
+  const calls: string[] = [];
+  let current: PurchaseOrderDocument[] = [];
+  g.fetch = async (target: string, init?: RequestInit) => {
+    const file = (init?.body as FormData).get("file") as File;
+    calls.push(target);
+    return { ok: true, status: 200, json: async () => ({ success: true, url: `/uploads/purchase-order-docs/${file.name}` }) };
+  };
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  function Form() {
+    const [documents, setDocuments] = useState<PurchaseOrderDocument[]>([]);
+    current = documents;
+    return React.createElement(PurchaseOrderDocuments, { documents, onChange: setDocuments });
+  }
+  try {
+    await act(async () => root.render(React.createElement(Form)));
+    const input = host.querySelector("input[type=file]")!;
+    await act(async () => {
+      handlers(input).onChange?.({ currentTarget: {
+        files: [new File(["packing"], "packing.pdf"), new File(["payment"], "receipt.pdf")], value: "",
+      } });
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    ok("two files go to the protected order folder", current.length === 2
+      && calls.length === 2 && calls.every(url => url === "/api/upload?folder=purchase-order-docs"));
+    await act(async () => {
+      handlers(host.querySelector('input[aria-label="نوع مدرک packing.pdf"]')!).onChange?.({ target: { value: "پکینگ لیست" } });
+    });
+    ok("each file has its own document description", current[0]?.description === "پکینگ لیست" && current[1]?.description === "");
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="برداشتن receipt.pdf"]')?.click());
+    ok("one attachment can be removed independently", current.length === 1 && current[0]?.name === "packing.pdf");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    g.fetch = realFetch;
+  }
+}
+
 head("AI workspace: server-owned conversations");
 {
   const realFetch = g.fetch;
