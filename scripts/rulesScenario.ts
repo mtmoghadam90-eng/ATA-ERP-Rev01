@@ -23138,7 +23138,7 @@ head("A deadline reminds the assignee, and reports back to whoever asked");
   const header = readFileSync("src/components/HeaderPriceCalculator.tsx", "utf8");
   const app = readFileSync("src/App.tsx", "utf8");
   ok("po freight: choosing another freight currency prefills today's stored rate",
-    /setShippingExchangeRate\(stored \|\| 0\)/.test(readFileSync("src/components/PurchaseOrdersView.tsx", "utf8")));
+    readFileSync("src/components/PurchaseOrderCosts.tsx", "utf8").includes("shippingExchangeRate: next === value.currency || next === RIAL ? 0 : rateFor(next)"));
   ok("header calculator: opened from the header, standalone, with no apply handler",
     /id="header-price-calculator"/.test(app) && /\bstandalone\b/.test(header) && !/onApply/.test(header));
 }

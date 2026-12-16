@@ -2241,6 +2241,7 @@ export default function PurchaseOrdersView({
                 totalRial={calculatedLandedCost}
                 totalForeign={calculatedLandedCostForeign}
                 rateRequired={currency !== RIAL || isFieldRequired(settings, 'purchaseOrders', 'exchangeRateInput')}
+                rateLabel={renderFieldLabelWithAsterisk(settings, 'purchaseOrders', 'exchangeRateInput', 'نرخ ارز حوالهٔ صرافی')}
                 shippingError={shippingRefusal}
                 onChange={patch => {
                   if (patch.exchangeRate !== undefined) setExchangeRateInput(patch.exchangeRate);

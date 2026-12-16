@@ -18,6 +18,7 @@ interface Props {
   totalRial: number;
   totalForeign: number;
   rateRequired: boolean;
+  rateLabel: ReactNode;
   shippingError: string | null;
   onChange: (patch: Partial<CostFields>) => void;
 }
@@ -57,7 +58,7 @@ function Columns({ name }: { name: string }) {
 }
 
 export default function PurchaseOrderCosts({
-  value, previous, rates, currencies, goods, totalRial, totalForeign, rateRequired, shippingError, onChange,
+  value, previous, rates, currencies, goods, totalRial, totalForeign, rateRequired, rateLabel, shippingError, onChange,
 }: Props) {
   const orderRate = value.currency === RIAL ? 1 : value.exchangeRate;
   const shipping = resolveShippingTerms(value.currency, orderRate, value.shippingCurrency, value.shippingExchangeRate);
@@ -104,7 +105,7 @@ export default function PurchaseOrderCosts({
     <div className="space-y-4 p-3 sm:p-4">
       <div className="grid gap-3 sm:grid-cols-3">
         <label className="flex flex-col gap-1 text-xs font-semibold text-slate-700">
-          نرخ ارز حوالهٔ صرافی (ریال به {value.currency})
+          <span>{rateLabel} <span className="font-normal">(ریال به {value.currency})</span></span>
           <Numeric id="po-order-rate" label="نرخ ارز حوالهٔ صرافی" value={orderRate} set={exchangeRate => onChange({ exchangeRate })} required={rateRequired} disabled={value.currency === RIAL} />
         </label>
         <div><p className="mb-1 text-xs font-semibold text-slate-700">نرخ آزاد هنگام ثبت نرخ حواله</p>{actualMarket("exchange")}</div>
