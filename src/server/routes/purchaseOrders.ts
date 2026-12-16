@@ -2,6 +2,7 @@ import express from "express";
 import { parseListQuery } from "../listing";
 import { RouteDeps, sendError } from "./types";
 import { refuseCostWrite } from "../costs";
+import { ensureRatesFresh } from "../services/rateRefresh";
 import { getDb } from "../db";
 import { nextDocumentNumber } from "../documentNumbers";
 import { getTodayShamsi } from "../../dateUtils";
@@ -25,7 +26,7 @@ const WRITABLE: (keyof PurchaseOrderInput)[] = [
   "shipmentDate", "clearanceDate", "receivedDate",
   "shippingCostRial", "customsDutyRial", "remittanceFeeRial",
   "shippingCostForeign", "remittanceFeeForeign",
-  "shippingCurrency", "shippingExchangeRate",
+  "shippingCurrency", "shippingExchangeRate", "domesticShippingRial", "additionalCosts",
   "notes", "customValues", "documents", "items",
 ];
 
@@ -124,6 +125,7 @@ export function registerPurchaseOrderRoutes(app: express.Express, deps: RouteDep
       }
       if (!input.status) input.status = "پیش‌نویس";
 
+      await ensureRatesFresh();
       const purchaseOrder = await createPurchaseOrder(input, user, getTodayShamsi());
       if (!purchaseOrder) return denied(res);
       res.status(201).json({ success: true, purchaseOrder });
@@ -137,8 +139,12 @@ export function registerPurchaseOrderRoutes(app: express.Express, deps: RouteDep
     if (!user) return;
     if (refuseCostWrite(res, user)) return;
     try {
-      const purchaseOrder = await updatePurchaseOrder(
-        req.params.id, pickInput(req.body), user, getTodayShamsi());
+      const input = pickInput(req.body);
+      if (Object.keys(input).some(key => [
+        "currency", "exchangeRate", "shippingCostRial", "shippingCostForeign", "shippingCurrency", "shippingExchangeRate",
+        "remittanceFeeRial", "remittanceFeeForeign", "customsDutyRial", "domesticShippingRial", "additionalCosts",
+      ].includes(key))) await ensureRatesFresh();
+      const purchaseOrder = await updatePurchaseOrder(req.params.id, input, user, getTodayShamsi());
       if (!purchaseOrder) {
         res.status(404).json({ success: false, error: "سفارش خرید یافت نشد." });
         return;

@@ -1,3 +1,6 @@
+import { formatMoney } from "../numUtils";
+import PurchaseOrderCosts from "./PurchaseOrderCosts";
+import { additionalCostRial, purchaseFeesError, type AdditionalPurchaseCost } from "../utils/purchaseOrderFees";
 import PurchaseOrderDocuments from "./PurchaseOrderDocuments";
 import type { PurchaseOrderDocument } from "../utils/purchaseOrderDocuments";
 import NumberField from "./NumberField";
@@ -516,8 +519,10 @@ export default function PurchaseOrdersView({
   const [orderDate, setOrderDate] = useState(getTodayShamsi());
   const [expectedDeliveryDate, setExpectedDeliveryDate] = useState(() => addDaysToShamsi(getTodayShamsi(), 45));
   const [currency, setCurrency] = useState<PurchaseOrder['currency']>('دلار');
-  const [exchangeRateInput, setExchangeRateInput] = useState<number>(625000);
+  const [exchangeRateInput, setExchangeRateInput] = useState<number>(0);
   const [items, setItems] = useState<PurchaseOrderItem[]>([]);
+  const [domesticShippingRial, setDomesticShippingRial] = useState(0);
+  const [additionalCosts, setAdditionalCosts] = useState<AdditionalPurchaseCost[]>([]);
   const [shippingCostRIYAL, setShippingCostRIYAL] = useState<number>(0);
   const [customsDutyRIYAL, setCustomsDutyRIYAL] = useState<number>(0);
   const [remittanceFeeRIYAL, setRemittanceFeeRIYAL] = useState<number>(0);
@@ -591,10 +596,8 @@ export default function PurchaseOrdersView({
       setExchangeRateInput(match.rateToRIYAL);
       return;
     }
-    // No rate for this currency. Blank rather than leave the previous
-    // currency's number standing, which is how the wrong rate got saved.
-    // Only once the rates have actually arrived — an empty list is "not loaded".
-    if (exchangeRates.length > 0) setExchangeRateInput(0);
+    // A new currency without a quote needs a rate entered by the operator.
+    setExchangeRateInput(0);
   };
 
   // Open create
@@ -611,6 +614,8 @@ export default function PurchaseOrdersView({
     handleCurrencyChange('دلار');
     setItems([{ id: `poi-${Date.now()}-0`, productId: products[0]?.id || '', productName: products[0]?.displayName || '', productCode: products[0]?.code || '', brand: products[0]?.brand || '', quantity: 1, unitPriceForeignCurrency: 100, totalPriceForeignCurrency: 100 }]);
     setShippingCostRIYAL(0);
+    setDomesticShippingRial(0);
+    setAdditionalCosts([]);
     setCustomsDutyRIYAL(0);
     setRemittanceFeeRIYAL(0);
     setShippingCostForeign(0);
@@ -671,10 +676,12 @@ export default function PurchaseOrdersView({
     setExchangeRateInput(po.exchangeRate);
     setItems(po.items);
     setShippingCostRIYAL(po.shippingCostRIYAL || 0);
+    setDomesticShippingRial(po.domesticShippingRial ?? 0);
+    setAdditionalCosts(po.additionalCosts ?? []);
     setCustomsDutyRIYAL(po.customsDutyRIYAL || 0);
     setRemittanceFeeRIYAL(po.remittanceFeeRIYAL || 0);
-    setShippingCostForeign(po.shippingCostForeign !== undefined ? po.shippingCostForeign : (po.shippingCostRIYAL && po.exchangeRate ? Number((po.shippingCostRIYAL / po.exchangeRate).toFixed(2)) : 0));
-    setRemittanceFeeForeign(po.remittanceFeeForeign !== undefined ? po.remittanceFeeForeign : (po.remittanceFeeRIYAL && po.exchangeRate ? Number((po.remittanceFeeRIYAL / po.exchangeRate).toFixed(2)) : 0));
+    setShippingCostForeign(po.shippingCostForeign ?? 0);
+    setRemittanceFeeForeign(po.remittanceFeeForeign ?? 0);
     setShippingCurrency(po.shippingCurrency || '');
     setShippingExchangeRate(po.shippingExchangeRate || 0);
     setPaymentDate(po.paymentDate || '');
@@ -855,7 +862,8 @@ export default function PurchaseOrdersView({
     orderRate: exchangeRateInput,
     shippingCost: shippingCostForeign,
     shipping: shippingTerms,
-    rialCosts: shippingCostRIYAL + customsDutyRIYAL + remittanceFeeRIYAL,
+    rialCosts: shippingCostRIYAL + customsDutyRIYAL + remittanceFeeRIYAL + domesticShippingRial
+      + additionalCosts.reduce((sum, row) => sum + additionalCostRial(row), 0),
   });
   const calculatedLandedCost = Math.round(landedPreview.rial);
   const calculatedLandedCostForeign = landedPreview.foreign;
@@ -875,7 +883,9 @@ export default function PurchaseOrdersView({
     }
     if (!supplierId) return;
     // The server refuses this too; saying so here names the box.
-    if (shippingRefusal) { alert(shippingRefusal); return; }
+    const costError = shippingRefusal || purchaseFeesError(additionalCosts)
+      || (currency !== RIAL && exchangeRateInput <= 0 ? "نرخ ارز حوالهٔ صرافی را وارد کنید." : undefined);
+    if (costError) { alert(costError); return; }
 
     // Custom Fields Validation
     const moduleFields = (settings?.customFields || []).filter(f => f.module === 'purchaseOrders');
@@ -939,22 +949,11 @@ export default function PurchaseOrdersView({
         exchangeRate: exchangeRateInput,
         items: formattedItems,
         totalForeignAmount: subTotalForeign,
-        /*
-         * Freight and remittance are sent once, in the currency the form asks
-         * for them in.
-         *
-         * They used to be sent twice — the foreign figure *and* its rial
-         * conversion — and the server adds both, so every order carrying
-         * freight or a remittance fee had them counted twice in its stored
-         * landed cost. The rial columns are the older half of the pair, kept
-         * for orders entered before the foreign fields existed; `handleOpenEdit`
-         * converts those into the foreign fields when it loads one, so writing
-         * zero here is what finishes that conversion rather than losing it.
-         * Customs is genuinely rial-only and stays.
-         */
-        shippingCostRIYAL: 0,
+        shippingCostRIYAL,
         customsDutyRIYAL,
-        remittanceFeeRIYAL: 0,
+        remittanceFeeRIYAL,
+        domesticShippingRial,
+        additionalCosts,
         shippingCostForeign,
         remittanceFeeForeign,
         shippingCurrency: shippingCurrency && shippingCurrency !== currency ? shippingCurrency : undefined,
@@ -986,22 +985,11 @@ export default function PurchaseOrdersView({
         exchangeRate: exchangeRateInput,
         items: formattedItems,
         totalForeignAmount: subTotalForeign,
-        /*
-         * Freight and remittance are sent once, in the currency the form asks
-         * for them in.
-         *
-         * They used to be sent twice — the foreign figure *and* its rial
-         * conversion — and the server adds both, so every order carrying
-         * freight or a remittance fee had them counted twice in its stored
-         * landed cost. The rial columns are the older half of the pair, kept
-         * for orders entered before the foreign fields existed; `handleOpenEdit`
-         * converts those into the foreign fields when it loads one, so writing
-         * zero here is what finishes that conversion rather than losing it.
-         * Customs is genuinely rial-only and stays.
-         */
-        shippingCostRIYAL: 0,
+        shippingCostRIYAL,
         customsDutyRIYAL,
-        remittanceFeeRIYAL: 0,
+        remittanceFeeRIYAL,
+        domesticShippingRial,
+        additionalCosts,
         shippingCostForeign,
         remittanceFeeForeign,
         shippingCurrency: shippingCurrency && shippingCurrency !== currency ? shippingCurrency : undefined,
@@ -1114,7 +1102,7 @@ export default function PurchaseOrdersView({
     }
 
     // The record this modal loaded knows what the status *was*; the page may not.
-    void updatePurchaseOrder({ ...updatedPO, documents: undefined }, po.status);
+    void updatePurchaseOrder({ ...updatedPO, documents: undefined, additionalCosts: undefined, domesticShippingRial: undefined }, po.status);
     setShowStatusModal(false);
     })();
   };
@@ -1630,7 +1618,15 @@ export default function PurchaseOrdersView({
                   <span>مکانیزم لندد کاست به بازرگان اجازه می‌دهد قیمت دقیق پایه هر یک از محصولات وارداتی را با احتساب هزینه‌های ارزی حواله و حمل، به انضمام هزینه‌های ترخیص ریالی محاسبه کند.</span>
                 </div>
 
+                {showCosts && ((selectedPO.domesticShippingRial ?? 0) > 0 || !!selectedPO.additionalCosts?.length) && (
+                  <div className="space-y-2 rounded-xl border border-slate-200 p-3 text-xs">
+                    <h4 className="font-bold">حمل داخلی و هزینه‌های جانبی</h4>
+                    {!!selectedPO.domesticShippingRial && <p>حمل داخلی · <bdi>{formatMoney(selectedPO.domesticShippingRial)}</bdi> ریال</p>}
+                    {selectedPO.additionalCosts?.map(row => <p key={row.id}>{row.label} · <bdi>{formatMoney(row.amount)}</bdi> {row.currency} · <bdi>{formatMoney(additionalCostRial(row))}</bdi> ریال</p>)}
+                  </div>
+                )}
                 {showCosts && <PurchaseOrderDocuments documents={selectedPO.documents ?? []} />}
+
 
                 {/* Purchase Order Special Notes & Agreements */}
                 <div className="pt-4 border-t border-slate-100">
@@ -1715,7 +1711,7 @@ export default function PurchaseOrdersView({
           <div className={`bg-white shadow-xl border border-slate-100 overflow-hidden animate-scale-in transition-all duration-300 flex flex-col ${
             isCreateModalFullscreen 
               ? 'w-screen h-screen rounded-none my-0 max-w-full' 
-              : 'rounded-2xl w-full max-w-4xl my-8'
+              : 'rounded-2xl w-full max-w-[88rem] my-8'
           }`}>
             <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50">
               <h3 className="font-bold text-slate-800">
@@ -1743,7 +1739,8 @@ export default function PurchaseOrdersView({
 
             <form onSubmit={handleSavePO} className={`p-6 space-y-6 overflow-y-auto ${isCreateModalFullscreen ? 'max-h-[calc(100vh-140px)] flex-1' : 'max-h-[80vh]'}`}>
               
-              {/* Top Row Fields */}
+              <section className="rounded-xl border border-slate-200 bg-white p-4">
+              <h4 className="mb-3 text-sm font-bold text-slate-800">مشخصات سفارش</h4>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
                 
                 {/* Project Linked */}
@@ -1932,19 +1929,6 @@ export default function PurchaseOrdersView({
                   </select>
                 </div>
 
-                {/* Exchange rate lock */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-500">{renderFieldLabelWithAsterisk(settings, 'purchaseOrders', 'exchangeRateInput', 'نرخ حواله صرافی (ریال به ارز)')}</label>
-                  <NumberField grouped
-                    required={isFieldRequired(settings, 'purchaseOrders', 'exchangeRateInput')}
-                    value={exchangeRateInput}
-                    onClear={() => setExchangeRateInput(0)}
-                    onChange={(value) => setExchangeRateInput(value)}
-                    disabled={currency === 'ریال'}
-                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 outline-none text-left font-mono"
-                  />
-                </div>
-
                 {/* Order Date */}
                 {/* PO number (editable; blank on create = auto-generate) */}
                 <div className="space-y-1.5">
@@ -2059,8 +2043,10 @@ export default function PurchaseOrdersView({
 
               </div>
 
+              </section>
+
               {/* Multi-Row items */}
-              <div className="space-y-3">
+              <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
                 <div className="flex justify-between items-center pb-2 border-b border-slate-100">
                   <div className="flex flex-col">
                     <h4 className="font-bold text-xs text-slate-700 font-sans">کالاهای تحت سفارش (محصولات کاتالوگ)</h4>
@@ -2245,138 +2231,34 @@ export default function PurchaseOrdersView({
                 </div>
               </div>
 
-              {/* Landed costs additional inputs */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5 border-t border-slate-100 pt-5">
-                
-                {/* Landed costs allocations */}
-                <div className="space-y-3">
-                  <h4 className="font-bold text-xs text-slate-700">تسهیم هزینه‌های سفارش (محاسبه بهای تمام‌شده)</h4>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                    
-                    {/* Remittance cost */}
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-bold text-slate-500">کارمزد حواله صرافی ({currency})</label>
-                      <NumberField grouped
-                        value={remittanceFeeForeign || null}
-                        onClear={() => setRemittanceFeeForeign(0)}
-                        onChange={(value) => setRemittanceFeeForeign(value)}
-                        placeholder="0"
-                        className="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-mono text-left bg-white"
-                      />
-                    </div>
-
-                    {/* Shipping — its own currency and its own rate */}
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-bold text-slate-500">هزینه ترابری/حمل ({shippingTerms.currency})</label>
-                      <NumberField grouped
-                        value={shippingCostForeign || null}
-                        onClear={() => setShippingCostForeign(0)}
-                        onChange={(value) => setShippingCostForeign(value)}
-                        placeholder="0"
-                        className="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-mono text-left bg-white"
-                        id="po-shipping-cost"
-                      />
-                    </div>
-
-                    {/* Customs */}
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-bold text-slate-500">هزینه ترخیص گمرک (ریال)</label>
-                      <NumberField grouped
-                        value={customsDutyRIYAL || null}
-                        onClear={() => setCustomsDutyRIYAL(0)}
-                        onChange={(value) => setCustomsDutyRIYAL(value)}
-                        placeholder="0"
-                        className="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-mono text-left bg-white"
-                      />
-                    </div>
-
-                    {/* Shipping currency */}
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-bold text-slate-500">ارز صورتحساب حمل</label>
-                      <select
-                        value={shippingCurrency || currency}
-                        onChange={(e) => {
-                          const next = e.target.value;
-                          setShippingCurrency(next === currency ? '' : next);
-                          if (next === RIAL || next === currency) { setShippingExchangeRate(0); return; }
-                          // Start from today's stored rate for that currency; the box stays editable.
-                          const code = mapCurrencyToEnglish(next);
-                          const stored = exchangeRates.find(r => r.currency === code)?.rateToRIYAL;
-                          setShippingExchangeRate(stored || 0);
-                        }}
-                        className="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-xs bg-white"
-                        id="po-shipping-currency"
-                      >
-                        {Array.from(new Set([currency, ...(settings.dropdownItems?.currencies || ['دلار', 'یورو', 'درهم', 'ریال'])])).map((cur) => (
-                          <option key={cur} value={cur}>{cur === currency ? `${cur} (همان ارز سفارش)` : cur}</option>
-                        ))}
-                      </select>
-                    </div>
-
-                    {/* Shipping rate */}
-                    {shippingTerms.currency !== RIAL && (
-                      <div className="space-y-1.5 md:col-span-2">
-                        <label className="text-[10px] font-bold text-slate-500">نرخ تسعیر حمل (ریال به {shippingTerms.currency})</label>
-                        <NumberField grouped
-                          value={shippingExchangeRate || null}
-                          onClear={() => setShippingExchangeRate(0)}
-                          onChange={(value) => setShippingExchangeRate(value)}
-                          placeholder={shippingTerms.currency === currency && exchangeRateInput > 0
-                            ? `خالی = نرخ حواله (${exchangeRateInput.toLocaleString()})`
-                            : 'نرخ را وارد کنید'}
-                          className={`w-full border rounded-lg px-2 py-1.5 text-xs font-mono text-left bg-white ${shippingRefusal ? 'border-rose-300' : 'border-slate-200'}`}
-                          id="po-shipping-rate"
-                        />
-                        {shippingRefusal && <p className="text-[10px] text-rose-600">{shippingRefusal}</p>}
-                      </div>
-                    )}
-
-
-                  </div>
-                </div>
-
-                {/* Overall sum */}
-                <div className="bg-slate-50 p-4 rounded-xl border border-slate-150 space-y-2 text-xs">
-                  <div className="flex justify-between items-center text-slate-600">
-                    <span>ارزش فاکتور (ارزی):</span>
-                    <span className="font-mono font-bold text-slate-800">{subTotalForeign.toLocaleString()} {currency}</span>
-                  </div>
-                  <div className="flex justify-between items-center text-slate-500">
-                    <span>کارمزد حواله صرافی:</span>
-                    <span className="font-mono text-blue-600">+{remittanceFeeForeign.toLocaleString()} {currency}</span>
-                  </div>
-                  <div className="flex justify-between items-center text-slate-500">
-                    <span>هزینه ترابری و حمل:</span>
-                    <span className="font-mono text-sky-600">+{shippingCostForeign.toLocaleString()} {shippingTerms.currency}</span>
-                  </div>
-                  <div className="flex justify-between items-center text-slate-500">
-                    <span>هزینه ترخیص گمرک:</span>
-                    <span className="font-mono text-purple-600">+{customsDutyRIYAL.toLocaleString()} ریال</span>
-                  </div>
-                  <div className="flex justify-between items-center text-slate-400 text-[10px]">
-                    <span>نرخ حواله صرافی:</span>
-                    <span className="font-mono">{exchangeRateInput.toLocaleString()} ریال</span>
-                  </div>
-                  {shippingTerms.currency !== RIAL && (
-                    <div className="flex justify-between items-center text-slate-400 text-[10px]">
-                      <span>نرخ تسعیر حمل:</span>
-                      <span className="font-mono">{shippingTerms.rate ? `${shippingTerms.rate.toLocaleString()} ریال` : 'نامشخص'}</span>
-                    </div>
-                  )}
-                  <div className="border-t border-dashed border-slate-300 pt-2 flex justify-between items-center text-sm font-bold text-sky-800">
-                    <span>بهای تمام‌شده ارزی (Landed):</span>
-                    <span className="font-mono">{calculatedLandedCostForeign.toLocaleString()} {currency}</span>
-                  </div>
-                  <div className="flex justify-between items-center text-sm font-extrabold text-emerald-800">
-                    <span>بهای تمام‌شده ریالی (تسعیر):</span>
-                    <span className="font-mono">{calculatedLandedCost.toLocaleString()} ریال</span>
-                  </div>
-                </div>
-
-              </div>
+              <PurchaseOrderCosts
+                value={{ currency, exchangeRate: exchangeRateInput, shippingCostRIYAL, customsDutyRIYAL, remittanceFeeRIYAL,
+                  shippingCurrency, shippingExchangeRate, shippingCostForeign, remittanceFeeForeign, domesticShippingRial, additionalCosts }}
+                previous={editingPO}
+                rates={exchangeRates}
+                currencies={settings.dropdownItems?.currencies || ['دلار', 'یورو', 'درهم', 'یوان', 'ریال']}
+                goods={subTotalForeign}
+                totalRial={calculatedLandedCost}
+                totalForeign={calculatedLandedCostForeign}
+                rateRequired={currency !== RIAL || isFieldRequired(settings, 'purchaseOrders', 'exchangeRateInput')}
+                rateLabel={renderFieldLabelWithAsterisk(settings, 'purchaseOrders', 'exchangeRateInput', 'نرخ ارز حوالهٔ صرافی')}
+                shippingError={shippingRefusal}
+                onChange={patch => {
+                  if (patch.exchangeRate !== undefined) setExchangeRateInput(patch.exchangeRate);
+                  if (patch.shippingCurrency !== undefined) setShippingCurrency(patch.shippingCurrency);
+                  if (patch.shippingExchangeRate !== undefined) setShippingExchangeRate(patch.shippingExchangeRate);
+                  if (patch.shippingCostForeign !== undefined) setShippingCostForeign(patch.shippingCostForeign);
+                  if (patch.shippingCostRIYAL !== undefined) setShippingCostRIYAL(patch.shippingCostRIYAL);
+                  if (patch.remittanceFeeForeign !== undefined) setRemittanceFeeForeign(patch.remittanceFeeForeign);
+                  if (patch.remittanceFeeRIYAL !== undefined) setRemittanceFeeRIYAL(patch.remittanceFeeRIYAL);
+                  if (patch.customsDutyRIYAL !== undefined) setCustomsDutyRIYAL(patch.customsDutyRIYAL);
+                  if (patch.domesticShippingRial !== undefined) setDomesticShippingRial(patch.domesticShippingRial);
+                  if (patch.additionalCosts !== undefined) setAdditionalCosts(patch.additionalCosts);
+                }}
+              />
 
               {/* Import Process Dates / Timings */}
-              <div className="border-t border-slate-100 pt-5 space-y-3">
+              <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
                 <h4 className="font-bold text-xs text-slate-700">روند چرخه زمانی فرآیند واردات (تاریخ خورشیدی رویدادها)</h4>
                 <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
                   

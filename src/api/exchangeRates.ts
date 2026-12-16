@@ -18,6 +18,7 @@ export interface ExchangeRateRow {
   name: string;
   rateToRial: string;
   lastUpdated: string;
+  source?: string | null;
 }
 
 /** What the server's own hourly refresh has been doing. */
@@ -58,6 +59,7 @@ export function rowToExchangeRate(row: ExchangeRateRow): ExchangeRate {
     name: row.name,
     // The column is rateToRial; the client type has always spelled it RIYAL.
     rateToRIYAL: Number(row.rateToRial),
+    source: row.source,
     lastUpdated: row.lastUpdated,
   } as ExchangeRate;
 }

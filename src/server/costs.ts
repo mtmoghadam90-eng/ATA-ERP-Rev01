@@ -79,7 +79,7 @@ const PRODUCT_COST_FIELDS = [
 
 /** Purchase-order columns that state, or reveal, what was paid. */
 const PURCHASE_ORDER_COST_FIELDS = [
-  "documents",
+  "documents", "domesticShippingRial", "additionalCosts", "marketRateSnapshots",
   "totalForeignAmount",
   "shippingCostRial", "shippingCostForeign",
   // What the freight was billed in and paid at: the rate values the cost.

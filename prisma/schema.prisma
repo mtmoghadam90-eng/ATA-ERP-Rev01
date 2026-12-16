@@ -1035,6 +1035,9 @@ model PurchaseOrder {
   totalForeignAmount   Decimal @default(0) @db.Decimal(19, 4)
   shippingCostRial     Decimal @default(0) @db.Decimal(19, 2)
   customsDutyRial      Decimal @default(0) @db.Decimal(19, 2)
+  domesticShippingRial Decimal @default(0) @db.Decimal(19, 2)
+  additionalCosts      String? @db.NVarChar(Max)
+  marketRateSnapshots  String? @db.NVarChar(Max)
   remittanceFeeRial    Decimal @default(0) @db.Decimal(19, 2)
   shippingCostForeign  Decimal @default(0) @db.Decimal(19, 4)
   remittanceFeeForeign Decimal @default(0) @db.Decimal(19, 4)
@@ -2082,6 +2085,7 @@ model ExchangeRate {
   currency    String   @unique @db.NVarChar(10)
   name        String   @db.NVarChar(50)
   rateToRial  Decimal  @db.Decimal(19, 4)
+  source      String?  @db.NVarChar(20)
   lastUpdated DateTime @default(now())
 
   @@map("exchange_rates")

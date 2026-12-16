@@ -105,6 +105,7 @@ async function fetchAlanchand(): Promise<Record<string, number>> {
 }
 
 export interface ScrapedRates {
+  sources: Record<string, "TGJU" | "ALANCHAND">;
   rates: Record<string, number>;
   failedCurrencies: string[];
 }
@@ -133,6 +134,7 @@ function parsePrice(html: string): number | null {
  * alone, and a document priced at a wrong rate is wrong for good.
  */
 export async function scrapeRates(): Promise<ScrapedRates> {
+  const sources: ScrapedRates["sources"] = {};
   const rates: Record<string, number> = {};
   const failedCurrencies: string[] = [];
 
@@ -148,6 +150,7 @@ export async function scrapeRates(): Promise<ScrapedRates> {
         const value = parsePrice(await response.text());
         if (value === null) throw new Error("Could not parse price from HTML");
         rates[code] = value;
+        sources[code] = "TGJU";
       } catch (err) {
         console.warn(`Failed to fetch rate for ${code}:`, (err as Error)?.message ?? err);
         failedCurrencies.push(code);
@@ -164,6 +167,7 @@ export async function scrapeRates(): Promise<ScrapedRates> {
         const value = backup[code];
         if (value === undefined) continue;
         rates[code] = value;
+        sources[code] = "ALANCHAND";
         failedCurrencies.splice(failedCurrencies.indexOf(code), 1);
         console.warn(`Rate for ${code} taken from alanchand.com`);
       }
@@ -172,5 +176,5 @@ export async function scrapeRates(): Promise<ScrapedRates> {
     }
   }
 
-  return { rates, failedCurrencies };
+  return { rates, failedCurrencies, sources };
 }

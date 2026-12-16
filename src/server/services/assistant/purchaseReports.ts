@@ -1,3 +1,4 @@
+import { additionalCostRial, readAdditionalPurchaseCosts } from "../../../utils/purchaseOrderFees";
 import { canSeeCosts, hasPermission, type AuthUser } from "../../auth";
 import { getDb } from "../../db";
 import { dateToJalali, jalaliToDate, normalizeJalali } from "../../dates";
@@ -8,8 +9,10 @@ export const PURCHASE_COST_COMPONENTS = {
   customs: "هزینهٔ ترخیص گمرک (ریالی)",
   freight: "هزینهٔ حمل و باربری",
   remittance: "هزینهٔ حواله پول و کارمزد انتقال ارز",
-  overhead: "مجموع هزینه‌های جانبی ثبت‌شده (حمل، ترخیص و حواله)",
+  overhead: "مجموع هزینه‌های مازاد بر ارزش کالا",
   landed: "بهای تمام‌شدهٔ خرید کالا",
+  domestic_freight: "هزینهٔ حمل داخلی",
+  additional: "ردیف‌های هزینهٔ جانبی",
 } as const;
 
 export const PURCHASE_COST_BASES = {
@@ -70,7 +73,7 @@ export async function purchaseCostReport(
     select: {
       currency: true, exchangeRate: true, totalForeignAmount: true, customsDutyRial: true,
       shippingCostRial: true, shippingCostForeign: true, shippingCurrency: true, shippingExchangeRate: true,
-      remittanceFeeRial: true, remittanceFeeForeign: true,
+      remittanceFeeRial: true, remittanceFeeForeign: true, domesticShippingRial: true, additionalCosts: true,
       supplier: groupBy === "supplier" ? { select: { id: true, name: true } } : false,
       project: groupBy === "project" ? { select: { code: true, name: true } } : false,
     },
@@ -89,11 +92,13 @@ export async function purchaseCostReport(
     const remittanceRial = Number(row.remittanceFeeRial);
     const freightRial = Number(row.shippingCostRial);
     const customs = Number(row.customsDutyRial);
+    const domestic = Number(row.domesticShippingRial ?? 0);
+    const additional = readAdditionalPurchaseCosts(row.additionalCosts).reduce((sum, cost) => sum + additionalCostRial(cost), 0);
     const remittanceForeign = Number(row.remittanceFeeForeign);
     const freightKnown = foreignFreight === 0 || shipping.rate > 0;
     const landed = purchaseOrderLandedCost({
       goodsForeign: Number(row.totalForeignAmount), orderRate: rate, remittanceFeeForeign: remittanceForeign,
-      shippingCost: foreignFreight, shipping, rialCosts: customs + freightRial + remittanceRial,
+      shippingCost: foreignFreight, shipping, rialCosts: customs + freightRial + remittanceRial + domestic + additional,
     }).rial;
     const costs: Record<Component, number | null> = {
       customs,
@@ -101,6 +106,8 @@ export async function purchaseCostReport(
       remittance: remittanceRial + remittanceForeign * rate,
       overhead: freightKnown ? landed - value : null,
       landed: freightKnown ? landed : null,
+      domestic_freight: domestic,
+      additional,
     };
     const denominator = basis === "goods" ? value : costs.landed;
     let groupTotals: Accumulator[] | undefined;

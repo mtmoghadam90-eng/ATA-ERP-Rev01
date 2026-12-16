@@ -7,6 +7,9 @@ interface ReleaseNote {
 // Add new releases at the top with a higher ID, even for releases on the same day.
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { id: 21, date: '2026-12-16', changes: [
+    { title: 'نرخ‌ها و هزینه‌های سفارش خارجی', description: 'نرخ حواله، کارمزد، حمل خارجی، ترخیص، حمل داخلی و هزینه‌های جانبی چندارزی در یک بخش ثبت می‌شوند. نرخ آزاد و زمان ثبت کنار هر ردیف نگهداری می‌شود و بهای تمام‌شده از نرخ واقعی تسعیر محاسبه می‌شود.' },
+  ] },
   { id: 20, date: '2026-12-15', changes: [
     { title: 'پیوست مدارک سفارش خارجی', description: 'در فرم سفارش خارجی چند مدرک مثل پکینگ لیست، بارنامه و رسید حواله اضافه کنید و نوع هر فایل را بنویسید. مدارک سفارش در پوشهٔ سفارش‌های خریدِ جزئیات پروژه هم نمایش داده می‌شوند.' },
   ] },
