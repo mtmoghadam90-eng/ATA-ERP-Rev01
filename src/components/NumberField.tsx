@@ -30,10 +30,12 @@ interface Props {
   className?: string;
   disabled?: boolean;
   id?: string;
+  "aria-label"?: string;
+  title?: string;
 }
 
 export default function NumberField({
-  value, onChange, onClear, grouped, required, min, max, integer, placeholder, className, disabled, id,
+  value, onChange, onClear, grouped, required, min, max, integer, placeholder, className, disabled, id, "aria-label": ariaLabel, title,
 }: Props) {
   const [draft, setDraft] = useState(() => String(value ?? ''));
   const focused = useRef(false);
@@ -78,7 +80,7 @@ export default function NumberField({
     setDraft(result == null ? '' : String(clampNumber(result, min, max)));
   };
   const inputProps = {
-    id, value: draft, disabled, placeholder, className, required,
+    id, "aria-label": ariaLabel, title, value: draft, disabled, placeholder, className, required,
     onFocus: () => { focused.current = true; },
     onBlur: leave,
   };

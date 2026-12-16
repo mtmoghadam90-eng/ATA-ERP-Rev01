@@ -128,6 +128,7 @@ export async function listExchangeRates() {
 export interface RateInput {
   currency?: string;
   name?: string;
+  source?: "TGJU" | "ALANCHAND";
   rateToRial?: unknown;
 }
 
@@ -156,9 +157,11 @@ export async function upsertExchangeRate(
       currency,
       name: toNullableString(input.name, 50) ?? currency,
       rateToRial,
+      source: input.source ?? "MANUAL",
     },
     update: {
       rateToRial,
+      source: input.source ?? "MANUAL",
       ...(input.name !== undefined ? { name: toNullableString(input.name, 50) ?? currency } : {}),
       lastUpdated: new Date(),
     },

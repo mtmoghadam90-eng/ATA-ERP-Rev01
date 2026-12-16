@@ -1,3 +1,5 @@
+import { additionalCostRial, normalizeAdditionalPurchaseCosts, readAdditionalPurchaseCosts } from "../../utils/purchaseOrderFees";
+import { capturePurchaseRateSnapshots } from "./purchaseRateSnapshots";
 import { parsePurchaseOrderDocuments, purchaseOrderDocumentsValid } from "../../utils/purchaseOrderDocuments";
 import { stat } from "node:fs/promises";
 import { resolveUploadPath } from "../uploadsDir";
@@ -351,6 +353,8 @@ export interface PurchaseOrderInput {
   receivedDate?: string | null;
   shippingCostRial?: unknown;
   customsDutyRial?: unknown;
+  domesticShippingRial?: unknown;
+  additionalCosts?: unknown;
   remittanceFeeRial?: unknown;
   shippingCostForeign?: unknown;
   remittanceFeeForeign?: unknown;
@@ -403,6 +407,7 @@ export interface PurchaseOrderTotals {
   shippingCostForeign: number; remittanceFeeForeign: number;
   shippingCurrency: string | null; shippingExchangeRate: number | null;
   landedCostForeign: number; landedCostRial: number;
+  domesticShippingRial: number; additionalCosts: string | null;
 }
 
 export function computeTotals(
@@ -415,6 +420,11 @@ export function computeTotals(
   const exchangeRate = toNumber(input.exchangeRate, 1) || 1;
   const shippingCostRial = toNumber(input.shippingCostRial, 0);
   const customsDutyRial = toNumber(input.customsDutyRial, 0);
+  const domesticShippingRial = toNumber(input.domesticShippingRial, 0);
+  if (domesticShippingRial < 0) throw new Error("هزینهٔ حمل داخلی باید نامنفی باشد.");
+  const additional = input.additionalCosts === undefined ? [] : normalizeAdditionalPurchaseCosts(input.additionalCosts);
+  const extrasRial = additional.reduce((sum, row) => sum + additionalCostRial(row), 0);
+
   const remittanceFeeRial = toNumber(input.remittanceFeeRial, 0);
   const shippingCostForeign = toNumber(input.shippingCostForeign, 0);
   const remittanceFeeForeign = toNumber(input.remittanceFeeForeign, 0);
@@ -457,7 +467,7 @@ export function computeTotals(
     orderRate: exchangeRate,
     shippingCost: shippingCostForeign,
     shipping,
-    rialCosts: shippingCostRial + customsDutyRial + remittanceFeeRial,
+    rialCosts: shippingCostRial + customsDutyRial + remittanceFeeRial + domesticShippingRial + extrasRial,
   });
 
   return {
@@ -466,6 +476,7 @@ export function computeTotals(
     shippingCostForeign, remittanceFeeForeign,
     shippingCurrency: shippingCurrency && shippingCurrency !== orderCurrency ? shippingCurrency : null,
     shippingExchangeRate,
+    domesticShippingRial, additionalCosts: additional.length ? JSON.stringify(additional) : null,
     landedCostForeign: landed.foreign, landedCostRial: landed.rial,
   };
 }
@@ -711,7 +722,9 @@ export async function createPurchaseOrder(
   const po = await db.$transaction(async (tx) => {
     // A line naming a product or SKU that is gone loses the link, not the order.
     const items = (await scrubProductRefs(tx, input.items)) ?? [];
-    const data: Record<string, unknown> = { ...scalarData(input), ...computeTotals(items, input) };
+    const totals = computeTotals(items, input);
+    const marketRateSnapshots = await capturePurchaseRateSnapshots(tx, { ...totals, currency: input.currency });
+    const data: Record<string, unknown> = { ...scalarData(input), ...totals, marketRateSnapshots };
     // An order can be entered already arrived, e.g. when recording history.
     receivedDateImpliesStatus(data);
     /*
@@ -931,7 +944,7 @@ export async function updatePurchaseOrder(
   if (!before) return null;
 
   const po = await db.$transaction(async (tx) => {
-    const existing = await tx.purchaseOrder.findUnique({ where: { id }, select: { id: true } });
+    const existing = await tx.purchaseOrder.findUnique({ where: { id } });
     if (!existing) return null;
 
     const data: Record<string, unknown> = scalarData(input);
@@ -945,7 +958,7 @@ export async function updatePurchaseOrder(
      */
     Object.assign(
       data,
-      statusChangeColumns(before.status, data.status as string | undefined, todayJalali) ?? {},
+      statusChangeColumns(existing.status, data.status as string | undefined, todayJalali) ?? {},
     );
     /*
      * The cost inputs this write did not name are the stored ones. Without
@@ -953,24 +966,27 @@ export async function updatePurchaseOrder(
      * at a rate of 1 and in no currency at all.
      */
     const costInput: PurchaseOrderInput = {
-      currency: before.currency,
-      exchangeRate: before.exchangeRate?.toString(),
-      shippingCostRial: before.shippingCostRial?.toString(),
-      customsDutyRial: before.customsDutyRial?.toString(),
-      remittanceFeeRial: before.remittanceFeeRial?.toString(),
-      shippingCostForeign: before.shippingCostForeign?.toString(),
-      remittanceFeeForeign: before.remittanceFeeForeign?.toString(),
-      shippingCurrency: before.shippingCurrency,
-      shippingExchangeRate: before.shippingExchangeRate?.toString() ?? null,
+      currency: existing.currency,
+      exchangeRate: existing.exchangeRate?.toString(),
+      shippingCostRial: existing.shippingCostRial?.toString(),
+      customsDutyRial: existing.customsDutyRial?.toString(),
+      domesticShippingRial: existing.domesticShippingRial?.toString(),
+      additionalCosts: readAdditionalPurchaseCosts(existing.additionalCosts),
+      remittanceFeeRial: existing.remittanceFeeRial?.toString(),
+      shippingCostForeign: existing.shippingCostForeign?.toString(),
+      remittanceFeeForeign: existing.remittanceFeeForeign?.toString(),
+      shippingCurrency: existing.shippingCurrency,
+      shippingExchangeRate: existing.shippingExchangeRate?.toString() ?? null,
       ...input,
     };
+    let totals: PurchaseOrderTotals | undefined;
     if (input.items !== undefined) {
-      Object.assign(data, computeTotals(input.items, costInput));
+      totals = computeTotals(input.items, costInput);
     } else if (
       // The cost inputs feed the landed cost even when the lines are untouched.
       ["currency", "exchangeRate", "shippingCostRial", "customsDutyRial", "remittanceFeeRial",
         "shippingCostForeign", "remittanceFeeForeign",
-        "shippingCurrency", "shippingExchangeRate"].some((k) => k in input)
+        "shippingCurrency", "shippingExchangeRate", "domesticShippingRial", "additionalCosts"].some((k) => k in input)
     ) {
       const current = await tx.purchaseOrderItem.findMany({
         where: { purchaseOrderId: id },
@@ -981,7 +997,12 @@ export async function updatePurchaseOrder(
         quantity: Number(l.quantity),
         unitPriceForeign: Number(l.unitPriceForeign),
       }));
-      Object.assign(data, computeTotals(asInput, costInput));
+      totals = computeTotals(asInput, costInput);
+    }
+
+    if (totals) {
+      Object.assign(data, totals);
+      data.marketRateSnapshots = await capturePurchaseRateSnapshots(tx, { ...totals, currency: costInput.currency }, existing);
     }
 
     // Filling in the arrival date is how people say the goods came in; the
@@ -1022,7 +1043,7 @@ export async function updatePurchaseOrder(
     await syncProjectStage(tx, row?.projectId ?? before?.projectId ?? null, todayJalali, user);
 
     return tx.purchaseOrder.findUnique({ where: { id }, include: { items: { orderBy: { lineNo: "asc" } } } });
-  });
+  }, { isolationLevel: "Serializable" });
 
   // Audit log
   if (po) {

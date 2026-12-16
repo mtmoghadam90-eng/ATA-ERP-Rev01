@@ -143,7 +143,7 @@ async function alreadyFresh(now: number): Promise<boolean> {
  * a guess, and a document priced wrongly is wrong for good.
  */
 async function refreshNow(): Promise<number> {
-  const { rates, failedCurrencies } = await scrapeRates();
+  const { rates, failedCurrencies, sources } = await scrapeRates();
   const db = getDb();
   let updated = 0;
   lastFailedCurrencies = failedCurrencies;
@@ -152,8 +152,8 @@ async function refreshNow(): Promise<number> {
     if (!(rateToRial > 0)) continue;
     await db.exchangeRate.upsert({
       where: { currency },
-      create: { currency, name: RATE_NAMES[currency] ?? currency, rateToRial },
-      update: { rateToRial, lastUpdated: new Date() },
+      create: { currency, name: RATE_NAMES[currency] ?? currency, rateToRial, source: sources[currency] },
+      update: { rateToRial, source: sources[currency], lastUpdated: new Date() },
     });
     updated++;
   }

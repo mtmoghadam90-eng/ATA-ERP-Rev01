@@ -392,6 +392,47 @@ try{
   assert.equal(byStatus.total, 2);
   assert.equal(byStatus.rows.length, 2);
   assert.ok("error" in await readRelatedRecords({ dataset: "supplier_inquiry", groupBy: "supplier" }, limitedUser));
+  await db.exchangeRate.upsert({
+    where: { currency: "USD" },
+    create: { currency: "USD", name: "دلار", rateToRial: 155, source: "TGJU" },
+    update: { rateToRial: 155, source: "TGJU" },
+  });
+  await db.exchangeRate.upsert({
+    where: { currency: "AED" },
+    create: { currency: "AED", name: "درهم", rateToRial: 50, source: "ALANCHAND" },
+    update: { rateToRial: 50, source: "ALANCHAND" },
+  });
+  const extraCost = { id: "insurance-1", label: "بیمه", currency: "درهم", amount: 20, rate: 40 };
+  const costEntry = await createPurchaseOrder({
+    poNumber: "CI-COST-ENTRY", supplierId: suppliers[0].id, status: "پیش‌نویس", orderDate: "1405/09/02",
+    currency: "دلار", exchangeRate: 150, remittanceFeeForeign: 2, customsDutyRial: 400, domesticShippingRial: 200,
+    shippingCurrency: "درهم", shippingExchangeRate: 42, shippingCostForeign: 10,
+    items: [{ productName: "کالای آزمایشی", quantity: 1, unitPriceForeign: 100 }],
+    additionalCosts: [extraCost],
+  }, shippingActor, "1405/09/20");
+  assert.ok(costEntry);
+  const firstCost = await getPurchaseOrder(costEntry.id, shippingActor);
+  assert.equal(Number(firstCost?.landedCostRial), 17120);
+  const initialRates = JSON.parse(firstCost?.marketRateSnapshots ?? "{}");
+  assert.equal(initialRates.exchange.rate, 155);
+  assert.equal(initialRates.domestic.currency, "USD");
+  assert.equal(initialRates.freight.rate, 50);
+  assert.equal(initialRates.freight.source, "ALANCHAND");
+  assert.equal(initialRates["additional-insurance-1"].rate, 50);
+  await db.exchangeRate.update({ where: { currency: "USD" }, data: { rateToRial: 170 } });
+  await updatePurchaseOrder(costEntry.id, { notes: "ثبت یادداشت" }, shippingActor, "1405/09/20");
+  assert.deepEqual(JSON.parse((await getPurchaseOrder(costEntry.id, shippingActor))?.marketRateSnapshots ?? "{}"), initialRates);
+  await updatePurchaseOrder(costEntry.id, { domesticShippingRial: 250, additionalCosts: [] }, shippingActor, "1405/09/20");
+  const changedCost = await getPurchaseOrder(costEntry.id, shippingActor);
+  const nextRates = JSON.parse(changedCost?.marketRateSnapshots ?? "{}");
+  assert.equal(Number(changedCost?.landedCostRial), 16370);
+  assert.deepEqual(nextRates.exchange, initialRates.exchange);
+  assert.equal(nextRates.domestic.rate, 170);
+  assert.equal(nextRates["additional-insurance-1"], undefined);
+  const redactedCost = await getPurchaseOrder(costEntry.id, withoutCosts);
+  assert.equal(redactedCost?.marketRateSnapshots, null);
+  assert.equal(redactedCost?.domesticShippingRial, null);
+  assert.equal(redactedCost?.additionalCosts, null);
   const costUser = await db.user.create({ data: {
     username: "ai-ci-cost-" + randomUUID(), fullName: "CI cost fixture", passwordHash: hash,
     permissions: JSON.stringify({ assistant: true, purchaseOrders: true, costs: true }),

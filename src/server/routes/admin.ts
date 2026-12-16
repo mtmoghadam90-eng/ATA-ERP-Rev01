@@ -285,11 +285,11 @@ export function registerAdminRoutes(app: express.Express, deps: RouteDeps): void
     const user = await deps.requireKeyAccess(req, res, "erp_exchange_rates", "write");
     if (!user) return;
     try {
-      const { rates, failedCurrencies } = await scrapeRates();
+      const { rates, failedCurrencies, sources } = await scrapeRates();
 
       for (const [currency, rateToRial] of Object.entries(rates)) {
         const outcome = await upsertExchangeRate(
-          { currency, name: RATE_NAMES[currency], rateToRial }, user);
+          { currency, name: RATE_NAMES[currency], rateToRial, source: sources[currency] }, user);
         if (outcome === "forbidden") return denied(res, "شما اجازه تغییر نرخ ارز را ندارید.");
       }
 

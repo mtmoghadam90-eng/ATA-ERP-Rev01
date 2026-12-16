@@ -1,3 +1,4 @@
+import { readAdditionalPurchaseCosts, readPurchaseRateSnapshots, type AdditionalPurchaseCost } from "../utils/purchaseOrderFees";
 import { parsePurchaseOrderDocuments, type PurchaseOrderDocument } from "../utils/purchaseOrderDocuments";
 import { ListResponse, api } from "./client";
 import type { PurchaseOrder } from "../types";
@@ -69,6 +70,9 @@ export interface PurchaseOrderDetail extends Omit<PurchaseOrderRow, "_count"> {
   shippingExchangeRate: string | null;
   notes: string | null;
   documents?: string | null;
+  domesticShippingRial?: string | null;
+  additionalCosts?: string | null;
+  marketRateSnapshots?: string | null;
   items: PurchaseOrderItemRow[];
 }
 
@@ -102,6 +106,8 @@ export interface PurchaseOrderWriteInput {
   notes?: string | null;
   customValues?: unknown;
   documents?: PurchaseOrderDocument[];
+  domesticShippingRial?: number;
+  additionalCosts?: AdditionalPurchaseCost[];
   items?: Record<string, unknown>[];
 }
 
@@ -223,6 +229,9 @@ export function detailToPurchaseOrder(detail: PurchaseOrderDetail): PurchaseOrde
     shippingExchangeRate: detail.shippingExchangeRate != null ? money(detail.shippingExchangeRate) : undefined,
     notes: detail.notes ?? "",
     documents: parsePurchaseOrderDocuments(detail.documents),
+    domesticShippingRial: money(detail.domesticShippingRial),
+    additionalCosts: readAdditionalPurchaseCosts(detail.additionalCosts),
+    marketRateSnapshots: readPurchaseRateSnapshots(detail.marketRateSnapshots),
     items: (detail.items ?? []).map((item) => ({
       id: item.id,
       productId: item.productId ?? "",
@@ -286,6 +295,8 @@ export function purchaseOrderToWriteInput(po: Partial<PurchaseOrder>): PurchaseO
     notes: po.notes ?? null,
     customValues: p.customValues,
     documents: po.documents,
+    domesticShippingRial: po.domesticShippingRial,
+    additionalCosts: po.additionalCosts,
     items: ((po.items ?? []) as unknown as Record<string, unknown>[]).map((item) => ({
       // "generic" marks a line typed by hand rather than chosen from the
       // catalogue — the inquiry autofill sets it on every line it builds. It is

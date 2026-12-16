@@ -23011,11 +23011,12 @@ head("A deadline reminds the assignee, and reports back to whoever asked");
   const view = readFileSync("src/components/PurchaseOrdersView.tsx", "utf8");
   ok("po freight: the form previews through the shared rule, not its own arithmetic",
     /purchaseOrderLandedCost\(/.test(view) && !/\(subTotalForeign \+ remittanceFeeForeign \+ shippingCostForeign\) \* exchangeRateInput/.test(view));
+  const costFields = readFileSync("src/components/PurchaseOrderCosts.tsx", "utf8");
   ok("po freight: the form offers the freight's currency and rate",
-    /id="po-shipping-currency"/.test(view) && /id="po-shipping-rate"/.test(view));
+    view.includes("<PurchaseOrderCosts") && costFields.includes('"po-shipping-currency"') && costFields.includes('id="po-shipping-rate"'));
   const svc = readFileSync("src/server/services/purchaseOrderService.ts", "utf8");
   ok("po freight: a partial update recomputes from the stored cost inputs",
-    /const costInput: PurchaseOrderInput = \{[\s\S]*?shippingExchangeRate: before\.shippingExchangeRate[\s\S]*?\.\.\.input,/.test(svc));
+    /const costInput: PurchaseOrderInput = \{[\s\S]*?shippingExchangeRate: existing\.shippingExchangeRate[\s\S]*?\.\.\.input,/.test(svc));
   ok("po freight: both fields are writable and redacted as costs",
     /"shippingCurrency", "shippingExchangeRate"/.test(readFileSync("src/server/routes/purchaseOrders.ts", "utf8"))
       && /"shippingCurrency", "shippingExchangeRate"/.test(readFileSync("src/server/costs.ts", "utf8")));
