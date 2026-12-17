@@ -349,10 +349,10 @@ try{
   assert.equal(doc.data.ok, true);
   const docParts = lastResponsesBody.input.at(-1).content;
   assert.ok(!docParts.some((part: { type: string }) => part.type === "input_file"), "a readable datasheet is sent only as text");
-  const extracted = JSON.parse(docParts.find((part: { text?: string }) => part.text?.includes("FIT-202")).text);
-  assert.match(extracted.extractedText, /صفحه 1/);
-  assert.match(extracted.extractedText, /Pressure Barg: 2 \/ 4 \/ 8/);
-  assert.match(extracted.extractedText, /Temperature C: 5 \/ 25 \/ 50/);
+  const extractedDatasheet = JSON.parse(docParts.find((part: { text?: string }) => part.text?.includes("FIT-202")).text);
+  assert.match(extractedDatasheet.extractedText, /صفحه 1/);
+  assert.match(extractedDatasheet.extractedText, /Pressure Barg: 2 \/ 4 \/ 8/);
+  assert.match(extractedDatasheet.extractedText, /Temperature C: 5 \/ 25 \/ 50/);
 
   const scan = await reviewPdf("scan.pdf", []);
   assert.equal(scan.data.ok, true);
