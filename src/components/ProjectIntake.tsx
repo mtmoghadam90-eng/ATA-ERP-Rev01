@@ -147,7 +147,7 @@ export default function ProjectIntake({ current, categories, equipment, onApply 
       </div>
       <div className="max-h-[45dvh] shrink-0 space-y-2 overflow-y-auto border-t border-slate-200 p-3">
         {files.map((f, i) => <button key={i} disabled={busy} type="button" className="ml-2 inline-flex max-w-full items-center gap-1 rounded-lg bg-slate-100 px-2"
-          onClick={() => setFiles(old => old.filter((_, n) => n !== i))} title="حذف پیوست"><span className="truncate">{f.name}</span><X size={13}/></button>)}
+          onClick={() => { setFiles(old => old.filter((_, n) => n !== i)); setError(''); }} title="حذف پیوست"><span className="truncate">{f.name}</span><X size={13}/></button>)}
         {files.length > 0 && <p className="text-[11px] text-slate-500">فایل‌های انتخابی با هر پیام برای مدل ارسال می‌شوند و به پروژه پیوست نمی‌شوند.</p>}
         {error && <p role="alert" className="whitespace-pre-wrap text-rose-700">{error}</p>}
         <div className="flex items-end gap-2">

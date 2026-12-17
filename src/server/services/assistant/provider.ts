@@ -56,6 +56,7 @@ export interface ChatResult {
   toolCalls?: ChatToolCall[];
   responseItems?: Record<string, unknown>[];
   error?: string;
+  timedOut?: boolean;
   usage?: { promptTokens: number; completionTokens: number };
   /** The request was blocked locally or explicitly refused before inference. */
   definitelyUnbilled?: boolean;
@@ -275,6 +276,7 @@ async function callProvider(request: ChatRequest, accessCurrent?: () => Promise<
     if (err instanceof Error && err.name === "AbortError") {
       return {
         ok: false,
+        timedOut: true,
         error: `سرویس هوش مصنوعی در ${request.timeoutSeconds} ثانیه پاسخ نداد.`,
       };
     }

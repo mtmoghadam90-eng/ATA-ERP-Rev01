@@ -256,7 +256,7 @@ export async function answerWorkspaceQuestion({
   let documentContext: ReadableAttachment[] | undefined;
   let documentNotice = "";
   if (useDocument) {
-    const parts = await prepareDocumentParts(last?.content || "فایل را بررسی کن.", attachmentsInput, config.workspaceApiMode === "responses", activeDocuments);
+    const parts = await prepareDocumentParts(last?.content || "فایل را بررسی کن.", attachmentsInput, config.workspaceApiMode === "responses" ? "native" : "text", activeDocuments);
     if ("error" in parts) return finish({ ok: false, error: parts.error });
     const { files } = parts;
     attachmentStatus = parts.attachmentStatus;

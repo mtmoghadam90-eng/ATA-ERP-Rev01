@@ -73,14 +73,17 @@ function mockSource(input: string) {
   if (documents.length && !/گزارش انبار|فروش قطعی|سفارش خارجی/.test(question)) return { source: "document", reads: [] };
   return { source: "erp", reads: [] };
 }
+const intakeDraft = {
+  reply: "تأیید کنید", name: "گیج", customerName: "فولاد", customerInquiryNumber: "R-2",
+  description: "شرح", customerId: "untrusted",
+  items: [{ category: "invalid", equipmentType: "گیج فشار", quantity: 2, size: "DN50", tagNumber: "PT-8", productId: "untrusted" }],
+};
 model.post("/v1/chat/completions",(req,res)=>{
   calls++;
   lastModelBody = req.body;
   if (modelStatus !== 200) { res.status(modelStatus).json({error:{message:"CI model refusal"}}); return; }
   if (req.body.tools?.[0]?.function?.name === "draft_project_request") {
-    const draft = { reply:"تأیید کنید", name:"گیج", customerName:"فولاد", customerInquiryNumber:"R-2",
-      description:"شرح", customerId:"untrusted", items:[{category:"invalid", equipmentType:"گیج فشار", quantity:2, size:"DN50", tagNumber:"PT-8",productId:"untrusted"}] };
-    return res.json({ choices:[{message:{tool_calls:[{id:"draft",type:"function",function:{name:"draft_project_request",arguments:JSON.stringify(draft)}}]}}], usage:{prompt_tokens:100,completion_tokens:20} });
+    return res.json({ choices:[{message:{tool_calls:[{id:"draft",type:"function",function:{name:"draft_project_request",arguments:JSON.stringify(intakeDraft)}}]}}], usage:{prompt_tokens:100,completion_tokens:20} });
   }
   if (req.body.tools?.some((tool: {function: {name: string}}) => tool.function.name === "select_workspace_source")) {
     const source = mockSource(req.body.messages.at(-1).content);
@@ -101,6 +104,11 @@ model.post("/v1/responses",(req,res)=>{
   const message=(text:string)=>({type:"message",role:"assistant",content:[{type:"output_text",text}]});
   const tool=(name:string,args:unknown)=>({type:"function_call",call_id:"ci-call-"+responseCalls,name,arguments:JSON.stringify(args)});
   if (req.body.temperature === 0) return res.status(400).json({ error: { message: "'temperature' is not supported by this model." } });
+  if (req.body.tools?.[0]?.name === "draft_project_request") {
+    // Simulate a model that responds to text, but stalls on a file that needs OCR.
+    if (input.at(-1)?.content?.some((part: { filename?: string }) => part.filename === "scan-timeout.pdf")) return;
+    return output([tool("draft_project_request", intakeDraft)]);
+  }
   if (req.body.tools?.some((item: { name: string }) => item.name === "read_workspace_sample_code")) {
     const sample = input.find((item: { type: string }) => item.type === "function_call_output");
     return output(sample ? [message(JSON.parse(sample.output).code)] : [tool("read_workspace_sample_code", {})]);
@@ -331,6 +339,38 @@ try{
   assert.ok(!JSON.stringify(readiness.data).includes("base64,"));
   assert.equal((await assistantUsageSummary(settingsUser.id)).day.estimatedCostRial, 420);
   assert.equal(await db.assistantConversation.count({ where: { userId: settingsUser.id } }), 0);
+  const reviewPdf = (filename: string, lines: string[]) => {
+    const form = new FormData();
+    form.append("context", JSON.stringify({ question: "تجهیزات", recent: [], previous: null }));
+    form.append("attachments", new Blob([new Uint8Array(samplePdf(lines))], { type: "application/pdf" }), filename);
+    return request(u.id, "/project-intake", "POST", form);
+  };
+  const doc = await reviewPdf("datasheet.pdf", ["Tag: FIT-202", "Pressure Barg: 2 / 4 / 8", "Temperature C: 5 / 25 / 50"]);
+  assert.equal(doc.data.ok, true);
+  const docParts = lastResponsesBody.input.at(-1).content;
+  assert.ok(!docParts.some((part: { type: string }) => part.type === "input_file"), "a readable datasheet is sent only as text");
+  const extractedDatasheet = JSON.parse(docParts.find((part: { text?: string }) => part.text?.includes("FIT-202")).text);
+  assert.match(extractedDatasheet.extractedText, /صفحه 1/);
+  assert.match(extractedDatasheet.extractedText, /Pressure Barg: 2 \/ 4 \/ 8/);
+  assert.match(extractedDatasheet.extractedText, /Temperature C: 5 \/ 25 \/ 50/);
+
+  const scan = await reviewPdf("scan.pdf", []);
+  assert.equal(scan.data.ok, true);
+  assert.ok(lastResponsesBody.input.at(-1).content.some((part: { type: string; filename?: string }) =>
+    part.type === "input_file" && part.filename === "scan.pdf"), "a PDF without extractable text still has the native path");
+
+  await db.appSetting.update({ where: { id: "singleton" }, data: {
+    data: JSON.stringify({ ...config, assistant: { ...config.assistant, timeoutSeconds: 5, temperature: null } }),
+  } });
+  invalidateSettingsCache();
+  const beforeTimeout = responseCalls;
+  const timedOut = await reviewPdf("scan-timeout.pdf", []);
+  assert.equal(timedOut.data.ok, false);
+  assert.match(timedOut.data.error, /۵|5/);
+  assert.match(timedOut.data.error, /تصویر واضح/);
+  assert.equal(responseCalls, beforeTimeout + 1, "an ambiguous timeout is not retried automatically");
+  await db.appSetting.update({ where: { id: "singleton" }, data: { data: JSON.stringify(config) } });
+  invalidateSettingsCache();
   const pilot=(await request(u.id,"/conversations","POST",{})).data.conversation.id;
   const unsupported = await request(u.id, `/conversations/${pilot}/messages`, "POST", {question:"فروش قطعی آذر شرکت در ERP چقدر بوده؟"});
   assert.equal(unsupported.data.ok, true);

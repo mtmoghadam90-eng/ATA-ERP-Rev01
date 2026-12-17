@@ -74,6 +74,9 @@ export async function callResponsesProvider(request: ChatRequest, accessCurrent?
     if(!calls.length&&!content.trim()) return {ok:false,error:"موتور جدید پاسخ متنی یا ابزار قابل استفاده برنگرداند.",usage};
     return {ok:true,content,toolCalls:calls,responseItems:replay,usage};
   } catch {
-    return {ok:false,error:controller.signal.aborted?"زمان پاسخ موتور جدید تمام شد.":"ارتباط با Responses API برقرار نشد."};
+    if (controller.signal.aborted) {
+      return { ok: false, timedOut: true, error: `سرویس هوش مصنوعی در ${request.timeoutSeconds} ثانیه پاسخ نداد.` };
+    }
+    return { ok: false, error: "ارتباط با Responses API برقرار نشد." };
   } finally {clearTimeout(timer);}
 }
