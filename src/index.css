@@ -784,3 +784,8 @@ html:not(.dark) textarea:not([readonly]) {
   --lane-edge: var(--lane-done-edge);
   --lane-accent: var(--lane-done-accent);
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .assistant-drawer[open] { animation: open-assistant 180ms ease-out; }
+  @keyframes open-assistant { from { transform: translateX(-100%); } }
+}

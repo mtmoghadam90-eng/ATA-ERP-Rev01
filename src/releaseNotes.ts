@@ -7,6 +7,10 @@ interface ReleaseNote {
 // Add new releases at the top with a higher ID, even for releases on the same day.
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { id: 22, date: '2026-12-17', changes: [
+    { title: 'دستیار هوشمند در نوار بالا', description: 'برای گزارش‌گیری از اطلاعات مجاز ERP، از بالای هر صفحه «دستیار هوشمند» را باز کنید. تاریخچهٔ گفتگوها در همین بخش در دسترس است.' },
+    { title: 'بررسی درخواست مشتری', description: 'در فرم ایجاد پروژه، «بررسی درخواست با هوش مصنوعی» را بزنید و متن یا فایل مشتری را بفرستید. پیش‌نویس را بررسی و به فرم منتقل کنید، سپس با «ایجاد پروژه» ثبت کنید.' },
+  ] },
   { id: 21, date: '2026-12-16', changes: [
     { title: 'نرخ‌ها و هزینه‌های سفارش خارجی', description: 'نرخ حواله، کارمزد، حمل خارجی، ترخیص، حمل داخلی و هزینه‌های جانبی چندارزی در یک بخش ثبت می‌شوند. نرخ آزاد و زمان ثبت کنار هر ردیف نگهداری می‌شود و بهای تمام‌شده از نرخ واقعی تسعیر محاسبه می‌شود.' },
   ] },

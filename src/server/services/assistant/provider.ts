@@ -118,7 +118,7 @@ export interface ChatRequest {
   baseUrl: string;
   apiKey: string;
   model: string;
-  usageContext?: { actor: AuthUser; feature: 'chat' | 'product-advisor' | 'workflow-draft' | 'connection-test' };
+  usageContext?: { actor: AuthUser; feature: 'chat' | 'project-intake' | 'product-advisor' | 'workflow-draft' | 'connection-test' };
   messages: ChatMessage[];
   tools?: ChatToolDefinition[];
   requireTool?: boolean;

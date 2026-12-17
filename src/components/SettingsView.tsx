@@ -36,7 +36,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { ERPSettings, CustomField, User, Project, AuditLog, WorkflowRule } from '../types';
-import { APP_MODULES, DEFAULT_MODULE_ORDER } from '../appModules';
+import { SIDEBAR_APP_MODULES, DEFAULT_MODULE_ORDER } from '../appModules';
 import { MODULE_ICONS } from './moduleIcons';
 import AssistantSettingsPanel from './AssistantSettingsPanel';
 import ApiTokensPanel from './ApiTokensPanel';
@@ -2768,14 +2768,14 @@ export default function SettingsView({
                   the copy had never heard of — messaging — rendered as nothing
                   and could not be moved.
                 */
-                const ALL_MODULES = APP_MODULES.map((m) => ({
+                const ALL_MODULES = SIDEBAR_APP_MODULES.map((m) => ({
                   id: m.id,
                   name: m.name,
                   desc: m.description,
                   icon: MODULE_ICONS[m.id],
                 }));
 
-                const currentOrder = [...(settings.sidebarModuleOrder || [])];
+                const currentOrder = (settings.sidebarModuleOrder || []).filter(id => ALL_MODULES.some(m => m.id === id));
                 ALL_MODULES.forEach(m => {
                   if (!currentOrder.includes(m.id)) {
                     currentOrder.push(m.id);

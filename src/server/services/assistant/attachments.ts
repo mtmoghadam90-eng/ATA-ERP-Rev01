@@ -1,3 +1,4 @@
+import type { ChatContentPart } from "./provider";
 import fs from "node:fs/promises";
 import path from "node:path";
 import * as XLSX from "xlsx";
@@ -223,4 +224,36 @@ export function readWorkspaceAttachments(files: readonly AssistantInputFile[]): 
       return { name: file.name, problem: "این تصویر قابل خواندن نیست." };
     }
   });
+}
+
+export async function prepareDocumentParts(
+  question: string, attachmentsInput: readonly AssistantInputFile[], nativePdf: boolean,
+  activeDocuments: readonly ReadableAttachment[] = [],
+) {
+  const pdfs = nativePdf
+    ? attachmentsInput.map(file => /\.pdf$/i.test(file.name) ? file.buffer : null) : [];
+  if (pdfs.reduce((n, buffer) => n + (buffer?.length ?? 0), 0) > 12 * 1024 * 1024) {
+    return { error: "حجم مجموع PDF برای تحلیل مستقیم بیش از ۱۲ مگابایت است." } as const;
+  }
+  const files = attachmentsInput.length ? await readWorkspaceAttachments(attachmentsInput) : activeDocuments;
+  const attachmentStatus = files.map((file, index) => {
+    const read = !!(pdfs[index] || file.text || file.imageDataUrl);
+    return { name: file.name, read, problem: read ? undefined : file.problem };
+  });
+  const documentParts: ChatContentPart[] = [{ type: "text", text: question }];
+  for (const [index, file] of files.entries()) {
+    if (file.text) documentParts.push({
+      type: "text",
+      text: JSON.stringify({ filename: file.name, extractedText: file.text }),
+    });
+    if (file.imageDataUrl) {
+      documentParts.push({ type: "text", text: `تصویر پیوست: ${file.name}` });
+      documentParts.push({ type: "image_url", image_url: { url: file.imageDataUrl } });
+    }
+    const pdf = pdfs[index];
+    if (pdf) documentParts.push({
+      type: "input_file", filename: file.name, file_data: `data:application/pdf;base64,${pdf.toString("base64")}`,
+    });
+  }
+  return { files, attachmentStatus, documentParts };
 }

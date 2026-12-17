@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { APP_MODULES } from '../appModules';
+import { SIDEBAR_APP_MODULES } from '../appModules';
 import { MODULE_ICONS } from './moduleIcons';
 import BrandMark from './BrandMark';
 import Avatar from './Avatar';
@@ -66,7 +66,7 @@ export default function Sidebar({
     },
   };
 
-  const menuItems = APP_MODULES.map((module) => ({
+  const menuItems = SIDEBAR_APP_MODULES.map((module) => ({
     id: module.id,
     name: module.name,
     icon: MODULE_ICONS[module.id],

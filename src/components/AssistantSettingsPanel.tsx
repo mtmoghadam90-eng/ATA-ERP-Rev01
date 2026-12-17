@@ -119,7 +119,7 @@ export default function AssistantSettingsPanel({ settings, updateSettings }: Pro
         <div className="flex items-center gap-2 pb-3 border-b border-slate-150">
           <Bot size={18} className="text-indigo-500" />
           <div>
-            <h3 className="font-bold text-sm text-slate-800">فضای کار هوشمند</h3>
+            <h3 className="font-bold text-sm text-slate-800">دستیار هوشمند</h3>
             <p className="text-[11px] text-slate-400 mt-0.5">
               پاسخ به سوال‌های تحلیلی درباره پروژه‌ها، مالی، انبار و فعالیت‌ها، بر پایه‌ی داده‌های همین سامانه
             </p>
@@ -152,12 +152,12 @@ export default function AssistantSettingsPanel({ settings, updateSettings }: Pro
         </label>
 
         <div>
-          <label className={label}>موتور ارتباط فضای کار هوشمند</label>
+          <label className={label}>موتور ارتباط دستیار هوشمند</label>
           <select className={field} value={assistant.workspaceApiMode ?? 'chat-completions'} onChange={e=>patch({workspaceApiMode:e.target.value==='responses'?'responses':'chat-completions'})}>
             <option value="chat-completions">Chat Completions (سازگار با نسخه فعلی)</option>
             <option value="responses">Responses API (آزمایشی)</option>
           </select>
-          <p className="text-[11px] text-slate-500 mt-1">موتور جدید در همان فضای کار و با مجوز و سقف هزینه فعلی کار می‌کند. پس از ذخیره تنظیمات، اتصال را آزمایش کنید. مدل باید از Responses و برای PDF مستقیم از ورودی فایل پشتیبانی کند. فضای کار منبع لازم برای هر پرسش را خودکار انتخاب می‌کند.</p>
+          <p className="text-[11px] text-slate-500 mt-1">گزارش‌ها و بررسی درخواست پروژه از همین موتور و سقف مصرف کاربر استفاده می‌کنند. پس از ذخیره تنظیمات، اتصال را آزمایش کنید. مدل باید از Responses و برای PDF مستقیم از ورودی فایل پشتیبانی کند.</p>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
           <div>
@@ -378,7 +378,7 @@ export default function AssistantSettingsPanel({ settings, updateSettings }: Pro
           <span className="text-[11px] leading-6">
             <span className="font-bold text-slate-800">اجازه‌ی پیشنهاد ثبت رکورد</span>
             <span className="block text-slate-500">
-              با این گزینه دستیار می‌تواند برای کارهایی مثل صدور پیش‌فاکتور «پیشنهاد» آماده کند.
+              این گزینه به رابط قبلی ثبت عملیات مربوط است. دستیار بالای صفحه فقط گزارش می‌دهد و بررسی درخواست مشتری فقط فرم پروژه را تکمیل می‌کند.
               هیچ‌چیز بدون فشردن دکمه‌ی تایید شما در سیستم ثبت نمی‌شود.
             </span>
             {/*
