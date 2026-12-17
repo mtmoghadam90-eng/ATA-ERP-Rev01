@@ -117,9 +117,18 @@ async function readPdf(buffer: Buffer, preserveLayout: boolean): Promise<string 
       max: number; pagerender: (page: PdfTextPage) => Promise<string>;
     }) => Promise<{ text?: string; numpages: number }>;
     const maxPages = 60;
-    const parsed = await pdfParse(new Uint8Array(buffer), preserveLayout ? { max: maxPages, pagerender: renderPdfPage } : undefined);
+    let pagesWithText = 0;
+    const parsed = await pdfParse(new Uint8Array(buffer), preserveLayout ? {
+      max: maxPages,
+      pagerender: async page => {
+        const text = await renderPdfPage(page);
+        if (!text) return `[صفحه ${page.pageNumber} — متن قابل استخراج نیست]`;
+        pagesWithText++;
+        return text;
+      },
+    } : undefined);
     const text = String(parsed?.text ?? "").trim();
-    if (!text) return null;
+    if (!text || (preserveLayout && !pagesWithText)) return null;
     return preserveLayout && parsed.numpages > maxPages
       ? text + `\n… (استخراج متن به ${maxPages} صفحهٔ اول محدود شد)` : text;
   } catch (err) {
@@ -227,15 +236,20 @@ export function readWorkspaceAttachments(files: readonly AssistantInputFile[]): 
 }
 
 export async function prepareDocumentParts(
-  question: string, attachmentsInput: readonly AssistantInputFile[], nativePdf: boolean,
+  question: string, attachmentsInput: readonly AssistantInputFile[], pdfMode: "text" | "native" | "prefer-text",
   activeDocuments: readonly ReadableAttachment[] = [],
 ) {
-  const pdfs = nativePdf
-    ? attachmentsInput.map(file => /\.pdf$/i.test(file.name) ? file.buffer : null) : [];
+  const files = attachmentsInput.length ? await readWorkspaceAttachments(attachmentsInput) : activeDocuments;
+  const pdfs = pdfMode === "text" ? [] : attachmentsInput.map((file, index) => {
+    if (!/\.pdf$/i.test(file.name)) return null;
+    // Intake can send the page text directly. Reserve the full PDF for documents
+    // whose text could not be extracted, such as scanned enquiries.
+    if (pdfMode === "prefer-text" && files[index]?.text) return null;
+    return file.buffer;
+  });
   if (pdfs.reduce((n, buffer) => n + (buffer?.length ?? 0), 0) > 12 * 1024 * 1024) {
     return { error: "حجم مجموع PDF برای تحلیل مستقیم بیش از ۱۲ مگابایت است." } as const;
   }
-  const files = attachmentsInput.length ? await readWorkspaceAttachments(attachmentsInput) : activeDocuments;
   const attachmentStatus = files.map((file, index) => {
     const read = !!(pdfs[index] || file.text || file.imageDataUrl);
     return { name: file.name, read, problem: read ? undefined : file.problem };
