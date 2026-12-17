@@ -23031,8 +23031,9 @@ head("A deadline reminds the assignee, and reports back to whoever asked");
   eq("item category: a sheet naming an entry exactly gets it", itemCategoryFromText("آنالایزر", list), "آنالایزر");
   eq("item category: a blank cell is the first entry", itemCategoryFromText("", list), list[0]);
   const view = readFileSync("src/components/ProjectsView.tsx", "utf8");
-  ok("item category: the form reads settings.dropdownItems.categories, not four hardcoded codes",
-    /itemCategories = settings\?\.dropdownItems\?\.categories/.test(view)
+  ok("item category: the picker receives the shared settings categories and this form's newly added options",
+    /itemCategories = [^\n]+settings\?\.dropdownItems\?\.categories[^\n]+addedOptions\.category/.test(view)
+      && view.includes('kind="category" options={itemCategories}')
       && !/<option value="FLOW">/.test(view) && !/"FLOW"/.test(view));
 }
 
