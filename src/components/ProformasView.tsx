@@ -6797,11 +6797,29 @@ export default function ProformasView({
           );
         })()}
 
-      {showCreateModal && (
+      {modalOpen && (
         <ProductAdvisorModal
+          key={JSON.stringify([editingProforma?.id, projectId])}
+          projectId={projectId || undefined}
+          quoteId={projectId ? editingProforma?.id : undefined}
           open={showAdvisor}
           onClose={() => setShowAdvisor(false)}
           onAdd={handleAddSuggestion}
+          rows={items.map(row => ({ label: row.productName, tag: row.tagNumber,
+            hasQuantity: Number(row.quantity) > 0, hasSpecs: !!row.techSpecs?.trim(),
+            hasPrice: proformaType === "TECHNICAL" || Number(row.unitPriceRIYAL) > 0, hasDelivery: !!row.deliveryRange?.trim(), verifiedUnitCost: showCosts && proformaType !== "TECHNICAL"
+              && row.costSource && row.costCurrency === (currency || "ریال") && Number(row.unitCost) > 0
+              ? Number(row.unitCost) : undefined }))}
+          onApplySpecs={(index, suggestion) => {
+            const row = items[index];
+            if (!row || !window.confirm("مشخصات فنی این ردیف در فرم جایگزین شود؟ ثبت نهایی انجام نمی‌شود.")) return;
+            const spec = suggestionSpecText(suggestion);
+            const code = suggestion.sku || suggestion.productCode;
+            setItems(previous => previous.map((line, i) =>
+              i === index && line.editorKey === row.editorKey
+                ? { ...line, techSpecs: spec, ...(!line.productId && code ? { productCode: code } : {}) }
+                : line));
+          }}
           currency={currency}
         />
       )}

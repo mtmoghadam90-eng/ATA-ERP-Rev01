@@ -10,6 +10,7 @@ type StoredDocuments = {
   ownerId: string;
   accessEpoch: number | undefined;
   agent: Agent;
+  projectId?: string;
   expires: number;
   documents: ReadableAttachment[];
 };
@@ -43,7 +44,7 @@ function meta(id: string, documents: readonly ReadableAttachment[]): AssistantDo
 }
 
 export async function readAgentDocuments(
-  user: AuthUser, agent: Agent, model: ModelRequest, memoryId: unknown, originals: AssistantInputFile[],
+  user: AuthUser, agent: Agent, model: ModelRequest, memoryId: unknown, originals: AssistantInputFile[], projectId?: string, restoredDocuments?: ReadableAttachment[],
 ): Promise<{ documents: ReadableAttachment[]; documentMemory?: AssistantDocumentMemory } | { error: string }> {
   const now = Date.now();
   for (const [id, entry] of documentMemory) {
@@ -53,16 +54,16 @@ export async function readAgentDocuments(
   let previous: StoredDocuments | undefined;
   if (memoryId !== undefined && memoryId !== null) {
     previous = typeof memoryId === "string" ? documentMemory.get(memoryId) : undefined;
-    if (!previous || previous.ownerId !== user.id || previous.accessEpoch !== user.sessionEpoch || previous.agent !== agent) {
+    if (!previous || previous.ownerId !== user.id || previous.accessEpoch !== user.sessionEpoch || previous.agent !== agent || previous.projectId !== projectId) {
       return { error: "اطلاعات فایل‌های این گفتگو در دسترس نیست. یک گفتگوی جدید باز کنید و فایل‌های موردنیاز را بفرستید." };
     }
     previous.expires = now + idleTimeoutMs;
   }
   if (!originals.length) return {
-    documents: previous?.documents ?? [],
+    documents: previous?.documents ?? restoredDocuments ?? [],
     documentMemory: previous ? meta(String(memoryId), previous.documents) : undefined,
   };
-  if ((previous?.documents.length ?? 0) + originals.length > maxDocuments) {
+  if ((previous?.documents.length ?? restoredDocuments?.length ?? 0) + originals.length > maxDocuments) {
     return { error: "ظرفیت فایل‌های این گفتگو تکمیل شده است. برای بررسی فایل‌های بیشتر، گفتگوی جدید باز کنید." };
   }
 
@@ -110,7 +111,7 @@ export async function readAgentDocuments(
     return { error: unreadable.map(file => `${file.name} — ${file.problem || "متن خوانا پیدا نشد."}`).join("\n") };
   }
 
-  const documents = [...(previous?.documents ?? []), ...extracted];
+  const documents = [...(previous?.documents ?? restoredDocuments ?? []), ...extracted];
   if (documents.reduce((total, file) => total + (file.text?.length ?? 0) + (file.problem?.length ?? 0), 0) > maxTextLength) {
     return { error: "متن فایل‌ها برای یک گفتگو طولانی است. بخش‌های مرتبط را در گفتگوی جدید بفرستید." };
   }
@@ -119,6 +120,6 @@ export async function readAgentDocuments(
     documentMemory.delete(oldest[0]);
   }
   const id = randomUUID();
-  documentMemory.set(id, { ownerId: user.id, accessEpoch: user.sessionEpoch, agent, documents, expires: Date.now() + idleTimeoutMs });
+  documentMemory.set(id, { ownerId: user.id, accessEpoch: user.sessionEpoch, agent, projectId, documents, expires: Date.now() + idleTimeoutMs });
   return { documents, documentMemory: meta(id, documents) };
 }

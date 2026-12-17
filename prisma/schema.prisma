@@ -2780,3 +2780,17 @@ model MeetingItem {
   @@index([topicId])
   @@map("meeting_items")
 }
+
+/// Private technical draft history for the advisor embedded in a quotation.
+model ProformaAdvisorSession {
+  userId      String   @db.NVarChar(36)
+  accessEpoch Int
+  projectId   String   @db.NVarChar(36)
+  quoteKey    String   @db.NVarChar(36)
+  revision    Int      @default(0)
+  state       String   @db.NVarChar(Max)
+  updatedAt   DateTime @updatedAt
+
+  @@id([userId, accessEpoch, projectId, quoteKey])
+  @@map("proforma_advisor_sessions")
+}

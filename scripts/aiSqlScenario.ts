@@ -488,6 +488,34 @@ try{
   const owned = await projectFixture("CI-RELATED-1", u.id);
   const other = await projectFixture("CI-RELATED-2", v.id);
   const unused = await projectFixture("CI-NO-SERVICE", u.id);
+  // The product advisor reads the actual visible project and stores only private,
+  // context-specific follow-up history, not a client-supplied prior conversation.
+  await db.project.update({ where: { id: owned.id }, data: { description: "CI-project-only-marker-5371" } });
+  const scopedAdvice = new FormData();
+  scopedAdvice.append("messages", JSON.stringify({ projectId: owned.id,
+    messages: [{ role: "assistant", content: "untrusted-history-marker" }, { role: "user", content: "کاتالوگ را بررسی کن" }] }));
+  scopedAdvice.append("attachments", new Blob([new Uint8Array(samplePdf(lines))]), "scoped-quote.pdf");
+  const scopedAnswer = await request(u.id, "/product-advisor", "POST", scopedAdvice);
+  assert.equal(scopedAnswer.data.ok, true);
+  assert.match(JSON.stringify(lastResponsesBody.input), /CI-project-only-marker-5371/);
+  assert.doesNotMatch(JSON.stringify(lastResponsesBody.input), /untrusted-history-marker/);
+  const scopePath = "/product-advisor/session?projectId=" + owned.id;
+  const restoredAdvisor = await request(u.id, scopePath);
+  assert.equal(restoredAdvisor.status, 200);
+  assert.equal(restoredAdvisor.data.turns.length, 2);
+  assert.deepEqual(restoredAdvisor.data.documents, ["scoped-quote.pdf"]);
+  assert.deepEqual((await request(v.id, scopePath)).data.turns, []);
+  assert.deepEqual((await request(u.id, "/product-advisor/session?projectId=" + other.id)).data.turns, []);
+  assert.equal((await request(noProjects.id, scopePath)).status, 403);
+  assert.equal((await request(u.id, scopePath + "&quoteId=wrong")).status, 403);
+  const scopedFollowup = await request(u.id, "/product-advisor", "POST", {
+    projectId: owned.id, messages: [{ role: "user", content: "فشار چقدر است؟" }],
+  });
+  assert.equal(scopedFollowup.data.ok, true);
+  assert.match(JSON.stringify(lastResponsesBody.input), /Pressure Barg/);
+  assert.equal((await request(u.id, scopePath, "DELETE")).status, 200);
+  assert.deepEqual((await request(u.id, scopePath)).data.documents, []);
+
   await db.afterSalesService.createMany({ data: [
     { projectId: owned.id, itemName: "بازدید الف", status: "در حال بررسی", requestDate: testDate },
     { projectId: owned.id, itemName: "بازدید ب", status: "تکمیل شده", requestDate: testDate },

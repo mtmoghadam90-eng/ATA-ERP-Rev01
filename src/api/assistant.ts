@@ -82,6 +82,7 @@ export interface SuggestedItem extends NormalizedSuggestion {
 }
 
 export interface AdvisorAnswer extends AssistantDocumentState {
+  savedDocuments?: string[];
   ok: boolean;
   reply?: string;
   error?: string;
@@ -171,10 +172,17 @@ export const assistantApi = {
   cancelAction: (id: string) =>
     api.post<{ proposal: AssistantProposal }>(`/api/assistant/actions/${id}/cancel`, {}),
 
-  advise: (messages: { role: "user" | "assistant"; content: string }[], attachments: File[], documentId?: string) => {
-    if (!attachments.length) return api.post<AdvisorAnswer>("/api/assistant/product-advisor", { messages, documentId });
+  advisorSession: (projectId: string, quoteId?: string, reset = false) => {
+    type Session = { turns: { role: "user" | "assistant"; content: string }[]; documents: string[] };
+    const path = "/api/assistant/product-advisor/session";
+    const query = { projectId, quoteId };
+    return reset ? api.delete<Session>(path, query) : api.get<Session>(path, query);
+  },
+
+  advise: (messages: { role: "user" | "assistant"; content: string }[], attachments: File[], documentId?: string, projectId?: string, quoteId?: string) => {
+    if (!attachments.length) return api.post<AdvisorAnswer>("/api/assistant/product-advisor", { messages, documentId, projectId, quoteId });
     const body = new FormData();
-    body.append("messages", JSON.stringify({ documentId, messages: messages.slice(-12).map(turn => ({ ...turn, content: turn.content.slice(0, 3000) })) }));
+    body.append("messages", JSON.stringify({ documentId, projectId, quoteId, messages: messages.slice(-12).map(turn => ({ ...turn, content: turn.content.slice(0, 3000) })) }));
     for (const file of attachments) body.append("attachments", file);
     return api.postQuietly<AdvisorAnswer>("/api/assistant/product-advisor", body);
   },

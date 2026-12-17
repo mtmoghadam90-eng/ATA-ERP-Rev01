@@ -7,6 +7,9 @@ interface ReleaseNote {
 // Add new releases at the top with a higher ID, even for releases on the same day.
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { id: 27, date: '2026-12-18', changes: [
+    { title: 'پروندهٔ پروژه در راهنمای پیش‌فاکتور', description: 'پس از انتخاب پروژه، راهنمای هوش مصنوعی ردیف‌ها و مدارک درخواست همان پروژه را در بررسی پیشنهاد در نظر می‌گیرد. کاتالوگ را در همان گفتگو بفرستید؛ متن قابل‌خواندن پیوست و سابقهٔ گفتگو برای مراجعهٔ بعدی نگه داشته می‌شود.' },
+  ] },
   { id: 26, date: '2026-12-17', changes: [
     { title: 'افزودن دسته و نوع تجهیز از فرم پروژه', description: 'با دکمهٔ + کنار دسته و نوع تجهیز، گزینهٔ جدید بسازید و آن را در همان ردیف انتخاب کنید. اگر ایجنت گزینهٔ مناسبی پیدا نکند، نام پیشنهادی را پیش از افزودن برای بازبینی و تأیید نشان می‌دهد.' },
   ] },
