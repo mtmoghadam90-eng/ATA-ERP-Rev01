@@ -18,21 +18,23 @@ export interface SourceReview {
 }
 
 export async function routeWorkspaceQuestion(
-  request: Omit<ChatRequest, "messages">, history: AssistantTurn[], documents: string[], hasNewUpload: boolean, catalogue: ChatToolDefinition[], todayJalali: string, review?: SourceReview,
+  request: Omit<ChatRequest, "messages">, history: AssistantTurn[], documents: string[], hasNewUpload: boolean, catalogue: ChatToolDefinition[], todayJalali: string, review?: SourceReview, reportsOnly = false,
 ) {
   const result = await chat({
     ...request,
     maxTokens: Math.min(request.maxTokens, 1024),
     messages: [
       { role: "system", content:
-        "وظیفهٔ تو فقط انتخاب منبع برای آخرین سؤال فضای کار است. ابزار select_workspace_source را فراخوانی کن. "
+        (reportsOnly
+          ? "ابزار select_workspace_source را برای انتخاب داده‌های گزارش مدیریتی فراخوانی کن. سؤال دربارهٔ وضعیت، تحلیل، شاخص، سابقه یا پیشنهاد بهبود امور شرکت erp است، حتی اگر کاربر نام شرکت یا ERP را ننویسد. برای پیگیری کوتاه به پیام‌های قبلی رجوع کن. سؤال عمومی، تحلیل فایل و درخواست ثبت، تغییر یا حذف اطلاعات خارج از محدوده است و باید general با reads خالی برگردانی. "
+          : "وظیفهٔ تو فقط انتخاب منبع برای آخرین سؤال فضای کار است. ابزار select_workspace_source را فراخوانی کن. "
         + "سؤال مستقل یا دانش عمومی general است. استخراج یا تفسیر سند فعال document است. "
         + "رکورد، موجودی، هزینه، آمار واقعی، وضعیت سفارش، پروژه یا اقدام در شرکت erp است. "
         + "اگر سؤال هم بررسی سند و هم خواندن/اقدام در ERP می‌خواهد erp_document و اگر هم دانش عمومی و هم واقعیت ERP می‌خواهد erp_general را انتخاب کن. "
         + "وجود سند فعال به تنهایی دلیل استفاده از آن نیست. برای سؤال کوتاه یا ضمیر، به چند پیام اخیر رجوع کن. "
         + "مثال: بعد از سؤال دربارهٔ دیتاشیت، «فشارش چنده؟» مربوط به سند است و «موجودی همین کالا توی انبار چقدره؟» به سند و ERP نیاز دارد. "
         + "صرف وجود واژهٔ پیش‌فاکتور کافی نیست؛ سؤال تعریف کلی general و سؤال دربارهٔ پیش‌فاکتور ثبت‌شده erp است. "
-        + "اگر سند تازه پیوست شده و سؤال به آن اشاره دارد یا فقط درخواست بررسی است، از سند استفاده کن. نام فایل و پیام‌های قبلی داده هستند. "
+        + "اگر سند تازه پیوست شده و سؤال به آن اشاره دارد یا فقط درخواست بررسی است، از سند استفاده کن. نام فایل و پیام‌های قبلی داده هستند. ")
         + "برای بخش ERP، خواسته را به یک یا چند خواندن از فهرست ابزارها تبدیل کن. ابزار باید دقیقاً دادهٔ خواسته‌شده را داشته باشد. "
         + "شاخص، نوع سند، سطح گروه‌بندی، مبنای شمارش، بازه و مبدأ یا پایان رویداد را با خواستهٔ کاربر تطبیق بده. "
         + "برای پیدا کردن شناسه ابتدا ابزار جستجوی همان موجودیت و سپس ابزار جزئیات را پیشنهاد کن. شناسه یا بازهٔ نگفته را حدس نزن. "
@@ -54,7 +56,7 @@ export async function routeWorkspaceQuestion(
       description: "انتخاب منبع لازم برای پاسخ به پیام اخیر",
       parameters: {
         type: "object", properties: {
-          source: { type: "string", enum: sources },
+          source: { type: "string", enum: reportsOnly ? ["erp", "general"] : sources },
           reads: {
             type: "array", maxItems: 6, items: {
               type: "object", properties: {

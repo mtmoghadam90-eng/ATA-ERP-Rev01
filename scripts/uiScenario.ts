@@ -44,6 +44,7 @@ import { RICH_COLOURS, RICH_MARKS, TABLE_SKELETON } from "../src/utils/richText"
 import { SPEC_IMAGE_FOLDER, specImageLine } from "../src/utils/specImages";
 import PurchaseOrderDocuments from "../src/components/PurchaseOrderDocuments";
 import type { PurchaseOrderDocument } from "../src/utils/purchaseOrderDocuments";
+import ProjectIntake from "../src/components/ProjectIntake";
 import AssistantPanel from "../src/components/AssistantPanel";
 import NumberField from "../src/components/NumberField";
 import InquiryPriceHistoryTab from "../src/components/InquiryPriceHistoryTab";
@@ -825,100 +826,44 @@ head("Rich text field: the toolbar formats what is selected");
   host.remove();
 }
 
-/*
- * The confirm card, and the promise behind it.
- *
- * The whole feature rests on one behaviour that no type and no pure rule can
- * see: when the assistant proposes a write, the browser must show it and must
- * not call anything until a person presses the button. Rendering is the only
- * way to ask that question — a mistake here would be a proforma issued by a
- * sentence.
- */
-head("Assistant: a proposed write waits for the button");
-
+head("Project intake: review in the form, no automatic save");
 {
-  const g3 = globalThis as unknown as Record<string, unknown>;
-  const realFetch = g3.fetch;
-  const posted: string[] = [];
-
-  const proposal = {
-    id: "p-1",
-    action: "propose_proforma",
-    title: "صدور پیش‌فاکتور (پیش‌نویس)",
-    lines: [{ label: "مشتری", value: "فولاد مبارکه" }],
-    warnings: ["پیش‌فاکتور به‌صورت پیش‌نویس ثبت می‌شود."],
-    status: "pending",
-    createdAt: new Date().toISOString(),
+  const realFetch = g.fetch;
+  const posts: FormData[] = [];
+  const applied: unknown[][] = [];
+  const draft = { name: 'تأمین گیج', customerName: 'فولاد', customerInquiryNumber: 'R-23', description: 'شرح تجهیز',
+    items: [{ category: 'فشار', equipmentType: 'گیج فشار', tagNumber: 'PT-11', size: 'DN25', quantity: null }] };
+  g.fetch = async (path: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      if (path !== '/api/assistant/project-intake') throw new Error('unexpected write ' + path);
+      posts.push(init.body as FormData);
+    }
+    return { ok: true, status: 200, json: async () => ({ success: true, ok: true, reply: 'تعداد را بررسی کنید',
+      rows: [{id:'c1',companyName:'فولاد'}], draft: posts.length > 1 ? {...draft, items:[{...draft.items[0],quantity:3}]} : draft }) };
   };
-
-  g3.fetch = async (url: unknown, init?: unknown) => {
-    const path = String(url);
-    const method = (init as { method?: string } | undefined)?.method ?? "GET";
-    if (method !== "GET") posted.push(path);
-
-    const body = path.includes("/api/assistant/status")
-      ? { success: true, allowed: true, enabled: true, configured: true, actionsAllowed: true }
-      : path.includes("/confirm")
-        ? { success: true, proposal: { ...proposal, status: "confirmed", resultLabel: "پیش‌فاکتور QT-1" } }
-        : { success: true, ok: true, reply: "خلاصه آماده است.", proposals: [proposal] };
-
-    return {
-      ok: true, status: 200,
-      json: async () => body,
-      text: async () => JSON.stringify(body),
-    } as unknown as Response;
-  };
-
-  const host4 = dom.window.document.body.appendChild(dom.window.document.createElement("div"));
-  const root4 = createRoot(host4);
-  const settle4 = async () => {
-    for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); });
-  };
-
-  await act(async () => { root4.render(React.createElement(AssistantPanel)); });
-  await settle4();
-
-  const box = host4.querySelector("textarea") as HTMLTextAreaElement | null;
-  ok("the panel rendered for a permitted user", !!box);
-
-  const buttonsIn = () => [...host4.querySelectorAll("button")] as HTMLElement[];
-  const byText = (text: string) =>
-    buttonsIn().find((b) => (b.textContent ?? "").trim() === text);
-
-  if (box) {
-    act(() => { handlers(box).onChange?.({ target: { value: "برای فولاد مبارکه پیش‌فاکتور بزن" } }); });
-    const send = byText("بپرس");
-    ok("the send button is there", !!send);
-    await act(async () => { send?.click(); });
-    await settle4();
-  }
-
-  const card = host4.textContent ?? "";
-  ok("the proposal is described on screen", card.includes("فولاد مبارکه"));
-  ok("its warning is shown too", card.includes("پیش‌نویس ثبت می‌شود"));
-  ok("and it says plainly that nothing is recorded yet", card.includes("تا زدن این دکمه چیزی ثبت نشده است"));
-
-  /*
-   * The point of the whole exercise: the chat call happened, and nothing else
-   * did. A proposal on screen must not have touched the database.
-   */
-  ok("nothing was confirmed by drawing the card",
-    posted.filter((p) => p.includes("/confirm")).length === 0, posted);
-
-  const confirm = byText("تایید و ثبت");
-  ok("a confirm button is offered", !!confirm);
-  await act(async () => { confirm?.click(); });
-  await settle4();
-
-  ok("pressing it confirms exactly once",
-    posted.filter((p) => p.includes("/api/assistant/actions/p-1/confirm")).length === 1, posted);
-  ok("and the card reports what was written",
-    (host4.textContent ?? "").includes("ثبت شد: پیش‌فاکتور QT-1"));
-  ok("the buttons are gone once it is resolved", !byText("تایید و ثبت"));
-
-  act(() => { root4.unmount(); });
-  host4.remove();
-  g3.fetch = realFetch;
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const button = (name:string) => [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === name)!;
+  try {
+    await act(async () => root.render(React.createElement(ProjectIntake, {
+      current: {name:'عنوان دستی',customerId:'',customerInquiryNumber:'',description:'',itemCount:0},
+      categories:['فشار'], equipment:['گیج فشار'], onApply: (...args) => applied.push(args),
+    })));
+    const picker = host.querySelector('input[type=file]')!;
+    act(() => handlers(picker).onChange?.({target:{files:[new File(['tag-1'], 'request.txt')],value:''}}));
+    await act(async () => button('ارسال').click());
+    ok('the file is sent directly with the project request', (posts[0]?.get('attachments') as File)?.name === 'request.txt');
+    ok('a missing quantity is never defaulted to one', button('انتقال به فرم پروژه').disabled);
+    ok('a draft and a customer suggestion do not change the form', !applied.length && host.textContent!.includes('فولاد'));
+    act(() => handlers(host.querySelector('textarea')!).onChange?.({target:{value:'سه عدد'}}));
+    await act(async () => button('ارسال').click());
+    const context = JSON.parse(String(posts[1].get('context')));
+    ok('follow-up sends the previous draft and the clarification', context.previous.items[0].tagNumber === 'PT-11' && context.question === 'سه عدد' && context.recent.length === 1);
+    await act(async () => button('انتقال به فرم پروژه').click());
+    ok('manual title preserved, no automatic customer, reviewed items transferred once', applied.length === 1 &&
+      !('name' in (applied[0][0] as object)) && !applied[0][2] && (applied[0][1] as {quantity:number}[])[0].quantity === 3);
+    ok('transferring a draft does not issue another request', posts.length === 2 && !button('انتقال به فرم پروژه'));
+  } finally { act(() => root.unmount()); host.remove(); g.fetch = realFetch; }
 }
 
 head("Assistant: rich formatting and a follow-up that opens the same ERP report");
@@ -931,17 +876,18 @@ head("Assistant: rich formatting and a follow-up that opens the same ERP report"
     missingEndCount: 1, missingStartCount: 0, invalidDatesCount: 0, registrationFallbackCount: 0,
     adjustment: { method: 'explicit', maxDays: 10, excludedCount: 1, sampleCount: 1, averageDays: 5 }, notes: [],
   };
-  const requests: { reportId?: string; messages?: { content?: string }[] }[] = [];
+  const requests: { question: string }[] = [];
   const reads: URL[] = [];
   const reply = '**خلاصه**\n\n| ستون | مقدار |\n| --- | --- |\n| پروژه | ATA-1 |\n\n<img src="/pixel" onerror="alert(1)">';
   g.fetch = async (input: string, init?: RequestInit) => {
     const url = new URL(input, 'http://localhost');
     let response: object;
     if (url.pathname === '/api/assistant/status') response = { allowed: true, enabled: true, configured: true };
-    else if (url.pathname === '/api/assistant/chat') {
+    else if (url.pathname === '/api/assistant/conversations') response = { rows: [], total: 0, conversation: { id: 'duration' } };
+    else if (url.pathname === '/api/assistant/conversations/duration/reports') {
       const request = JSON.parse(String(init?.body));
       requests.push(request);
-      response = { ok: true, reply: request.reportId ? undefined : reply, reports: [{ ...report, showRows: !!request.reportId }] };
+      response = { ok: true, reply: requests.length > 1 ? undefined : reply, reports: [{ ...report, showRows: requests.length > 1 }] };
     } else {
       reads.push(url);
       response = { page: 1, pageSize: 10, total: 1, rows: [
@@ -965,8 +911,8 @@ head("Assistant: rich formatting and a follow-up that opens the same ERP report"
     const textarea = host.querySelector('textarea');
     if (textarea) act(() => handlers(textarea).onChange?.({ target: { value: 'لیستش رو بده' } }));
     await click('بپرس');
-    ok('follow-up: the same report reference is sent along with the new question',
-      requests[1]?.reportId === report.id && requests[1]?.messages?.at(-1)?.content === 'لیستش رو بده');
+    ok('follow-up: the same private conversation supplies the report reference',
+      requests[1]?.question === 'لیستش رو بده');
     ok('follow-up: adjusted list is fetched directly from ERP with the included view',
       reads[0]?.pathname === '/api/assistant/duration-reports/report-1' && reads[0]?.searchParams.get('view') === 'included');
     ok('follow-up: report rows include a real project link and end date',
@@ -1047,7 +993,7 @@ head("AI workspace: server-owned conversations");
     else if (url.pathname === '/api/assistant/conversations' && method === 'GET') response = {rows:[old],total:1};
     else if (url.pathname === '/api/assistant/conversations' && method === 'POST') response = {conversation:fresh};
     else if (url.pathname === '/api/assistant/conversations/old-chat') response = {conversation:old,turns:[{role:'user',content:'متن سوال قبلی'},{role:'assistant',content:'پاسخ ذخیره شده'}]};
-    else if (url.pathname.endsWith('/messages')) response = {ok:true,reply:'پاسخ جدید',conversation:fresh};
+    else if (url.pathname.endsWith('/reports')) response = {ok:true,reply:'پاسخ جدید',conversation:fresh,proposals:[{id:'x',status:'pending',title:'ثبت عملیات'}]};
     return {ok:true,status:200,json:async()=>({success:true,...response})};
   };
   const host = document.body.appendChild(document.createElement('div'));
@@ -1058,16 +1004,16 @@ head("AI workspace: server-owned conversations");
     await act(async()=>button?.click()); await settle();
   };
   try {
-    await act(async()=>root.render(React.createElement(AssistantPanel,{workspace:true})));
+    await act(async()=>root.render(React.createElement(AssistantPanel)));
     await settle();
     ok('workspace lists previously stored conversations',host.textContent!.includes(old.title));
-    ok('workspace shows the file picker',!!host.querySelector('input[type=file]'));
+    ok('report assistant has no file picker',!host.querySelector('input[type=file]'));
     await click(old.title);
     ok('workspace restores the private server history',host.textContent!.includes('پاسخ ذخیره شده'));
     const box=host.querySelector('textarea');
     if(box) act(()=>handlers(box).onChange?.({target:{value:'سوال بعدی'}}));
     await click('بپرس');
-    const sent=posts.find(p=>p.path.endsWith('/old-chat/messages'));
+    const sent=posts.find(p=>p.path.endsWith('/old-chat/reports'));
     ok('workspace sends only a new question, not editable historical assistant turns',sent?.body.question==='سوال بعدی' && !('messages' in (sent?.body ?? {})));
     await click('+ گفتگوی جدید');
     ok('new conversation clears the view without deleting old history',!host.textContent!.includes('پاسخ ذخیره شده'));
@@ -1075,21 +1021,10 @@ head("AI workspace: server-owned conversations");
     if(next) act(()=>handlers(next).onChange?.({target:{value:'گفتگوی مستقل'}}));
     await click('بپرس');
     ok('a new workspace chat is created once',posts.filter(p=>p.path==='/api/assistant/conversations').length===1);
-    ok('the question is sent to the newly created conversation',posts.some(p=>p.path.endsWith('/new-chat/messages')&&p.body.question==='گفتگوی مستقل'));
+    ok('the question is sent to the newly created conversation',posts.some(p=>p.path.endsWith('/new-chat/reports')&&p.body.question==='گفتگوی مستقل'));
     ok('workspace has no question mode selector', !host.querySelector('select'));
-    const generalQuestion = host.querySelector('textarea');
-    if (generalQuestion) act(() => handlers(generalQuestion).onChange?.({ target: { value: 'یک پرسش عمومی' } }));
-    await click('بپرس');
-    ok('the same conversation accepts another topic without a mode query',
-      posts.some(p => p.path.endsWith('/new-chat/messages') && p.body.question === 'یک پرسش عمومی' && !('mode' in p.body)));
-    const picker = host.querySelector('input[type=file]');
-    if (picker) act(() => handlers(picker).onChange?.({ currentTarget: { files: [new File(['test content'], 'report.txt')], value: '' } }));
-    await click('بپرس');
-    const attached = posts.find(p => p.path.endsWith('/new-chat/messages') && p.multipart);
-    ok('the workspace sends a file with its message without a separate persistent upload',
-      (attached?.multipart?.get('attachments') as File | null)?.name === 'report.txt'
-      && typeof attached.multipart.get('question') === 'string'
-      && !posts.some(p => p.path === '/api/upload'));
+    ok('report UI ignores even an unexpected proposal and never confirms it',
+      !host.textContent!.includes('ثبت عملیات') && !host.textContent!.includes('تایید و ثبت') && !posts.some(p => p.path.includes('/confirm')));
   } finally {act(()=>root.unmount());host.remove();g.fetch=realFetch;}
 }
 

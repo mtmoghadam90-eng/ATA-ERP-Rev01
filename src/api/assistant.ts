@@ -1,3 +1,4 @@
+import type { IntakeAnswer, IntakeMessage, ProjectDraft } from "../utils/projectIntake";
 import { api } from "./client";
 import type { WorkflowRule } from "../types";
 import type { AssistantProposal } from "../utils/assistantActions";
@@ -137,18 +138,14 @@ export const assistantApi = {
     api.post<{ conversation: ConversationSummary }>("/api/assistant/conversations", {}),
   conversation: (id: string) =>
     api.get<{ conversation: ConversationSummary; turns: SavedAssistantTurn[]; documents?: ConversationDocument[] }>(`/api/assistant/conversations/${encodeURIComponent(id)}`),
-  sendConversation: (id: string, question: string, attachments: File[] = []) => {
-    let body: FormData | { question: string } = { question };
-    if (attachments.length) {
-      const form = new FormData();
-      form.append("question", question);
-      for (const file of attachments) form.append("attachments", file);
-      body = form;
-    }
-    return api.post<AssistantAnswer & { conversation: ConversationSummary; documents?: ConversationDocument[] }>(
-      `/api/assistant/conversations/${encodeURIComponent(id)}/messages`, body,
-    );
+  reviewProject: (question: string, recent: IntakeMessage[], previous: ProjectDraft | null, files: File[]) => {
+    const body = new FormData();
+    body.append("context", JSON.stringify({ question, recent: recent.slice(-6), previous }));
+    for (const file of files) body.append("attachments", file);
+    return api.postQuietly<IntakeAnswer>("/api/assistant/project-intake", body);
   },
+  sendReport: (id: string, question: string) =>
+    api.post<AssistantAnswer>(`/api/assistant/conversations/${encodeURIComponent(id)}/reports`, { question }),
   deleteConversation: (id: string) =>
     api.delete<{ deleted: boolean }>(`/api/assistant/conversations/${encodeURIComponent(id)}`),
 

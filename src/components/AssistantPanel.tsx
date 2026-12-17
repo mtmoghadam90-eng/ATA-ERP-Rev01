@@ -1,39 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Bot, Check, ChevronDown, Loader2, Paperclip, Send, Sparkles, Trash2, X } from 'lucide-react';
+import { History, Loader2, Send, Sparkles, Plus } from 'lucide-react';
 import { ApiError } from '../api/client';
-import { MAX_ASSISTANT_ATTACHMENTS, assistantAttachmentProblem } from '../utils/assistantAttachments';
-import { dataChanged } from '../api/liveData';
-import { AssistantAnswer, AssistantProposal, AssistantStatus, AssistantStep, ConversationSummary, assistantApi } from '../api/assistant';
-import { actionResource } from '../utils/assistantActions';
+import { AssistantStatus, AssistantStep, ConversationSummary, assistantApi } from '../api/assistant';
 import type { AssistantDurationReport } from '../utils/assistantReports';
 import AssistantMarkdown from './AssistantMarkdown';
 import AssistantDurationReportCard from './AssistantDurationReport';
-
-/**
- * The assistant on the dashboard.
- *
- * A thin screen over a server-side loop: the browser sends the conversation and
- * gets back an answer. It deliberately holds no data of its own and calls no
- * other endpoint — everything the assistant knows it read on the server,
- * through the same services the rest of the API uses, so what it can see is
- * exactly what this user can see.
- *
- * The steps under each answer are not decoration. An assistant that quotes a
- * profit figure is worth nothing unless the person reading it can tell which
- * records the figure came from.
- *
- * **Nothing here writes anything on its own.** When the assistant wants to
- * record something it prepares a proposal on the server and this draws a card
- * describing it; the record is created when — and only when — «تایید و ثبت» is
- * pressed. The card is a summary, not a form: what gets written is the payload
- * the server prepared, so there is nothing on screen that could change it.
- */
 
 interface Turn {
   role: 'user' | 'assistant';
   content: string;
   steps?: AssistantStep[];
-  proposals?: AssistantProposal[];
   reports?: AssistantDurationReport[];
   failed?: boolean;
 }
@@ -74,20 +50,16 @@ export const ADVISOR_PROMPTS: { label: string; text: string; fillOnly?: boolean 
   },
 ];
 
-export default function AssistantPanel({ canOpenProjects = false, workspace = false }: { canOpenProjects?: boolean; workspace?: boolean }) {
+export default function AssistantPanel({ canOpenProjects = false }: { canOpenProjects?: boolean }) {
+  const [showHistory, setShowHistory] = useState(false);
   const [status, setStatus] = useState<AssistantStatus | null>(null);
-  const [visible, setVisible] = useState(false);
-  const [open, setOpen] = useState(true);
+  const [statusError, setStatusError] = useState(false);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [showSteps, setShowSteps] = useState<number | null>(null);
-  const [working, setWorking] = useState<string | null>(null);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
-  const [files, setFiles] = useState<File[]>([]);
-  const [documents,setDocuments] = useState<{name:string;read:boolean;problem?:string}[]>([]);
-  const [fileError, setFileError] = useState('');
   const [historySearch, setHistorySearch] = useState('');
   const [historyPage, setHistoryPage] = useState(1);
   const [historyTotal, setHistoryTotal] = useState(0);
@@ -98,22 +70,14 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
   const endRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
-  /*
-   * Asked once, on mount, with no dependencies.
-   *
-   * The dashboard re-renders whenever anything on it refreshes; an effect that
-   * depended on a value rebuilt per render would ask the server on every one of
-   * them. Same shape of bug as the messaging screen's refetch loop.
-   */
   useEffect(() => {
     let cancelled = false;
     assistantApi.status()
       .then((result) => {
         if (cancelled) return;
-        setVisible(result.allowed);
         setStatus(result);
       })
-      .catch(() => { if (!cancelled) setVisible(false); });
+      .catch(() => { if (!cancelled) setStatusError(true); });
     return () => { cancelled = true; };
   }, []);
 
@@ -122,23 +86,22 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
   }, [turns, busy]);
 
   useEffect(() => {
-    if (!workspace || !visible) return;
+    if (!status?.allowed) return;
     let cancelled = false;
     assistantApi.conversations(historySearch, historyPage)
       .then(result => { if (!cancelled) { setConversations(result.rows); setHistoryTotal(result.total); setHistoryError(''); } })
       .catch(err => { if (!cancelled) setHistoryError(err instanceof ApiError ? err.message : 'خواندن تاریخچه ناموفق بود.'); });
     return () => { cancelled = true; };
-  }, [workspace, visible, historySearch, historyPage, historyRefresh]);
+  }, [status, historySearch, historyPage, historyRefresh]);
 
   const openConversation = async (id: string) => {
-    if (busy || working || historyLoading || sendGuard.current) return;
+    if (busy || historyLoading || sendGuard.current) return;
     setHistoryLoading(true);
     try {
       const result = await assistantApi.conversation(id);
       setConversationId(id);
       setTurns(result.turns);
-      setDocuments(result.documents ?? []);
-      setFiles([]); setFileError('');
+      setShowHistory(false);
       setDraft('');
       setShowSteps(null);
       setHistoryError('');
@@ -148,22 +111,21 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
   };
 
   const newConversation = () => {
-    if (busy || working || historyLoading || sendGuard.current) return;
+    if (busy || historyLoading || sendGuard.current) return;
     setConversationId(null);
     setTurns([]);
-    setDocuments([]);
-    setFiles([]); setFileError('');
+    setShowHistory(false);
     setDraft('');
     setShowSteps(null);
   };
 
   const deleteConversation = async () => {
-    if (!conversationId || busy || working || historyLoading || sendGuard.current) return;
-    if (!window.confirm('این گفتگو حذف شود؟ عملیات ثبت‌شده در ERP حذف نمی‌شوند.')) return;
+    if (!conversationId || busy || historyLoading || sendGuard.current) return;
+    if (!window.confirm('این گفتگو حذف شود؟')) return;
     setHistoryLoading(true);
     try {
       await assistantApi.deleteConversation(conversationId);
-      setConversationId(null); setTurns([]); setDocuments([]); setDraft(''); setShowSteps(null); setFiles([]); setFileError('');
+      setConversationId(null); setTurns([]); setDraft(''); setShowSteps(null);
       setHistoryRefresh(n => n + 1);
     } catch (err) {
       setHistoryError(err instanceof ApiError ? err.message : 'حذف گفتگو ناموفق بود.');
@@ -171,34 +133,21 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
   };
 
   const send = useCallback(async (text: string) => {
-    const question = text.trim() || (workspace && files.length ? 'فایل‌های پیوست را بررسی کن.' : '');
+    const question = text.trim();
     if (!question || busy || historyLoading || sendGuard.current) return;
     sendGuard.current = true;
 
-    const history: Turn[] = [...turns, { role: 'user', content: question + (workspace && files.length ? '\nپیوست‌ها: '+files.map(f=>f.name).join('، ') : '') }];
-    setTurns(history);
+    setTurns(prev => [...prev, { role: 'user', content: question }]);
     setDraft('');
     setBusy(true);
 
     try {
-      const previousReport = turns.at(-1)?.reports?.at(-1);
-      let answer: AssistantAnswer;
-      if (workspace) {
-        const id = conversationId ?? (await assistantApi.createConversation()).conversation.id;
-        setConversationId(id);
-        const result = await assistantApi.sendConversation(id, question, files);
-        answer = result;
-        setDocuments(result.documents ?? []);
-        setFiles([]); setFileError('');
-        setHistoryRefresh(n => n + 1);
-      } else {
-        answer = await assistantApi.ask(
-          history.map((t) => ({ role: t.role, content: t.content || (t.reports?.length ? 'گزارش زمانی در رابط نمایش داده شد.' : '') })),
-          previousReport?.id,
-        );
-      }
+      const id = conversationId ?? (await assistantApi.createConversation()).conversation.id;
+      setConversationId(id);
+      const answer = await assistantApi.sendReport(id, question);
+      setHistoryRefresh(n => n + 1);
       setTurns((prev) => [...prev, answer.ok
-        ? { role: 'assistant', content: answer.reply ?? '', steps: answer.steps, proposals: answer.proposals, reports: answer.reports }
+        ? { role: 'assistant', content: answer.reply ?? '', steps: answer.steps, reports: answer.reports }
         : { role: 'assistant', content: answer.error ?? 'پاسخی دریافت نشد.', steps: answer.steps, failed: true }]);
     } catch (err) {
       setTurns((prev) => [...prev, {
@@ -210,87 +159,27 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
       setBusy(false);
       sendGuard.current = false;
     }
-  }, [busy, turns, workspace, conversationId, historyLoading, files]);
+  }, [busy, conversationId, historyLoading]);
 
-  /**
-   * Replaces one proposal wherever it sits, leaving the conversation alone.
-   *
-   * The turns are the record of what was said; a resolved proposal changes the
-   * card inside a turn, not the turn.
-   */
-  const replaceProposal = useCallback((next: AssistantProposal) => {
-    setTurns((prev) => prev.map((turn) => (
-      turn.proposals?.some((p) => p.id === next.id)
-        ? { ...turn, proposals: turn.proposals.map((p) => (p.id === next.id ? next : p)) }
-        : turn
-    )));
-  }, []);
+  if (statusError) return <p role="alert" className="p-4 text-xs">ارتباط با دستیار برقرار نشد.</p>;
+  if (!status?.allowed) return <p className="p-4 text-xs">{status ? 'دسترسی به دستیار هوشمند فعال نیست.' : 'در حال بررسی دسترسی…'}</p>;
 
-  const resolve = useCallback(async (proposal: AssistantProposal, confirm: boolean) => {
-    if (working) return;
-    setWorking(proposal.id);
-    try {
-      const { proposal: next } = confirm
-        ? await assistantApi.confirmAction(proposal.id)
-        : await assistantApi.cancelAction(proposal.id);
-      replaceProposal(next);
-      /*
-       * The write went through `/api/assistant/…`, so the API client announced
-       * a resource nothing reads. The screens behind the panel are told here
-       * which module actually changed.
-       */
-      if (confirm && next.status === 'confirmed') dataChanged(actionResource(next.action));
-    } catch (err) {
-      replaceProposal({
-        ...proposal,
-        status: 'failed',
-        error: err instanceof ApiError ? err.message : 'ثبت انجام نشد.',
-      });
-    } finally {
-      setWorking(null);
-    }
-  }, [replaceProposal, working]);
-
-  if (!visible) return null;
-
-  const notReady = !status?.enabled || !status?.configured;
-
+  const notReady = !status.enabled || !status.configured;
   return (
-    <div className={`bg-white rounded-2xl border border-slate-150 shadow-sm overflow-hidden ${workspace ? 'min-h-[65vh]' : ''}`} dir="rtl">
-      <button
-        type="button"
-        onClick={() => { if (!workspace) setOpen((v) => !v); }}
-        aria-expanded={workspace || open}
-        disabled={workspace}
-        className="w-full px-4 py-3 flex items-center justify-between gap-3 bg-gradient-to-l from-indigo-50/60 to-white border-b border-slate-100 text-right"
-      >
-        <span className="flex items-center gap-2">
-          <span className="p-1.5 rounded-xl bg-indigo-100 text-indigo-600">
-            <Bot size={16} />
-          </span>
-          <span>
-            <span className="block font-bold text-sm text-slate-800">{workspace ? 'فضای کار هوشمند' : 'دستیار هوشمند'}</span>
-            <span className="block text-[10px] text-slate-500">
-              هر سوالی درباره پروژه‌ها، مالی، انبار و فعالیت‌ها بپرسید
-            </span>
-          </span>
-        </span>
-        {!workspace && <ChevronDown
-          size={16}
-          className={`text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`}
-        />}
-      </button>
-
-      {(workspace || open) && (
-        <div className={workspace ? 'grid grid-cols-1 md:grid-cols-[16rem_minmax(0,1fr)] gap-0' : ''}>
-          {workspace && (
-            <aside className="p-3 border-b md:border-b-0 md:border-l border-slate-200 bg-slate-50 space-y-3">
-              <button type="button" disabled={busy || !!working || historyLoading} onClick={newConversation} className="w-full rounded-xl bg-indigo-600 text-white px-3 py-2 text-sm disabled:opacity-40">+ گفتگوی جدید</button>
+    <div className="bg-white rounded-2xl overflow-hidden" dir="rtl">
+      <div className="flex items-center justify-between gap-2 bg-indigo-50/60 px-4 py-3">
+        <span className="text-xs font-semibold text-indigo-800">گزارش و تحلیل اطلاعات ERP · فقط خواندنی</span>
+        <button type="button" className="flex gap-1 items-center text-xs text-indigo-700 md:hidden"
+          aria-expanded={showHistory} onClick={() => setShowHistory(v => !v)}><History size={15}/> گفتگوها</button>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-[14rem_minmax(0,1fr)]">
+            <aside className={`${showHistory ? 'block' : 'hidden'} md:block p-3 border-b md:border-b-0 md:border-l border-slate-200 bg-slate-50 space-y-3`}>
+              <button type="button" disabled={busy || historyLoading} onClick={newConversation} className="w-full rounded-xl bg-indigo-600 text-white px-3 py-2 text-sm disabled:opacity-40">+ گفتگوی جدید</button>
               <input aria-label="جستجوی تاریخچه" placeholder="جستجوی گفتگوها…" value={historySearch} onChange={e => { setHistorySearch(e.target.value); setHistoryPage(1); }} className="w-full border border-slate-200 rounded-xl px-3 py-2 text-xs bg-white" />
               {historyError && <p role="alert" className="text-xs text-rose-700">{historyError}</p>}
               <div className="max-h-[42vh] overflow-y-auto space-y-1">
                 {conversations.map(item => (
-                  <button type="button" key={item.id} disabled={busy || !!working || historyLoading} onClick={() => void openConversation(item.id)} className={`w-full text-right truncate px-3 py-2 rounded-lg text-xs disabled:opacity-40 ${item.id === conversationId ? 'bg-indigo-100 text-indigo-800 font-bold' : 'hover:bg-slate-200 text-slate-700'}`}>{item.title}</button>
+                  <button type="button" key={item.id} disabled={busy || historyLoading} onClick={() => void openConversation(item.id)} className={`w-full text-right truncate px-3 py-2 rounded-lg text-xs disabled:opacity-40 ${item.id === conversationId ? 'bg-indigo-100 text-indigo-800 font-bold' : 'hover:bg-slate-200 text-slate-700'}`}>{item.title}</button>
                 ))}
               </div>
               <div className="flex items-center justify-between text-xs text-slate-500">
@@ -298,9 +187,8 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
                 <span>{historyPage} / {Math.max(1, Math.ceil(historyTotal / 30))}</span>
                 <button type="button" disabled={historyPage * 30 >= historyTotal} onClick={() => setHistoryPage(n => n + 1)}>بعدی</button>
               </div>
-              {conversationId && <button type="button" disabled={busy || !!working || historyLoading} onClick={() => void deleteConversation()} className="text-xs text-rose-700 disabled:opacity-40">حذف گفتگوی فعلی</button>}
+              {conversationId && <button type="button" disabled={busy || historyLoading} onClick={() => void deleteConversation()} className="text-xs text-rose-700 disabled:opacity-40">حذف گفتگوی فعلی</button>}
             </aside>
-          )}
           <div className="p-4 space-y-3 min-w-0">
           {notReady ? (
             <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2 leading-6">
@@ -332,7 +220,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
               )}
 
               {turns.length > 0 && (
-                <div className={`${workspace ? 'max-h-[60vh]' : 'max-h-[26rem]'} overflow-y-auto space-y-2.5 pl-1`}>
+                <div className={"max-h-[52dvh] overflow-y-auto space-y-2.5 pl-1"}>
                   {turns.map((turn, index) => (
                     <div
                       key={index}
@@ -378,70 +266,6 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
                           </div>
                         )}
 
-                        {/* What the assistant wants to record. Nothing yet is. */}
-                        {turn.proposals?.map((proposal) => (
-                          <div
-                            key={proposal.id}
-                            className="mt-2 rounded-xl border border-amber-200 bg-amber-50/70 p-2.5 text-slate-800"
-                          >
-                            <p className="font-bold text-[11px] flex items-center gap-1.5 mb-1.5">
-                              <AlertTriangle size={12} className="text-amber-600 shrink-0" />
-                              {proposal.title}
-                            </p>
-
-                            <dl className="space-y-0.5 mb-1.5">
-                              {proposal.lines.map((line, i) => (
-                                <div key={i} className="flex gap-1.5 text-[11px] leading-5">
-                                  <dt className="text-slate-500 shrink-0">{line.label}:</dt>
-                                  <dd className="font-medium break-words">{line.value}</dd>
-                                </div>
-                              ))}
-                            </dl>
-
-                            {proposal.warnings.map((warning, i) => (
-                              <p key={i} className="text-[10px] text-amber-800 leading-5">• {warning}</p>
-                            ))}
-
-                            {proposal.status === 'pending' ? (
-                              <div className="flex items-center gap-1.5 mt-2 pt-2 border-t border-amber-200/70">
-                                <button
-                                  type="button"
-                                  disabled={working === proposal.id}
-                                  onClick={() => void resolve(proposal, true)}
-                                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold disabled:opacity-40 flex items-center gap-1"
-                                >
-                                  {working === proposal.id
-                                    ? <Loader2 size={12} className="animate-spin" />
-                                    : <Check size={12} />}
-                                  تایید و ثبت
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={working === proposal.id}
-                                  onClick={() => void resolve(proposal, false)}
-                                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-slate-600 hover:bg-white text-[11px] font-bold disabled:opacity-40 flex items-center gap-1"
-                                >
-                                  <X size={12} />
-                                  انصراف
-                                </button>
-                                <span className="text-[10px] text-slate-500 mr-auto">
-                                  تا زدن این دکمه چیزی ثبت نشده است
-                                </span>
-                              </div>
-                            ) : (
-                              <p className={`mt-2 pt-2 border-t border-amber-200/70 text-[11px] font-bold ${
-                                proposal.status === 'confirmed' ? 'text-emerald-700'
-                                  : proposal.status === 'cancelled' ? 'text-slate-500' : 'text-rose-700'
-                              }`}>
-                                {proposal.status === 'confirmed'
-                                  ? `ثبت شد: ${proposal.resultLabel ?? ''}`
-                                  : proposal.status === 'cancelled'
-                                    ? 'لغو شد؛ چیزی ثبت نشد.'
-                                    : `ثبت نشد: ${proposal.error ?? 'خطای نامشخص'}`}
-                              </p>
-                            )}
-                          </div>
-                        ))}
                       </div>
                     </div>
                   ))}
@@ -484,31 +308,7 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
                 ))}
               </div>
 
-              {workspace && (
-                <div className="space-y-2">
-                  {files.length > 0 && <div className="flex flex-wrap gap-2">
-                    {files.map((file,i)=><span key={i} className="inline-flex items-center gap-1 border border-slate-200 bg-slate-50 rounded-lg px-2 py-1 text-xs"><Paperclip size={12}/>{file.name}<button type="button" aria-label="حذف پیوست" disabled={busy} onClick={()=>setFiles(old=>old.filter((_,n)=>n!==i))}><X size={12}/></button></span>)}
-                  </div>}
-                  {fileError && <p role="alert" className="text-xs text-rose-700">{fileError}</p>}
-                  {documents.length > 0 && <div className="rounded-lg border border-indigo-100 bg-indigo-50 p-2 text-xs space-y-1">
-                    <div className="font-semibold text-indigo-800">سند فعال</div>
-                    {documents.map((doc,i)=><div key={i} className="break-all">{doc.name}{!doc.read && <span className="text-amber-700"> — {doc.problem || 'نیاز به پیوست مجدد'}</span>}</div>)}
-                    <p className="text-slate-600">در همین گفتگو می‌توانید دربارهٔ فایل، اطلاعات ERP یا موضوع دیگری بپرسید.</p>
-                  </div>}
-                  {files.length > 0 && <p className="text-[11px] text-slate-500">فایل‌ها برای تحلیل به ارائه‌دهنده مدل ارسال می‌شوند. پس از تحلیل موفق، متن استخراج‌شده در تاریخچه خصوصی ذخیره و جایگزین سند فعال می‌شود.</p>}
-                </div>
-              )}
               <div className="flex items-end gap-2">
-                {workspace && <label className="cursor-pointer rounded-xl border border-slate-200 px-2 py-2 text-slate-500" title="پیوست فایل">
-                  <Paperclip size={16}/>
-                  <input type="file" aria-label="پیوست فایل" multiple accept=".pdf,.xlsx,.xls,.xlsm,.csv,.txt,.md,.json,.xml,.html,.htm,.png,.jpg,.jpeg,.webp,.gif" className="sr-only" disabled={busy || historyLoading} onChange={e=>{
-                    const selected = Array.from(e.currentTarget.files ?? []);
-                    e.currentTarget.value='';
-                    const problem = selected.map(assistantAttachmentProblem).find(Boolean);
-                    if (problem || files.length + selected.length > MAX_ASSISTANT_ATTACHMENTS) {setFileError(problem || 'حداکثر ۳ فایل در هر پیام.');return;}
-                    setFileError('');setFiles(old=>[...old,...selected]);
-                  }}/>
-                </label>}
                 <textarea
                   ref={inputRef}
                   rows={1}
@@ -523,11 +323,11 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
                     }
                   }}
                   placeholder="سوالتان را بنویسید…"
-                  className="flex-1 border border-slate-200 rounded-xl px-3 py-2 text-xs resize-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none"
+                  className="min-w-0 flex-1 border border-slate-200 rounded-xl px-3 py-2 text-xs resize-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none"
                 />
                 <button
                   type="button"
-                  disabled={busy || historyLoading || (!draft.trim() && !(workspace && files.length))}
+                  disabled={busy || historyLoading || !draft.trim()}
                   onClick={() => void send(draft)}
                   className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold disabled:opacity-40 flex items-center gap-1.5"
                 >
@@ -537,12 +337,12 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
                 {turns.length > 0 && (
                   <button
                     type="button"
-                    disabled={busy || !!working || historyLoading}
-                    onClick={() => { if (workspace) newConversation(); else { setTurns([]); setShowSteps(null); } }}
-                    title={workspace ? 'گفتگوی جدید' : 'پاک کردن گفتگو'}
+                    disabled={busy || historyLoading}
+                    onClick={newConversation}
+                    title="گفتگوی جدید"
                     className="px-2 py-2 border border-slate-200 rounded-xl text-slate-400 hover:text-rose-600 hover:border-rose-200"
                   >
-                    <Trash2 size={13} />
+                    <Plus size={13} />
                   </button>
                 )}
               </div>
@@ -550,7 +350,6 @@ export default function AssistantPanel({ canOpenProjects = false, workspace = fa
           )}
           </div>
         </div>
-      )}
     </div>
   );
 }

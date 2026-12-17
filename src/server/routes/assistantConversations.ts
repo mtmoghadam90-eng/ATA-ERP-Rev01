@@ -2,13 +2,14 @@ import type express from "express";
 import multer from "multer";
 import { randomUUID } from "node:crypto";
 import { getDb } from "../db";
-import { AuthUser, sameAuthenticatedAccess } from "../auth";
+import { AuthUser, checkKeyAccess, sameAuthenticatedAccess } from "../auth";
 import { findAuthUser } from "../services/userService";
 import { answerWorkspaceQuestion, loadAssistantConfig, type AssistantAnswer, type WorkspaceSource } from "../services/assistant/assistantService";
 import type { AssistantInputFile, ReadableAttachment } from "../services/assistant/attachments";
 import { authenticateBeforeBody, createRequestSlots, readRequestBody, refuseBody } from "../requestBodies";
 import { sendError } from "./types";
 import { assistantAttachmentProblem, MAX_ASSISTANT_ATTACHMENTS, MAX_ASSISTANT_ATTACHMENT_BYTES } from "../../utils/assistantAttachments";
+import { reviewProjectRequest } from "../services/assistant/projectIntake";
 import { assistantUnavailableReason } from "../../utils/assistant";
 
 type Guard = (req: express.Request, res: express.Response) => Promise<AuthUser | null>;
@@ -16,7 +17,7 @@ type SavedTurn = { role: "user" | "assistant"; content: string; failed?: boolean
 
 const pageSize = 30;
 const summary = { id: true, title: true, updatedAt: true } as const;
-const MAX_MULTIPART_BYTES = MAX_ASSISTANT_ATTACHMENTS * MAX_ASSISTANT_ATTACHMENT_BYTES + 64 * 1024;
+const MAX_MULTIPART_BYTES = MAX_ASSISTANT_ATTACHMENTS * MAX_ASSISTANT_ATTACHMENT_BYTES + 160 * 1024;
 const parseAttachments = multer({
   storage: multer.memoryStorage(),
   defParamCharset: "utf8",
@@ -24,7 +25,7 @@ const parseAttachments = multer({
     fileSize: MAX_ASSISTANT_ATTACHMENT_BYTES + 1,
     files: MAX_ASSISTANT_ATTACHMENTS,
     fields: 1,
-    fieldSize: 32 * 1024,
+    fieldSize: 128 * 1024,
     parts: MAX_ASSISTANT_ATTACHMENTS + 2,
   },
 }).array("attachments", MAX_ASSISTANT_ATTACHMENTS);
@@ -110,11 +111,21 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
       res.json({ success: true, deleted: true });
     } catch(err) { sendError(res, err, "DELETE assistant conversation"); }
   });
-  app.post("/api/assistant/conversations/:id/messages", async (req, res) => {
+  // The route determines the capability. A submitted flag cannot enable actions
+  // or document access in a report, or give an intake draft ERP tools.
+  const handleMessage = (mode: "legacy" | "report" | "intake"): express.RequestHandler => async (req, res) => {
     let release: (() => Promise<unknown>) | undefined;
     let releaseAttachmentSlot: (() => void) | null = null;
     try {
       const user = await owner(req, res); if (!user) return;
+      if (mode === "intake") {
+        const denied = checkKeyAccess(user, "erp_projects", "write");
+        if (denied) { refuseBody(req, res, 403, denied); return; }
+      }
+      if (mode === "report" && req.is("multipart/form-data")) {
+        refuseBody(req, res, 400, "گزارش‌گیری فقط از اطلاعات ERP انجام می‌شود.");
+        return;
+      }
       const attachments: AssistantInputFile[] = [];
       if (req.is("multipart/form-data")) {
         const config = await loadAssistantConfig();
@@ -153,6 +164,15 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
         refuseBody(req, res, 400, "پیوست‌ها را همراه فایل پیام ارسال کنید.");
         return;
       }
+      if (mode === "intake") {
+        const review = await reviewProjectRequest(user, req.body?.context, attachments);
+        if (!sameAuthenticatedAccess(user, await findAuthUser(user.id))) {
+          res.status(403).json({ success: false, error: "دسترسی تغییر کرده است. دوباره وارد شوید." });
+          return;
+        }
+        res.json({ success: true, ...review });
+        return;
+      }
       const question = typeof req.body?.question === "string" ? req.body.question.trim() : "";
       if (!question || question.length > 8000) { res.status(400).json({ success: false, error: "پیام باید بین ۱ تا ۸۰۰۰ نویسه باشد." }); return; }
       const db = getDb();
@@ -166,17 +186,17 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
       if (!lock.count) { conflict(res); return; }
       release = () => db.assistantConversation.updateMany({ where: {...where, lockId}, data: {lockId: null, lockUntil: null} });
       const docIndex = activeDocumentIndex(turns);
-      const history = turns.filter((turn, index) => !turn.failed && (
+      const history = turns.filter((turn, index) => !turn.failed && (mode === "report" ? turn.source === "erp" : (
         turn.source === "general" || turn.source === "erp" || turn.source === "erp_general" || turn.general
         || docIndex < 0 || (!attachments.length && index >= docIndex)
-      )).map(turn => ({
+      ))).map(turn => ({
         role: turn.role, content: turn.content.slice(0, 8000), source: turn.source ?? (turn.general ? "general" as const : undefined),
       }));
       const currentDocuments = turns[docIndex]?.documentContext;
       const { answer, documentContext: storedFiles, source } = await answerWorkspaceQuestion({
         history: [...history, { role: "user" as const, content: question }].slice(-20),
         user, workspace: true, priorReportId: turns.at(-1)?.reportId,
-        attachmentsInput: attachments, activeDocuments: currentDocuments,
+        attachmentsInput: attachments, activeDocuments: mode === "report" ? [] : currentDocuments, reportsOnly: mode === "report",
       });
       const fresh = await findAuthUser(user.id);
       if (!sameAuthenticatedAccess(user, fresh)) {
@@ -201,10 +221,13 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
       if (!updated.count) { conflict(res); return; }
       release = undefined;
       res.json({success:true, ...answer, documents:documentInfo(storedFiles ?? currentDocuments), conversation:{id:row.id,title,updatedAt:new Date()}});
-    } catch(err) { sendError(res, err, "POST assistant conversation message"); }
+    } catch(err) { sendError(res, err, "POST assistant " + mode); }
     finally {
       releaseAttachmentSlot?.();
       if (release) await release().catch(err => console.error("assistant history unlock failed", err));
     }
-  });
+  };
+  app.post("/api/assistant/conversations/:id/messages", handleMessage("legacy"));
+  app.post("/api/assistant/conversations/:id/reports", handleMessage("report"));
+  app.post("/api/assistant/project-intake", handleMessage("intake"));
 }

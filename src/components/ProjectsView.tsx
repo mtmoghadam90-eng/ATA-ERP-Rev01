@@ -1,3 +1,6 @@
+import AssistantDrawer from './AssistantDrawer';
+import ProjectIntake from './ProjectIntake';
+import { defaultEquipmentTypes } from '../utils/projectIntake';
 import CustomerEditButton from './CustomerEditButton';
 
 import { adCampaignsApi, type AdCampaignOption } from '../api/adCampaigns';
@@ -852,6 +855,7 @@ export default function ProjectsView({
 
   // The company's own category list — the one the products screen and every
   // report group by — rather than four hardcoded codes.
+  const equipmentTypes = settings?.dropdownItems?.equipmentTypes ?? defaultEquipmentTypes;
   const itemCategories = settings?.dropdownItems?.categories ?? [];
   const normalizeItemCategory = (raw: any): string => itemCategoryFromText(raw, itemCategories);
 
@@ -1060,7 +1064,7 @@ export default function ProjectsView({
     setEditingProject(null);
     setName("");
     setCode("");
-    setCustomerId(customers[0]?.id || "");
+    setCustomerId("");
     setStatus("جدید");
     setManualStage("");
     setManualStageLocked(false);
@@ -4146,6 +4150,28 @@ export default function ProjectsView({
                 {editingProject ? `ویرایش اطلاعات پروژه: ${editingProject.name}` : 'ثبت پروژه صنعتی / فرصت تجاری جدید'}
               </h3>
               <div className="flex items-center gap-1.5">
+                {!editingProject && screenPermitted(currentUser, 'assistant') && screenPermitted(currentUser, 'projects') && (
+                  <AssistantDrawer title="بررسی درخواست با هوش مصنوعی" compact disabled={saving}>
+                    {close => <ProjectIntake
+                      current={{ name, description, customerInquiryNumber, customerId, itemCount: itemsNeeded.length }}
+                      categories={itemCategories} equipment={equipmentTypes}
+                      onApply={(values, items, customer) => {
+                        if (values.name) setName(values.name);
+                        if (values.description) setDescription(values.description);
+                        if (values.customerInquiryNumber) setCustomerInquiryNumber(values.customerInquiryNumber);
+                        if (!customerId && customer) {
+                          customerPicker.include(customer);
+                          setCustomerId(customer.id);
+                        }
+                        if (items) setItemsNeeded(items.map(item => ({
+                          ...item, productId: 'generic', supplyMethod: 'ORDER',
+                          name: buildGenericItemName(item.category, item.equipmentType, item.size),
+                        })));
+                        close();
+                      }}
+                    />}
+                  </AssistantDrawer>
+                )}
                 <button 
                   type="button"
                   onClick={() => setIsProjectModalFullscreen(!isProjectModalFullscreen)} 
@@ -4950,22 +4976,7 @@ export default function ProjectsView({
                                       required
                                     >
                                       <option value="">-- انتخاب تجهیز --</option>
-                                      {(settings?.dropdownItems?.equipmentTypes || [
-                                        'فلومتر کوریولیس',
-                                        'فلومتر التراسونیک',
-                                        'فلومتر الکترومغناطیسی',
-                                        'فلومتر توربینی',
-                                        'ترانسمیتر فشار',
-                                        'ترانسمیتر اختلاف فشار',
-                                        'ترانسمیتر دما',
-                                        'ترانسمیتر سطح (راداری)',
-                                        'ترانسمیتر سطح (التراسونیک)',
-                                        'سوئیچ سطح',
-                                        'گیج فشار',
-                                        'گیج دما',
-                                        'شیر کنترل (کنترل ولو)',
-                                        'شیر اطمینان (سیفتی ولو)'
-                                      ]).map((eq, eqIdx) => (
+                                      {equipmentTypes.map((eq, eqIdx) => (
                                         <option key={eqIdx} value={eq}>{eq}</option>
                                       ))}
                                     </select>

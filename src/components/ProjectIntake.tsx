@@ -1,0 +1,172 @@
+import { useEffect, useRef, useState } from 'react';
+import { Check, Loader2, Paperclip, Send, X } from 'lucide-react';
+import { assistantApi } from '../api/assistant';
+import { ApiError } from '../api/client';
+import type { CustomerRow } from '../api/customers';
+import { useEntitySearch } from '../api/useEntitySearch';
+import type { Customer } from '../types';
+import { buildCustomerOptions } from '../utils/customerLabel';
+import { assistantAttachmentProblem, MAX_ASSISTANT_ATTACHMENTS } from '../utils/assistantAttachments';
+import type { IntakeMessage, ProjectDraft, RequestedEquipment } from '../utils/projectIntake';
+
+type Fields = Pick<ProjectDraft, 'name' | 'description' | 'customerInquiryNumber'>;
+interface Props {
+  current: Fields & { customerId: string; itemCount: number };
+  categories: string[];
+  equipment: string[];
+  onApply: (values: Partial<Fields>, items: RequestedEquipment[] | undefined, customer?: CustomerRow) => void;
+}
+const labels = { name: 'عنوان پروژه', customerInquiryNumber: 'شماره استعلام مشتری', description: 'شرح درخواست' };
+const field = 'min-w-0 w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs';
+const emptyPrompt = 'درخواست پیوست را برای ایجاد پروژه بررسی کن.';
+
+export default function ProjectIntake({ current, categories, equipment, onApply }: Props) {
+  const [messages, setMessages] = useState<IntakeMessage[]>([]);
+  const [question, setQuestion] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
+  const [draft, setDraft] = useState<ProjectDraft | null>(null);
+  const [replace, setReplace] = useState<Record<string, boolean>>({});
+  const [buyer, setBuyer] = useState<CustomerRow>();
+  const [applied, setApplied] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
+  const latest = useRef<HTMLDivElement>(null);
+  const customers = useEntitySearch<CustomerRow>({
+    path: '/api/customers', getLabel: row => row.companyName,
+    enabled: !!draft && !current.customerId && !applied,
+  });
+  useEffect(() => { latest.current?.scrollIntoView({ block: 'start' }); }, [messages]);
+  const addFiles = (selected: File[]) => {
+    const problem = selected.map(assistantAttachmentProblem).find(Boolean);
+    if (problem || files.length + selected.length > MAX_ASSISTANT_ATTACHMENTS) {
+      setError(problem || 'حداکثر ۳ فایل برای بررسی انتخاب کنید.');
+      return;
+    }
+    setFiles([...files, ...selected]);
+    setError('');
+  };
+  const send = async () => {
+    if (pending.current || (!question.trim() && !files.length)) return;
+    pending.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const text = question.trim() || emptyPrompt;
+      const answer = await assistantApi.reviewProject(text, messages, draft, files);
+      if ('error' in answer) { setError(answer.error); return; }
+      setMessages(old => [...old, { question: text, reply: answer.reply }]);
+      setQuestion('');
+      setDraft(answer.draft);
+      setReplace({});
+      setApplied(false);
+      if (draft?.customerName !== answer.draft.customerName) {
+        setBuyer(undefined);
+        customers.setTerm(answer.draft.customerName);
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'ارتباط با دستیار برقرار نشد. دوباره تلاش کنید.');
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  };
+
+  const updateItem = (index: number, patch: Partial<RequestedEquipment>) => {
+    if (draft) setDraft({ ...draft, items: draft.items.map((row, i) => i === index ? { ...row, ...patch } : row) });
+  };
+  const entries = (Object.keys(labels) as (keyof Fields)[]).filter(key => draft?.[key] && draft[key] !== current[key]);
+  const values = Object.fromEntries(entries.filter(key => !current[key] || replace[key]).map(key => [key, draft![key]]));
+  const useRows = !!draft?.items.length && (!current.itemCount || replace.items);
+  const incomplete = useRows && draft.items.some(item => !item.quantity || !item.equipmentType || (categories.length && !item.category));
+  const canApply = !incomplete && (Object.keys(values).length > 0 || useRows || (!!buyer && !current.customerId));
+  const overwrite = (key: string, label: string) => (
+    <label className="flex items-center gap-2 text-amber-800">
+      <input type="checkbox" checked={!!replace[key]} onChange={e => setReplace({ ...replace, [key]: e.target.checked })}/>
+      {label}
+    </label>
+  );
+  return (
+    <div className="flex h-full flex-col text-right text-xs leading-6">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+        <p className="rounded-xl bg-indigo-50 p-3 text-indigo-800">
+          متن مشتری، تصویر یا فایل درخواست را بفرستید. می‌توانید در ادامه ابهام‌ها را برطرف کنید و پیش‌نویس را به فرم ببرید.
+        </p>
+        {messages.map((message, i) => (
+          <div key={i} ref={i === messages.length - 1 ? latest : undefined} className="space-y-2 whitespace-pre-wrap break-words">
+            <p className="ml-6 rounded-xl bg-slate-100 p-3" dir="auto">{message.question}</p>
+            <p className="mr-6 rounded-xl bg-indigo-50 p-3">{message.reply}</p>
+          </div>
+        ))}
+        {applied && <p className="text-emerald-700">اطلاعات به فرم منتقل شد. ثبت نهایی با دکمهٔ «ایجاد پروژه» است.</p>}
+        {draft && !applied && <fieldset disabled={busy} className="min-w-0 space-y-3 rounded-xl border border-indigo-200 p-3">
+          <legend className="px-1 font-bold text-indigo-800">پیش‌نویس پروژه</legend>
+          {entries.map(key => <div key={key}>
+            <b>{labels[key]}</b>
+            <p className="whitespace-pre-wrap break-words" dir="auto">{draft[key]}</p>
+            {current[key] && overwrite(key, 'جایگزین مقدار فعلی فرم شود')}
+          </div>)}
+          <div className="space-y-1">
+            <b>مشتری پیشنهادی</b> {draft.customerName || 'مشخص نشده'}
+            {current.customerId ? <p>مشتری انتخاب‌شده در فرم حفظ می‌شود.</p> : <>
+              <input aria-label="جستجوی مشتری" placeholder="جستجوی مشتری…" className={field} value={customers.term}
+                onChange={e => { customers.setTerm(e.target.value); setBuyer(undefined); }}/>
+              <select aria-label="تأیید مشتری" className={field} value={buyer?.id ?? ''} disabled={customers.loading}
+                onChange={e => setBuyer(customers.matches.find(c => c.id === e.target.value))}>
+                <option value="">{customers.loading ? 'در حال جستجو…' : 'انتخاب مشتری در فرم پروژه'}</option>
+                {buildCustomerOptions(customers.matches as unknown as Customer[]).map(c =>
+                  <option key={c.value} value={c.value}>{c.label}</option>)}
+              </select>
+              {customers.error && <p className="text-amber-700">{customers.error}</p>}
+            </>}
+          </div>
+          {draft.items.length > 0 && <div className="space-y-2">
+            <b>اقلام درخواستی ({draft.items.length})</b>
+            {current.itemCount > 0 && overwrite('items', `جایگزین هر ${current.itemCount} ردیف فعلی فرم شود`)}
+            {draft.items.map((item, i) => <div key={i} className="space-y-1 rounded-lg bg-slate-50 p-2">
+              <p className="break-words">ردیف {i+1} · تگ <bdi>{item.tagNumber || '—'}</bdi> · سایز <bdi>{item.size || '—'}</bdi></p>
+              <div className="grid grid-cols-[1fr_1.4fr_4rem] gap-1">
+                <select className={field} aria-label="دسته کالا" value={item.category} onChange={e => updateItem(i, { category: e.target.value })}>
+                  <option value="">دسته</option>{categories.map(c => <option key={c}>{c}</option>)}
+                </select>
+                <select className={field} aria-label="نوع تجهیز" value={item.equipmentType} onChange={e => updateItem(i, { equipmentType: e.target.value })}>
+                  <option value="">نوع تجهیز</option>{equipment.map(c => <option key={c}>{c}</option>)}
+                </select>
+                <input type="number" min="1" aria-label="تعداد" placeholder="تعداد" className={field} value={item.quantity ?? ''}
+                  onChange={e => { const n = Number(e.target.value); updateItem(i, { quantity: Number.isSafeInteger(n) && n > 0 && n < 1e15 ? n : null }); }}/>
+              </div>
+            </div>)}
+            {incomplete && <p className="text-amber-800">دسته، نوع تجهیز و تعداد را تکمیل کنید یا در گفتگو توضیح دهید.</p>}
+          </div>}
+          <button type="button" disabled={!canApply} className="flex w-full items-center justify-center gap-1 rounded-xl bg-emerald-600 p-2 font-bold text-white disabled:opacity-40"
+            onClick={() => { setApplied(true); onApply(values, useRows ? draft.items : undefined, current.customerId ? undefined : buyer); }}>
+            <Check size={15}/> انتقال به فرم پروژه
+          </button>
+          <p className="text-slate-500">پس از بازبینی فرم، با «ایجاد پروژه» ثبت کنید.</p>
+        </fieldset>}
+      </div>
+      <div className="max-h-[45dvh] shrink-0 space-y-2 overflow-y-auto border-t border-slate-200 p-3">
+        {files.map((f, i) => <button key={i} disabled={busy} type="button" className="ml-2 inline-flex max-w-full items-center gap-1 rounded-lg bg-slate-100 px-2"
+          onClick={() => setFiles(old => old.filter((_, n) => n !== i))} title="حذف پیوست"><span className="truncate">{f.name}</span><X size={13}/></button>)}
+        {files.length > 0 && <p className="text-[11px] text-slate-500">فایل‌های انتخابی با هر پیام برای مدل ارسال می‌شوند و به پروژه پیوست نمی‌شوند.</p>}
+        {error && <p role="alert" className="whitespace-pre-wrap text-rose-700">{error}</p>}
+        <div className="flex items-end gap-2">
+          <label className="cursor-pointer rounded-xl border border-slate-200 p-2.5 text-slate-600" title="پیوست فایل">
+            <Paperclip size={16}/>
+            <input type="file" multiple className="sr-only" aria-label="پیوست درخواست" disabled={busy}
+              accept=".pdf,.xlsx,.xls,.xlsm,.csv,.txt,.md,.json,.xml,.html,.htm,.png,.jpg,.jpeg,.webp,.gif"
+              onChange={e => { addFiles(Array.from(e.target.files ?? [])); e.target.value = ''; }}/>
+          </label>
+          <textarea className={field} rows={2} maxLength={8000} aria-label="درخواست مشتری" disabled={busy}
+            placeholder="متن درخواست یا توضیحات تکمیلی…" value={question} onChange={e => setQuestion(e.target.value)}
+            onPaste={e => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(Array.from(e.clipboardData.files)); } }}
+            onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}/>
+          <button type="button" onClick={() => void send()} disabled={busy || (!question.trim() && !files.length)}
+            className="flex shrink-0 items-center gap-1 rounded-xl bg-indigo-600 px-3 py-2 text-white disabled:opacity-40">
+            {busy ? <Loader2 size={15} className="animate-spin"/> : <Send size={15}/>} {busy ? 'بررسی…' : 'ارسال'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

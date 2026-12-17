@@ -119,8 +119,8 @@ export const APP_MODULES = [
   },
   {
     id: "assistant",
-    name: "فضای کار هوشمند",
-    description: "گفتگو با هوش مصنوعی، تحلیل اطلاعات و انجام اقدامات مجاز سازمانی",
+    name: "دستیار هوشمند",
+    description: "گزارش‌گیری از داده‌های مجاز و بررسی درخواست مشتری در فرم پروژه",
   },
   {
     id: "users",
@@ -149,4 +149,5 @@ export type AppModuleId = typeof APP_MODULES[number]["id"];
  * does not recognise to the end and the settings tab appends it — so this is
  * about where a new module *starts*, not about whether it appears at all.
  */
-export const DEFAULT_MODULE_ORDER: string[] = APP_MODULES.map((m) => m.id);
+export const SIDEBAR_APP_MODULES = APP_MODULES.filter(m => m.id !== "assistant");
+export const DEFAULT_MODULE_ORDER: string[] = SIDEBAR_APP_MODULES.map((m) => m.id);

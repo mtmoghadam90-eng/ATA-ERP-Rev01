@@ -11,6 +11,7 @@ import { ShieldAlert, Bell, Inbox, Menu, Calendar, CheckCircle2, Clock, User, Su
 import type { ActivityJump } from './utils/notificationJump';
 import TaskCalendarModal from './components/TaskCalendarModal';
 import HeaderPriceCalculator from './components/HeaderPriceCalculator';
+import AssistantDrawer from './components/AssistantDrawer';
 import WhatsNew from './components/WhatsNew';
 import { getTodayShamsi, toShamsiStr } from './dateUtils';
 import { describeReminder } from './utils/reminderRepeat';
@@ -33,7 +34,7 @@ import { addressForView, readUrlRequest } from './utils/appLinks';
 // one bundle carried the whole ERP (4 MB) on every sign-in, for a person who
 // usually opens two screens. The dashboard, the sidebar and the login screen
 // stay in the entry chunk because every session draws them.
-const AssistantWorkspaceView = lazyView(() => import('./components/AssistantPanel'));
+const ReportAssistant = lazyView(() => import('./components/AssistantPanel'));
 const MessagingView = lazyView(() => import('./components/MessagingView'));
 const AdEffectivenessView = lazyView(() => import('./components/AdEffectivenessView'));
 const ReferrerCommissionsView = lazyView(() => import('./components/ReferrerCommissionsView'));
@@ -509,7 +510,7 @@ export default function App() {
           />
         );
       case 'assistant':
-        return <AssistantWorkspaceView key={store.currentUser?.id} workspace canOpenProjects={screenPermitted(store.currentUser, 'projects')} />;
+        return <ReportAssistant key={store.currentUser?.id} canOpenProjects={screenPermitted(store.currentUser, 'projects')} />;
       case 'customers':
         return (
           // Reads its own data from the API: the eight collections this used to
@@ -740,7 +741,16 @@ export default function App() {
               </button>
               <div className="font-bold text-slate-800 text-sm md:text-base hidden sm:block">سیستم مدیریت منابع سازمانی</div>
             </div>
-            <div className="flex items-center gap-2 sm:gap-5 mr-auto">
+            <div className="flex items-center gap-1 sm:gap-4 mr-auto">
+               {screenPermitted(store.currentUser, 'assistant') && (
+                 <AssistantDrawer title="دستیار هوشمند" key={store.currentUser.id}>
+                   {() => <ViewErrorBoundary>
+                     <Suspense fallback={<p className="p-4 text-sm">در حال بارگذاری گزارش‌ها…</p>}>
+                       <ReportAssistant canOpenProjects={screenPermitted(store.currentUser, 'projects')} />
+                     </Suspense>
+                   </ViewErrorBoundary>}
+                 </AssistantDrawer>
+               )}
                <button 
                  onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
                  className="text-slate-500 hover:text-amber-500 transition p-1"

@@ -77,6 +77,11 @@ model.post("/v1/chat/completions",(req,res)=>{
   calls++;
   lastModelBody = req.body;
   if (modelStatus !== 200) { res.status(modelStatus).json({error:{message:"CI model refusal"}}); return; }
+  if (req.body.tools?.[0]?.function?.name === "draft_project_request") {
+    const draft = { reply:"تأیید کنید", name:"گیج", customerName:"فولاد", customerInquiryNumber:"R-2",
+      description:"شرح", customerId:"untrusted", items:[{category:"invalid", equipmentType:"گیج فشار", quantity:2, size:"DN50", tagNumber:"PT-8",productId:"untrusted"}] };
+    return res.json({ choices:[{message:{tool_calls:[{id:"draft",type:"function",function:{name:"draft_project_request",arguments:JSON.stringify(draft)}}]}}], usage:{prompt_tokens:100,completion_tokens:20} });
+  }
   if (req.body.tools?.some((tool: {function: {name: string}}) => tool.function.name === "select_workspace_source")) {
     const source = mockSource(req.body.messages.at(-1).content);
     return res.json({choices:[{message:{tool_calls:[{id:"route",type:"function",function:{name:"select_workspace_source",arguments:JSON.stringify(source)}}]}}],usage:{prompt_tokens:100,completion_tokens:20}});
@@ -191,6 +196,42 @@ try{
   await db.assistantCredentials.upsert({where:{id:"default"},create:{id:"default",apiKey:"ci-fake-provider-key"},update:{apiKey:"ci-fake-provider-key"}});
   assert.equal((await request(denied.id,"/conversations")).status,403);
   const status=await request(u.id,"/status");assert.equal(status.data.actionsAllowed,false);
+  const noProjects = await db.user.create({ data: {
+    username:"ai-no-projects-"+randomUUID(),fullName:"CI fixture",passwordHash:hash,
+    permissions:JSON.stringify({assistant:true,projects:false}),
+  } });
+  const intake = () => {
+    const data = new FormData();
+    data.append("context", JSON.stringify({question:"تجهیزات", recent:[], previous:null}));
+    data.append("attachments", new Blob(["intake-marker-128"]), "inquiry.txt");
+    return data;
+  };
+  const callsBeforeIntake = calls;
+  assert.equal((await request(denied.id,"/project-intake","POST",intake())).status,403);
+  assert.equal((await request(noProjects.id,"/project-intake","POST",intake())).status,403);
+  assert.equal(calls, callsBeforeIntake);
+  const projectCount = await db.project.count();
+  const review = await request(u.id, "/project-intake", "POST", intake());
+  assert.equal(review.data.ok,true);
+  assert.equal(review.data.draft.items[0].category,"");
+  assert.equal(review.data.draft.items[0].quantity,2);
+  assert.ok(!JSON.stringify(review.data).includes("untrusted"));
+  assert.ok(JSON.stringify(lastModelBody).includes("intake-marker-128"));
+  assert.equal(await db.project.count(),projectCount);
+  assert.equal(await db.assistantConversation.count({where:{userId:u.id}}),0);
+  assert.equal(await db.assistantUsage.count({where:{userId:u.id,feature:"project-intake"}}),1);
+  const writer = await db.user.create({data:{ username:"ai-writer-"+randomUUID(), fullName:"CI fixture",passwordHash:hash,
+    permissions:JSON.stringify({assistant:true,assistantActions:true,projects:true,tasks:true}) }});
+  const reportChat = (await request(writer.id,"/conversations","POST",{})).data.conversation.id;
+  const reportPath = `/conversations/${reportChat}/reports`;
+  assert.equal((await request(u.id,reportPath,"POST",{question:"اطلاعات"})).status,404);
+  assert.equal((await request(writer.id,reportPath,"POST",intake())).status,400);
+  const restricted = await request(writer.id,reportPath,"POST",{question:"general-history-marker"});
+  assert.match(restricted.data.reply,/مخصوص گزارش/);
+  const report = await request(writer.id,reportPath,"POST",{question:"وظایف",reportsOnly:false});
+  assert.equal(report.data.ok,true);
+  assert.ok((lastModelBody as any).tools.length > 0 && !JSON.stringify((lastModelBody as any).tools).includes("propose_"));
+  assert.ok(!report.data.proposals?.length);
   const created=await request(u.id,"/conversations","POST",{});assert.equal(created.status,200);
   const id=created.data.conversation.id;
   assert.equal((await request(v.id,`/conversations/${id}`)).status,404);
@@ -448,12 +489,12 @@ try{
   ] });
   const costChat = (await request(costUser.id, "/conversations", "POST", {})).data.conversation.id;
   const customsQuestion = "هزینه ترخیص کالا چند درصد از ارزش کالا رو شامل میشه";
-  const customs = await request(costUser.id, `/conversations/${costChat}/messages`, "POST", { question: customsQuestion });
+  const customs = await request(costUser.id, `/conversations/${costChat}/reports`, "POST", { question: customsQuestion });
   assert.match(customs.data.reply, /هزینهٔ ترخیص گمرک/);
   assert.match(customs.data.reply, /۷٫۵٪.*۶٫۲۵٪/);
   assert.deepEqual(customs.data.steps.map(({tool}: {tool: string}) => tool), ["clarify_erp_question", "purchase_cost_analysis"]);
   assert.deepEqual(JSON.parse(customs.data.steps.at(-1).arguments), { component: "customs", basis: "goods" });
-  const breakdown = await request(costUser.id, `/conversations/${costChat}/messages`, "POST", { question: "ترکیب هزینه‌های جانبی از بهای تمام‌شده هر تأمین‌کننده" });
+  const breakdown = await request(costUser.id, `/conversations/${costChat}/reports`, "POST", { question: "ترکیب هزینه‌های جانبی از بهای تمام‌شده هر تأمین‌کننده" });
   assert.match(breakdown.data.reply, /هزینهٔ حمل و باربری/);
   assert.match(breakdown.data.reply, /تأمین‌کننده الف/);
   assert.match(breakdown.data.reply, /تأمین‌کننده ب/);
