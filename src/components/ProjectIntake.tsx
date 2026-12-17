@@ -7,6 +7,8 @@ import { useEntitySearch } from '../api/useEntitySearch';
 import type { Customer } from '../types';
 import { buildCustomerOptions } from '../utils/customerLabel';
 import { assistantAttachmentProblem, MAX_ASSISTANT_ATTACHMENTS } from '../utils/assistantAttachments';
+import type { AssistantDocumentMemory } from '../utils/assistantDocumentMemory';
+import AssistantMarkdown from './AssistantMarkdown';
 import type { IntakeMessage, ProjectDraft, RequestedEquipment } from '../utils/projectIntake';
 
 type Fields = Pick<ProjectDraft, 'name' | 'description' | 'customerInquiryNumber'>;
@@ -24,6 +26,7 @@ export default function ProjectIntake({ current, categories, equipment, onApply 
   const [messages, setMessages] = useState<IntakeMessage[]>([]);
   const [question, setQuestion] = useState('');
   const [files, setFiles] = useState<File[]>([]);
+  const [documentMemory, setDocumentMemory] = useState<AssistantDocumentMemory>();
   const [draft, setDraft] = useState<ProjectDraft | null>(null);
   const [replace, setReplace] = useState<Record<string, boolean>>({});
   const [buyer, setBuyer] = useState<CustomerRow>();
@@ -53,8 +56,17 @@ export default function ProjectIntake({ current, categories, equipment, onApply 
     setError('');
     try {
       const text = question.trim() || emptyPrompt;
-      const answer = await assistantApi.reviewProject(text, messages, draft, files);
-      if ('error' in answer) { setError(answer.error); return; }
+      const answer = await assistantApi.reviewProject(text, messages, draft, files, documentMemory?.id);
+      if (answer.documentMemory) {
+        setDocumentMemory(answer.documentMemory);
+        setFiles([]);
+      }
+      if ('error' in answer) {
+        setError(answer.error);
+        if (answer.documentMemory && !question.trim()) setQuestion(text);
+        return;
+      }
+      setFiles([]);
       setMessages(old => [...old, { question: text, reply: answer.reply }]);
       setQuestion('');
       setDraft(answer.draft);
@@ -70,6 +82,18 @@ export default function ProjectIntake({ current, categories, equipment, onApply 
       pending.current = false;
       setBusy(false);
     }
+  };
+
+  const newConversation = () => {
+    setMessages([]);
+    setQuestion('');
+    setFiles([]);
+    setDocumentMemory(undefined);
+    setDraft(null);
+    setBuyer(undefined);
+    setReplace({});
+    setApplied(false);
+    setError('');
   };
 
   const updateItem = (index: number, patch: Partial<RequestedEquipment>) => {
@@ -89,13 +113,18 @@ export default function ProjectIntake({ current, categories, equipment, onApply 
   return (
     <div className="flex h-full flex-col text-right text-xs leading-6">
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-        <p className="rounded-xl bg-indigo-50 p-3 text-indigo-800">
-          متن مشتری، تصویر یا فایل درخواست را بفرستید. می‌توانید در ادامه ابهام‌ها را برطرف کنید و پیش‌نویس را به فرم ببرید.
-        </p>
+        {!messages.length && !documentMemory && <p className="rounded-xl bg-indigo-50 p-3 text-indigo-800">
+          متن، تصویر یا فایل درخواست مشتری را بفرستید و سؤال‌های بعدی را در همین گفتگو بپرسید.
+        </p>}
+        {(messages.length > 0 || documentMemory || error) && (
+          <button type="button" disabled={busy} onClick={newConversation} className="rounded-lg border border-slate-200 px-2 text-indigo-700 disabled:opacity-50">
+            گفتگوی جدید
+          </button>
+        )}
         {messages.map((message, i) => (
           <div key={i} ref={i === messages.length - 1 ? latest : undefined} className="space-y-2 whitespace-pre-wrap break-words">
             <p className="ml-6 rounded-xl bg-slate-100 p-3" dir="auto">{message.question}</p>
-            <p className="mr-6 rounded-xl bg-indigo-50 p-3">{message.reply}</p>
+            <div className="mr-6 rounded-xl bg-indigo-50 p-3"><AssistantMarkdown text={message.reply}/></div>
           </div>
         ))}
         {applied && <p className="text-emerald-700">اطلاعات به فرم منتقل شد. ثبت نهایی با دکمهٔ «ایجاد پروژه» است.</p>}
@@ -148,7 +177,7 @@ export default function ProjectIntake({ current, categories, equipment, onApply 
       <div className="max-h-[45dvh] shrink-0 space-y-2 overflow-y-auto border-t border-slate-200 p-3">
         {files.map((f, i) => <button key={i} disabled={busy} type="button" className="ml-2 inline-flex max-w-full items-center gap-1 rounded-lg bg-slate-100 px-2"
           onClick={() => { setFiles(old => old.filter((_, n) => n !== i)); setError(''); }} title="حذف پیوست"><span className="truncate">{f.name}</span><X size={13}/></button>)}
-        {files.length > 0 && <p className="text-[11px] text-slate-500">فایل‌های انتخابی با هر پیام برای مدل ارسال می‌شوند و به پروژه پیوست نمی‌شوند.</p>}
+        {documentMemory && <p className="break-words text-[11px] text-indigo-700">فایل‌های همین گفتگو <bdi>{documentMemory.files.join('، ')}</bdi></p>}
         {error && <p role="alert" className="whitespace-pre-wrap text-rose-700">{error}</p>}
         <div className="flex items-end gap-2">
           <label className="cursor-pointer rounded-xl border border-slate-200 p-2.5 text-slate-600" title="پیوست فایل">

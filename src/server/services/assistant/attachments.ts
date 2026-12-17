@@ -255,7 +255,7 @@ function extractedParts(question: string, files: readonly ReadableAttachment[]):
   for (const file of files) {
     if (file.text) parts.push({
       type: "text",
-      text: JSON.stringify({ filename: file.name, extractedText: file.text }),
+      text: JSON.stringify({ filename: file.name, extractedText: file.text, ...(file.problem ? { unreadableSections: file.problem } : {}) }),
     });
     if (file.imageDataUrl) {
       parts.push({ type: "text", text: `تصویر پیوست ${file.name}` });

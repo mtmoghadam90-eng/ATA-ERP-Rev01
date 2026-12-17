@@ -1734,6 +1734,7 @@ export default function ProformasView({
   };
 
   const [showAdvisor, setShowAdvisor] = useState(false);
+  useEffect(() => { if (!showCreateModal) setShowAdvisor(false); }, [showCreateModal]);
 
   /**
    * One suggestion from the adviser, as a line on this proforma.
@@ -6796,12 +6797,14 @@ export default function ProformasView({
           );
         })()}
 
-      <ProductAdvisorModal
-        open={showAdvisor}
-        onClose={() => setShowAdvisor(false)}
-        onAdd={handleAddSuggestion}
-        currency={currency}
-      />
+      {showCreateModal && (
+        <ProductAdvisorModal
+          open={showAdvisor}
+          onClose={() => setShowAdvisor(false)}
+          onAdd={handleAddSuggestion}
+          currency={currency}
+        />
+      )}
 
       {/* Quick Customer Add Modal */}
       {showQuickCustomerModal && (

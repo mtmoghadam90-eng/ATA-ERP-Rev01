@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 import { ApiError } from '../api/client';
 import { AdvisorAnswer, SuggestedItem, assistantApi } from '../api/assistant';
+import type { AssistantDocumentMemory } from '../utils/assistantDocumentMemory';
 import AssistantMarkdown from './AssistantMarkdown';
 import { assistantAttachmentProblem, MAX_ADVISOR_ATTACHMENTS, MAX_ASSISTANT_ATTACHMENT_BATCH_BYTES } from '../utils/assistantAttachments';
 import { formatMoney } from '../numUtils';
@@ -51,8 +52,10 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState('');
   const [files, setFiles] = useState<File[]>([]);
+  const [documentMemory, setDocumentMemory] = useState<AssistantDocumentMemory>();
   const [busy, setBusy] = useState(false);
   const [added, setAdded] = useState<Set<string>>(new Set());
+  const pending = useRef(false);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -76,7 +79,8 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
 
   const send = useCallback(async (text: string) => {
     const question = text.trim();
-    if ((!question && files.length === 0) || busy) return;
+    if ((!question && files.length === 0) || pending.current || busy) return;
+    pending.current = true;
 
     const asked = question || 'درخواست مشتری در فایل‌های پیوست است.';
     const history: Turn[] = [...turns, { role: 'user', content: asked }];
@@ -87,10 +91,11 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
 
     try {
       const answer: AdvisorAnswer = await assistantApi.advise(
-        history.map((t) => ({ role: t.role, content: t.content })),
-        sending,
+        history.filter(t => !t.failed).map((t) => ({ role: t.role, content: t.content })),
+        sending, documentMemory?.id,
       );
-      if (answer.ok) setFiles([]);
+      if (answer.documentMemory) setDocumentMemory(answer.documentMemory);
+      if (answer.ok || answer.documentMemory) setFiles([]);
       setTurns((prev) => [...prev, answer.ok
         ? {
             role: 'assistant',
@@ -111,9 +116,18 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
         failed: true,
       }]);
     } finally {
+      pending.current = false;
       setBusy(false);
     }
-  }, [busy, files, turns]);
+  }, [busy, files, turns, documentMemory]);
+
+  const newConversation = () => {
+    setTurns([]);
+    setDraft('');
+    setFiles([]);
+    setDocumentMemory(undefined);
+    setAdded(new Set());
+  };
 
   if (!open) return null;
 
@@ -133,9 +147,12 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
               </p>
             </div>
           </div>
-          <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-600">
-            <X size={18} />
-          </button>
+          <div className="flex items-center gap-2">
+            {turns.length > 0 && <button type="button" disabled={busy} onClick={newConversation} className="rounded-lg border border-slate-200 px-2 py-1 text-xs text-indigo-700 disabled:opacity-50">گفتگوی جدید</button>}
+            <button type="button" onClick={onClose} aria-label="بستن" className="text-slate-400 hover:text-slate-600">
+              <X size={18} />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
@@ -290,6 +307,7 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
         </div>
 
         <div className="border-t border-slate-150 p-3 space-y-2">
+          {documentMemory && <p className="break-words text-[11px] text-indigo-700">فایل‌های همین گفتگو <bdi>{documentMemory.files.join('، ')}</bdi></p>}
           {files.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {files.map((file, index) => (

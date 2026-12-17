@@ -78,6 +78,8 @@ const intakeDraft = {
   items: [{ category: "invalid", equipmentType: "گیج فشار", quantity: 2, size: "DN50", tagNumber: "PT-8", productId: "untrusted" }],
 };
 let lastResponsesBody: any;
+let lastCaptureBody: any;
+let failDraft = false;
 model.post("/v1/responses",(req,res)=>{
   lastResponsesBody = req.body;
   calls++;
@@ -91,9 +93,20 @@ model.post("/v1/responses",(req,res)=>{
   if (fileParts.some((part: { filename?: string }) => part.filename === "unsupported.csv")) {
     return res.status(400).json({ error: { message: "unsupported input_file format" } });
   }
-  if (req.body.tools?.[0]?.name === "draft_project_request") {
-    // Simulate a model that responds to text, but stalls on a file that needs OCR.
+  if (req.body.tools?.[0]?.name === "capture_document_contents") {
+    lastCaptureBody = req.body;
     if (fileParts.some((part: { filename?: string }) => part.filename === "scan-timeout.pdf" || part.filename === "readable-timeout.pdf")) return;
+    const files = JSON.parse(fileParts[0].text) as { index: number; name: string }[];
+    return output([tool("capture_document_contents", { files: files.map(({ index, name }) => {
+      const part = fileParts.find((p: { filename?: string }) => p.filename === name);
+      const text = part
+        ? (name.endsWith(".pdf") ? "Pressure Barg: 2 / 4 / 8 | Tag: FIT-202" : Buffer.from(part.file_data.split(",")[1], "base64").toString())
+        : JSON.parse(fileParts[index].text).extractedText;
+      return { index, text, problem: "" };
+    }) })]);
+  }
+  if (req.body.tools?.[0]?.name === "draft_project_request") {
+    if (failDraft) return res.status(503).json({ error: { message: "CI draft refusal" } });
     return output([tool("draft_project_request", intakeDraft)]);
   }
   if (req.body.tools?.some((item: { name: string }) => item.name === "read_workspace_sample_code")) {
@@ -219,11 +232,28 @@ try{
   assert.equal(review.data.draft.items[0].category,"");
   assert.equal(review.data.draft.items[0].quantity,2);
   assert.ok(!JSON.stringify(review.data).includes("untrusted"));
-  const intakeFile = lastResponsesBody.input.at(-1).content.find((part: { filename?: string }) => part.filename === "inquiry.txt");
+  const intakeFile = lastCaptureBody.input.at(-1).content.find((part: { filename?: string }) => part.filename === "inquiry.txt");
   assert.equal(intakeFile.file_data, "data:text/plain;base64," + Buffer.from("intake-marker-128").toString("base64"));
   assert.equal(await db.project.count(),projectCount);
   assert.equal(await db.assistantConversation.count({where:{userId:u.id}}),0);
-  assert.equal(await db.assistantUsage.count({where:{userId:u.id,feature:"project-intake"}}),1);
+  assert.equal(await db.assistantUsage.count({where:{userId:u.id,feature:"project-intake"}}),2);
+  assert.deepEqual(review.data.documentMemory.files, ["inquiry.txt"]);
+  assert.ok(!JSON.stringify(review.data).includes("intake-marker-128"), "the physical model transcript stays on the server");
+  const intakeFollowUp = {
+    context: JSON.stringify({ question: "بعدی", recent: [], previous: null, documentId: review.data.documentMemory.id }),
+  };
+  const beforeFollowUp = calls;
+  assert.equal((await request(v.id, "/project-intake", "POST", intakeFollowUp)).data.ok,false);
+  assert.equal(calls, beforeFollowUp, "a different user cannot use the saved document ID");
+  assert.equal((await request(u.id, "/project-intake", "POST", intakeFollowUp)).data.ok,true);
+  assert.equal(calls, beforeFollowUp + 1, "follow-up does not reprocess the original file");
+  assert.match(JSON.stringify(lastResponsesBody.input), /intake-marker-128/);
+  assert.ok(!JSON.stringify(lastResponsesBody.input).includes("base64,"));
+  failDraft = true;
+  const draftFailed = await request(u.id, "/project-intake", "POST", intake());
+  failDraft = false;
+  assert.equal(draftFailed.data.ok, false);
+  assert.ok(draftFailed.data.documentMemory?.id, "the document can be reused even if downstream analysis failed");
   const writer = await db.user.create({data:{ username:"ai-writer-"+randomUUID(), fullName:"CI fixture",passwordHash:hash,
     permissions:JSON.stringify({assistant:true,assistantActions:true,projects:true,tasks:true}) }});
   const reportChat = (await request(writer.id,"/conversations","POST",{})).data.conversation.id;
@@ -344,8 +374,8 @@ try{
   const lines = ["Tag: FIT-202", "Pressure Barg: 2 / 4 / 8", "Temperature C: 5 / 25 / 50"];
   const doc = await reviewPdf("datasheet.pdf", lines);
   assert.equal(doc.data.ok, true);
-  assert.deepEqual(lastResponsesBody.input.at(-1).content.map((part: { type: string }) => part.type), ["input_text", "input_file"]);
-  assert.equal(lastResponsesBody.input.at(-1).content[1].file_data, "data:application/pdf;base64," + samplePdf(lines).toString("base64"));
+  assert.deepEqual(lastCaptureBody.input.at(-1).content.map((part: { type: string }) => part.type), ["input_text", "input_file"]);
+  assert.equal(lastCaptureBody.input.at(-1).content[1].file_data, "data:application/pdf;base64," + samplePdf(lines).toString("base64"));
 
   const sheet = new FormData();
   sheet.append("context", JSON.stringify({ question: "تجهیزات", recent: [], previous: null }));
@@ -353,20 +383,28 @@ try{
   const callsBeforeFallback = calls;
   assert.equal((await request(u.id, "/project-intake", "POST", sheet)).data.ok, true);
   // Configured temperature is rejected once in each request by the CI model.
-  assert.equal(calls, callsBeforeFallback + 4);
+  assert.equal(calls, callsBeforeFallback + 6);
   assert.match(JSON.stringify(lastResponsesBody.input), /tag,quantity/);
   assert.ok(!JSON.stringify(lastResponsesBody.input).includes("base64,"));
 
   const advice = new FormData();
   advice.append("messages", JSON.stringify([{ role: "user", content: "دیتاشیت کالا" }]));
   advice.append("attachments", new Blob([new Uint8Array(samplePdf(lines))]), "quote.pdf");
-  assert.equal((await request(u.id, "/product-advisor", "POST", advice)).data.ok, true);
-  assert.ok(lastResponsesBody.input.some((entry: {content: unknown}) => Array.isArray(entry.content) &&
+  const suggestion = await request(u.id, "/product-advisor", "POST", advice);
+  assert.equal(suggestion.data.ok, true);
+  assert.ok(lastCaptureBody.input.some((entry: {content: unknown}) => Array.isArray(entry.content) &&
     entry.content.some(part => part.filename === "quote.pdf" &&
       part.file_data === "data:application/pdf;base64," + samplePdf(lines).toString("base64"))));
+  const quoteFollowUp = { messages: [{ role: "user", content: "فشار چقدر است؟" }], documentId: suggestion.data.documentMemory.id };
+  assert.equal((await request(u.id, "/product-advisor", "POST", quoteFollowUp)).data.ok, true);
+  assert.match(JSON.stringify(lastResponsesBody.input), /Pressure Barg/);
+  assert.ok(!JSON.stringify(lastResponsesBody.input).includes("base64,"));
+  const beforeWrongAgent = calls;
+  assert.equal((await request(u.id, "/product-advisor", "POST", { ...quoteFollowUp, documentId: doc.data.documentMemory.id })).data.ok, false);
+  assert.equal(calls, beforeWrongAgent, "memory cannot cross agent boundaries");
   const scan = await reviewPdf("scan.pdf", []);
   assert.equal(scan.data.ok, true);
-  assert.ok(lastResponsesBody.input.at(-1).content.some((part: { type: string; filename?: string }) =>
+  assert.ok(lastCaptureBody.input.at(-1).content.some((part: { type: string; filename?: string }) =>
     part.type === "input_file" && part.filename === "scan.pdf"), "a PDF without extractable text still has the native path");
 
   await db.appSetting.update({ where: { id: "singleton" }, data: {
@@ -382,7 +420,7 @@ try{
   const callsBeforeTextRetry = calls;
   const recovered = await reviewPdf("readable-timeout.pdf", lines);
   assert.equal(recovered.data.ok, true);
-  assert.equal(calls, callsBeforeTextRetry + 2, "one text retry recovers an otherwise stalled file");
+  assert.equal(calls, callsBeforeTextRetry + 3, "one text retry recovers an otherwise stalled file before drafting");
   assert.match(JSON.stringify(lastResponsesBody.input), /Pressure Barg/);
   assert.ok(!JSON.stringify(lastResponsesBody.input).includes("base64,"));
 
