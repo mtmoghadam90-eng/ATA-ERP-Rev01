@@ -71,16 +71,13 @@ export async function reviewProjectRequest(user: AuthUser, context: unknown, fil
   const apiKey = config.enabled ? await loadApiKey() : null;
   const unavailable = assistantUnavailableReason(config, !!apiKey);
   if (unavailable) return { ok: false, error: unavailable };
-  const parts = await prepareDocumentParts(input, files, config.workspaceApiMode === "responses" ? "prefer-text" : "text");
-  if ("error" in parts) return { ok: false, error: parts.error };
-  const failed = parts.attachmentStatus.filter(f => !f.read);
-  if (failed.length) return { ok: false, error: failed.map(f => f.name + " — " + (f.problem || "فایل خالی است.")).join("\n") };
+  const parts = prepareDocumentParts(input, files);
 
   const options = (await loadSettings())?.dropdownItems;
   const categories = options?.categories ?? [];
   const equipment = options?.equipmentTypes ?? defaultEquipmentTypes;
   const response = await chat({
-    apiMode: config.workspaceApiMode, usageContext: { actor: user, feature: "project-intake" },
+    usageContext: { actor: user, feature: "project-intake" },
     baseUrl: config.baseUrl, apiKey: apiKey!, model: config.model,
     temperature: config.temperature, maxTokens: config.maxTokens, timeoutSeconds: config.timeoutSeconds,
     tools: [draftTool], requireTool: true,
@@ -91,14 +88,14 @@ export async function reviewProjectRequest(user: AuthUser, context: unknown, fil
         "بر اساس previous و recent و سؤال آخر، پیش‌نویس کامل را به‌روز کن. اقلام پیشین را حفظ کن مگر اینکه کارشناس اصلاح یا حذف کند. ردیف‌ها را تکرار نکن.",
         "reply فارسی و کوتاه باشد. ابهام‌های مهم مثل مشتری، تعداد، واحد، مدل و مشخصات متناقض را بپرس. در صورت وجود فایل به صفحه یا سطر مربوط اشاره کن.",
         "name عنوان کوتاه پروژه، customerName نام خریدار، customerInquiryNumber شماره استعلام خود مشتری است. اطلاعات نامعلوم را خالی و تعداد نامعلوم را null بگذار. عدد نساز.",
-        "برای مشخصات فنی هر مقدار را با عنوان سطر، واحد و سرستون همان جدول تطبیق بده. اگر چیدمان مبهم است، مشخصه را نامشخص بگذار و از کارشناس بپرس. اگر صفحه‌ای متن قابل استخراج ندارد، برای بررسی آن تصویر صفحه را بخواه.",
+        "برای مشخصات فنی هر مقدار را با عنوان سطر، واحد و سرستون همان جدول تطبیق بده. اگر چیدمان مبهم است، مشخصه را نامشخص بگذار و از کارشناس بپرس. اگر صفحه‌ای در فایل خوانا نیست، تصویر واضح آن صفحه را بخواه.",
         "description شرح منظم و کامل شامل هر قلم، مشخصات، برند، واحد، شرایط فرایندی، زمان تحویل و موارد باز است. تگ‌ها و واحدها را عیناً حفظ کن.",
         "برای هر قلم یک ردیف بساز. category و equipmentType فقط از دو فهرست زیر باشند. اگر گزینهٔ منطبق وجود ندارد خالی بگذار و نام اصلی را در شرح حفظ کن.",
         JSON.stringify({ categories, equipment }),
       ].join("\n") },
       { role: "user", content: parts.documentParts },
     ],
-  });
+  }, parts.recover);
   if (response.timedOut && files.length) {
     const sentPdf = parts.documentParts.some(part => part.type === "input_file");
     const nextStep = sentPdf

@@ -151,14 +151,6 @@ export default function AssistantSettingsPanel({ settings, updateSettings }: Pro
           </span>
         </label>
 
-        <div>
-          <label className={label}>موتور ارتباط دستیار هوشمند</label>
-          <select className={field} value={assistant.workspaceApiMode ?? 'chat-completions'} onChange={e=>patch({workspaceApiMode:e.target.value==='responses'?'responses':'chat-completions'})}>
-            <option value="chat-completions">Chat Completions (سازگار با نسخه فعلی)</option>
-            <option value="responses">Responses API (آزمایشی)</option>
-          </select>
-          <p className="text-[11px] text-slate-500 mt-1">گزارش‌ها و بررسی درخواست پروژه از همین موتور و سقف مصرف کاربر استفاده می‌کنند. پس از ذخیره تنظیمات، اتصال را آزمایش کنید. مدل باید از Responses و برای PDF مستقیم از ورودی فایل پشتیبانی کند.</p>
-        </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
           <div>
             <label className={label}>آدرس پایه سرویس (Base URL)</label>
@@ -187,7 +179,7 @@ export default function AssistantSettingsPanel({ settings, updateSettings }: Pro
               className={`${field} text-left font-mono text-xs`}
             />
             <p className="text-[10px] text-slate-400 mt-1">
-              مدل باید از «فراخوانی ابزار» (tool calling) پشتیبانی کند، وگرنه دستیار نمی‌تواند داده بخواند.
+              برای گزارش‌گیری و تحلیل فایل، مدلی با پشتیبانی از ابزار و ورودی فایل در Responses API وارد کنید.
             </p>
           </div>
         </div>
@@ -257,7 +249,7 @@ export default function AssistantSettingsPanel({ settings, updateSettings }: Pro
           {readiness && (
             <div className="space-y-2 text-xs text-slate-700" role="status">
               <p>
-                <bdi>{readiness.model}</bdi> · {readiness.apiMode === 'responses' ? 'Responses API' : 'Chat Completions'} ·{' '}
+                <bdi>{readiness.model}</bdi> ·{' '}
                 {(readiness.elapsedMs / 1000).toLocaleString('fa-IR', { maximumFractionDigits: 1 })} ثانیه
               </p>
               <ul className="space-y-1">

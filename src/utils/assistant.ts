@@ -10,13 +10,10 @@
 /** What the settings screen stores. The API key is **not** here — see below. */
 export interface AssistantConfig {
   enabled: boolean;
-  workspaceApiMode?: 'chat-completions' | 'responses';
   /**
    * The provider's base URL, up to and including `/v1`.
    *
-   * OpenAI-compatible: the assistant posts to `{baseUrl}/chat/completions`.
-   * That covers OpenAI itself, OpenRouter, the Iranian gateways, and a model
-   * running on this network — one setting instead of one integration each.
+   * The provider must implement `{baseUrl}/responses`.
    */
   baseUrl: string;
   model: string;
@@ -108,7 +105,6 @@ export function resolveAssistantConfig(
   const raw = stored ?? {};
   return {
     enabled: raw.enabled === true,
-    ...(raw.workspaceApiMode === 'responses' ? {workspaceApiMode:'responses' as const} : {}),
     baseUrl: String(raw.baseUrl ?? "").trim().replace(/\/+$/, "")
       || DEFAULT_ASSISTANT_CONFIG.baseUrl,
     model: String(raw.model ?? "").trim() || DEFAULT_ASSISTANT_CONFIG.model,
@@ -320,7 +316,6 @@ export function buildSystemPrompt(input: {
 
 export interface WorkspaceReadiness {
   model: string;
-  apiMode: "chat-completions" | "responses";
   checks: { label: string; state: "passed" | "failed" | "skipped"; detail?: string }[];
   elapsedMs: number;
   usage?: { input: number; output: number; estimatedRial?: number };

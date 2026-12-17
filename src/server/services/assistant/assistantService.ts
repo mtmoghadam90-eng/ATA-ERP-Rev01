@@ -206,7 +206,6 @@ export async function answerWorkspaceQuestion({
   if (unavailable) return { answer: { ok: false, error: unavailable } };
 
   const providerRequest = {
-    apiMode: config.workspaceApiMode,
     usageContext: { actor: user, feature: 'chat' as const },
     baseUrl: config.baseUrl, apiKey: apiKey!, model: config.model,
     temperature: config.temperature, maxTokens: config.maxTokens, timeoutSeconds: config.timeoutSeconds,
@@ -221,7 +220,10 @@ export async function answerWorkspaceQuestion({
   if (reportsOnly && (!routing || !["erp", "erp_general"].includes(routing.source))) {
     return { source: "erp", answer: { ok: true, reply: "این بخش مخصوص گزارش و تحلیل داده‌های ERP است. برای بررسی درخواست مشتری، از فرم ایجاد پروژه استفاده کنید." } };
   }
-  const source = reportsOnly ? "erp" : routing?.source ?? "erp";
+  const selectedSource = routing?.source ?? "erp";
+  const source: WorkspaceSource = reportsOnly ? "erp" : attachmentsInput.length
+    ? selectedSource.startsWith("erp") ? "erp_document" : "document"
+    : selectedSource;
   const finish = (answer: AssistantAnswer, documentContext?: ReadableAttachment[]) => ({
     source, documentContext,
     answer: routing?.usage ? { ...answer, usage: {
@@ -251,26 +253,29 @@ export async function answerWorkspaceQuestion({
   }
 
   const useDocument = source === "document" || source === "erp_document";
-  let documentParts: ChatContentPart[] | undefined;
-  let attachmentStatus: AssistantAnswer["attachments"];
-  let documentContext: ReadableAttachment[] | undefined;
+  const documents = useDocument
+    ? prepareDocumentParts(last?.content || "فایل را بررسی کن.", attachmentsInput, activeDocuments) : undefined;
+  const attachmentStatus = documents?.attachmentStatus;
+  const documentParts = documents?.documentParts;
   let documentNotice = "";
-  if (useDocument) {
-    const parts = await prepareDocumentParts(last?.content || "فایل را بررسی کن.", attachmentsInput, config.workspaceApiMode === "responses" ? "native" : "text", activeDocuments);
-    if ("error" in parts) return finish({ ok: false, error: parts.error });
-    const { files } = parts;
-    attachmentStatus = parts.attachmentStatus;
-    documentParts = parts.documentParts;
-    const missing = attachmentStatus.filter(file => !file.read)
+  if (documents) {
+    const missing = documents.attachmentStatus.filter(file => !file.read)
       .map(file => `- ${file.name}: ${file.problem || 'محتوا خوانده نشد.'}`);
     documentNotice = missing.length ? "**پیوست‌های خوانده‌نشده**\n" + missing.join("\n")
-      : !files.length ? "برای بررسی سند، فایل را پیوست کنید." : "";
-    const readable = attachmentStatus.some(file => file.read);
-    if (!readable && source === "document") return finish({ ok: false, error: documentNotice, attachments: attachmentStatus });
-    if (readable && attachmentsInput.length) documentContext = files.map(({ name, text, problem }) => ({
+      : !documents.attachmentStatus.length ? "برای بررسی سند، فایل را پیوست کنید." : "";
+    if (!documents.attachmentStatus.some(file => file.read) && source === "document") {
+      return finish({ ok: false, error: documentNotice, attachments: attachmentStatus });
+    }
+  }
+
+  // Older conversations retain searchable text for subsequent turns. Only
+  // extract it after the model has handled the original files successfully.
+  const followupContext = async () => {
+    if (!documents || !attachmentsInput.length) return undefined;
+    return (await documents.readExtracted()).map(({ name, text, problem }) => ({
       name, text, problem: text ? undefined : problem || "برای بررسی دوباره، اصل فایل را پیوست کنید.",
     }));
-  }
+  };
 
   if (source === "document") {
     const result = await chat({
@@ -280,13 +285,13 @@ export async function answerWorkspaceQuestion({
         ...history.slice(-9, -1).map(({ role, content }) => ({ role, content })),
         { role: "user", content: documentParts! },
       ],
-    });
+    }, documents?.recover);
     const ok = result.ok && !!result.content?.trim() && !result.toolCalls?.length;
     const message = ok ? result.content : result.error || "تحلیل فایل ناموفق بود.";
     const reply = [message, documentNotice].filter(Boolean).join("\n\n");
     return finish(ok
       ? { ok, reply, attachments: attachmentStatus, usage: result.usage }
-      : { ok, error: reply, attachments: attachmentStatus, usage: result.usage }, ok ? documentContext : undefined);
+      : { ok, error: reply, attachments: attachmentStatus, usage: result.usage }, ok ? await followupContext() : undefined);
   }
 
   const settings = await loadSettings() as { companyInfo?: { name?: string } } | undefined;
@@ -297,7 +302,7 @@ export async function answerWorkspaceQuestion({
       systemPrompt: config.systemPrompt + "\nفقط گزارش و تحلیل مدیریتی از داده‌های ERP ارائه کن. امکان تغییر، ثبت یا پیشنهاد عملیات اجرایی وجود ندارد. برای درخواست خارج از این حوزه، محدودیت را توضیح بده.",
     } : config,
     apiKey: apiKey!, companyName: settings?.companyInfo?.name,
-    documentParts, mixed: source === "erp_document" || source === "erp_general",
+    documentParts, prepareFileFallback: documents?.recover, mixed: source === "erp_document" || source === "erp_general",
   };
   let answer = await runAssistantTurn({ ...turn, plannedReads: routing?.reads }, availableTools);
   if (workspace && answer.evidenceGap && !answer.proposals?.length) {
@@ -321,7 +326,7 @@ export async function answerWorkspaceQuestion({
   }
   const { evidenceGap: _internalGap, ...publicAnswer } = answer;
   const reply = [answer.reply, documentNotice].filter(Boolean).join("\n\n");
-  return finish({ ...publicAnswer, ...(reply ? { reply } : {}), attachments: attachmentStatus }, answer.ok ? documentContext : undefined);
+  return finish({ ...publicAnswer, ...(reply ? { reply } : {}), attachments: attachmentStatus }, answer.ok ? await followupContext() : undefined);
 }
 
 export async function runAssistantTurn(input: {
@@ -332,6 +337,7 @@ export async function runAssistantTurn(input: {
   apiKey: string;
   companyName?: string;
   documentParts?: ChatContentPart[];
+  prepareFileFallback?: () => Promise<boolean>;
   plannedReads?: PlannedRead[];
   mixed?: boolean;
 }, tools = assistantTools(), callModel = chat): Promise<AssistantAnswer> {
@@ -408,7 +414,6 @@ export async function runAssistantTurn(input: {
       ? tools.filter(({ definition }) => planned.has(definition.name))
       : scoped ? tools.filter((tool) => enabledReadTools.has(tool.definition.name)) : tools;
     const result = await callModel({
-      apiMode: config.workspaceApiMode,
       usageContext: { actor: user, feature: 'chat' },
       baseUrl: config.baseUrl,
       apiKey,
@@ -419,7 +424,7 @@ export async function runAssistantTurn(input: {
       temperature: config.temperature,
       maxTokens: config.maxTokens,
       timeoutSeconds: config.timeoutSeconds,
-    });
+    }, round === 0 ? input.prepareFileFallback : undefined);
 
     if (!result.ok) return { ok: false, error: result.error, steps, proposals };
     promptTokens += result.usage?.promptTokens ?? 0;
@@ -655,7 +660,6 @@ export async function testAssistant(user: AuthUser): Promise<{ ok: boolean; erro
   }
 
   const result = await chat({
-    apiMode: config.workspaceApiMode,
     usageContext: { actor: user, feature: 'connection-test' },
     baseUrl: config.baseUrl,
     apiKey,
@@ -671,7 +675,7 @@ export async function testAssistant(user: AuthUser): Promise<{ ok: boolean; erro
      * testing the wrong thing.
      */
     temperature: config.temperature,
-    maxTokens: config.workspaceApiMode === 'responses' ? Math.min(config.maxTokens,512) : 32,
+    maxTokens: Math.min(config.maxTokens, 512),
     timeoutSeconds: Math.min(config.timeoutSeconds, 30),
   });
 

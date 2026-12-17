@@ -5,7 +5,7 @@ import {
 import { ApiError } from '../api/client';
 import { AdvisorAnswer, SuggestedItem, assistantApi } from '../api/assistant';
 import AssistantMarkdown from './AssistantMarkdown';
-import { uploadFile } from '../imageUtils';
+import { assistantAttachmentProblem, MAX_ADVISOR_ATTACHMENTS, MAX_ASSISTANT_ATTACHMENT_BATCH_BYTES } from '../utils/assistantAttachments';
 import { formatMoney } from '../numUtils';
 
 /**
@@ -50,8 +50,7 @@ const MATCH_LABEL: Record<SuggestedItem['match'], { text: string; className: str
 export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: Props) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState('');
-  const [files, setFiles] = useState<{ name: string; url: string }[]>([]);
-  const [uploading, setUploading] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [added, setAdded] = useState<Set<string>>(new Set());
   const endRef = useRef<HTMLDivElement | null>(null);
@@ -60,21 +59,20 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
     endRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' });
   }, [turns, busy]);
 
-  const attach = useCallback(async (list: FileList | null) => {
-    if (!list || list.length === 0) return;
-    setUploading(true);
-    try {
-      const uploaded: { name: string; url: string }[] = [];
-      for (const file of Array.from(list).slice(0, 10)) {
-        uploaded.push({ name: file.name, url: await uploadFile(file, 'inquiries') });
-      }
-      setFiles((current) => [...current, ...uploaded].slice(0, 10));
-    } catch (err) {
-      window.alert(err instanceof Error ? err.message : 'بارگذاری فایل انجام نشد.');
-    } finally {
-      setUploading(false);
+  const attach = (list: FileList | null) => {
+    const selected = Array.from(list ?? []);
+    const problem = selected.map(assistantAttachmentProblem).find(Boolean);
+    const batch = [...files, ...selected];
+    if (problem || batch.length > MAX_ADVISOR_ATTACHMENTS) {
+      window.alert(problem || 'در هر پیام حداکثر ۱۰ فایل پیوست کنید.');
+      return;
     }
-  }, []);
+    if (batch.reduce((total, file) => total + file.size, 0) > MAX_ASSISTANT_ATTACHMENT_BATCH_BYTES) {
+      window.alert('حجم مجموع فایل‌ها نباید بیشتر از ۳۶ مگابایت باشد.');
+      return;
+    }
+    setFiles(batch);
+  };
 
   const send = useCallback(async (text: string) => {
     const question = text.trim();
@@ -84,8 +82,7 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
     const history: Turn[] = [...turns, { role: 'user', content: asked }];
     setTurns(history);
     setDraft('');
-    const sending = files.map((f) => f.url);
-    setFiles([]);
+    const sending = files;
     setBusy(true);
 
     try {
@@ -93,6 +90,7 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
         history.map((t) => ({ role: t.role, content: t.content })),
         sending,
       );
+      if (answer.ok) setFiles([]);
       setTurns((prev) => [...prev, answer.ok
         ? {
             role: 'assistant',
@@ -294,13 +292,14 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
         <div className="border-t border-slate-150 p-3 space-y-2">
           {files.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
-              {files.map((file) => (
-                <span key={file.url} className="text-[10px] bg-slate-100 border border-slate-200 rounded-lg px-2 py-1 flex items-center gap-1">
+              {files.map((file, index) => (
+                <span key={index} className="text-[10px] bg-slate-100 border border-slate-200 rounded-lg px-2 py-1 flex items-center gap-1">
                   <Paperclip size={10} className="text-slate-400" />
                   {file.name}
                   <button
                     type="button"
-                    onClick={() => setFiles((c) => c.filter((f) => f.url !== file.url))}
+                    disabled={busy}
+                    onClick={() => setFiles((c) => c.filter((_, n) => n !== index))}
                     className="text-slate-400 hover:text-rose-600"
                   >
                     <X size={10} />
@@ -312,10 +311,12 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
 
           <div className="flex items-end gap-2">
             <label className="px-2.5 py-2 border border-slate-200 rounded-xl text-slate-500 hover:text-sky-600 hover:border-sky-300 cursor-pointer shrink-0">
-              {uploading ? <Loader2 size={15} className="animate-spin" /> : <Paperclip size={15} />}
+              <Paperclip size={15} />
               <input
                 type="file"
                 multiple
+                disabled={busy}
+                aria-label="پیوست فایل درخواست"
                 className="hidden"
                 onChange={(e) => { void attach(e.target.files); e.target.value = ''; }}
               />
@@ -337,7 +338,7 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
 
             <button
               type="button"
-              disabled={busy || uploading || (!draft.trim() && files.length === 0)}
+              disabled={busy || (!draft.trim() && files.length === 0)}
               onClick={() => void send(draft)}
               className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold disabled:opacity-40 flex items-center gap-1.5 shrink-0"
             >

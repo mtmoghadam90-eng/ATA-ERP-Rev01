@@ -35,7 +35,6 @@ const model = express();
 model.use(express.json({limit:"4mb"}));
 let calls = 0;
 let modelStatus = 200;
-let lastModelBody: { messages: {content: unknown}[]; tools?: unknown } | null = null;
 function mockSource(input: string) {
   const { question, documents, erpReadTools, review } = JSON.parse(input) as {
     question: string; documents: string[]; erpReadTools: { name: string }[]; review?: {reason: string};
@@ -78,35 +77,23 @@ const intakeDraft = {
   description: "شرح", customerId: "untrusted",
   items: [{ category: "invalid", equipmentType: "گیج فشار", quantity: 2, size: "DN50", tagNumber: "PT-8", productId: "untrusted" }],
 };
-model.post("/v1/chat/completions",(req,res)=>{
-  calls++;
-  lastModelBody = req.body;
-  if (modelStatus !== 200) { res.status(modelStatus).json({error:{message:"CI model refusal"}}); return; }
-  if (req.body.tools?.[0]?.function?.name === "draft_project_request") {
-    return res.json({ choices:[{message:{tool_calls:[{id:"draft",type:"function",function:{name:"draft_project_request",arguments:JSON.stringify(intakeDraft)}}]}}], usage:{prompt_tokens:100,completion_tokens:20} });
-  }
-  if (req.body.tools?.some((tool: {function: {name: string}}) => tool.function.name === "select_workspace_source")) {
-    const source = mockSource(req.body.messages.at(-1).content);
-    return res.json({choices:[{message:{tool_calls:[{id:"route",type:"function",function:{name:"select_workspace_source",arguments:JSON.stringify(source)}}]}}],usage:{prompt_tokens:100,completion_tokens:20}});
-  }
-  if (req.body.messages.some((message: {content: unknown}) => Array.isArray(message.content))) {
-    res.json({choices:[{message:{content:JSON.stringify(req.body.messages).includes("size,25") ? "old-answer-marker-25" : "پاسخ تحلیل پیوست"}}],usage:{prompt_tokens:100,completion_tokens:20}});
-    return;
-  }
-  res.json({choices:[{message:{content:null,tool_calls:[{id:"test-1",type:"function",function:{name:"clarify_erp_question",arguments:JSON.stringify({reason:"help"})}}]}}],usage:{prompt_tokens:100,completion_tokens:20}});
-});
 let lastResponsesBody: any;
-let responseCalls=0;
 model.post("/v1/responses",(req,res)=>{
-  lastResponsesBody=req.body;responseCalls++;
+  lastResponsesBody = req.body;
+  calls++;
+  if (modelStatus !== 200) return res.status(modelStatus).json({ error: { message: "CI model refusal" } });
   const input=req.body.input ?? [];
   const output=(items:unknown[])=>res.json({status:"completed",output:items,usage:{input_tokens:100,output_tokens:20}});
   const message=(text:string)=>({type:"message",role:"assistant",content:[{type:"output_text",text}]});
-  const tool=(name:string,args:unknown)=>({type:"function_call",call_id:"ci-call-"+responseCalls,name,arguments:JSON.stringify(args)});
+  const tool=(name:string,args:unknown)=>({type:"function_call",call_id:"ci-call-"+calls,name,arguments:JSON.stringify(args)});
   if (req.body.temperature === 0) return res.status(400).json({ error: { message: "'temperature' is not supported by this model." } });
+  const fileParts = Array.isArray(input.at(-1)?.content) ? input.at(-1).content : [];
+  if (fileParts.some((part: { filename?: string }) => part.filename === "unsupported.csv")) {
+    return res.status(400).json({ error: { message: "unsupported input_file format" } });
+  }
   if (req.body.tools?.[0]?.name === "draft_project_request") {
     // Simulate a model that responds to text, but stalls on a file that needs OCR.
-    if (input.at(-1)?.content?.some((part: { filename?: string }) => part.filename === "scan-timeout.pdf")) return;
+    if (fileParts.some((part: { filename?: string }) => part.filename === "scan-timeout.pdf")) return;
     return output([tool("draft_project_request", intakeDraft)]);
   }
   if (req.body.tools?.some((item: { name: string }) => item.name === "read_workspace_sample_code")) {
@@ -119,10 +106,13 @@ model.post("/v1/responses",(req,res)=>{
     assert.ok(pdf.startsWith("%PDF-1.4"));
     const tag = pdf.match(/Tag: ([\w-]+)/)?.[1];
     const [temp, pressure] = [...pdf.matchAll(/: (\d+ \/ \d+ \/ \d+)\)/g)].map(match => match[1]);
-    return output([message(`${tag}|${temp}|${pressure}`)]);
+    return output([tool("report_datasheet", { tag, temperature: `${temp} deg C`, pressure: `${pressure} barg` })]);
   }
   if (req.body.tools?.some((item: {name: string}) => item.name === "select_workspace_source")) {
     return output([tool("select_workspace_source", mockSource(input.at(-1).content))]);
+  }
+  if (req.body.tools?.some((item: { name: string }) => item.name === "suggest_items")) {
+    return output([message("مدل دقیق تجهیز را تأیید کنید.")]);
   }
   const prompt = JSON.stringify(input.at(-1));
   const continuation = input.filter((item: {type: string}) => item.type === "function_call_output");
@@ -159,7 +149,12 @@ model.post("/v1/responses",(req,res)=>{
   }
   if (prompt.includes("دسته تجهیزات")) return output([tool("management_metrics", { metric: "projects_created" })]);
   if (prompt.includes("سند و ERP")) return output([tool("process_durations", { measure: "purchase_to_shipment" })]);
-  if (!req.body.tools?.length) return output([message(prompt.includes("general-history-marker") ? "پاسخ عمومی آزمایشی" : "پاسخ آزمایشی")]);
+  if (!req.body.tools?.length) {
+    const hasOldData = prompt.includes("size,25") || fileParts.some((part: { file_data?: string }) =>
+      part.file_data?.endsWith(Buffer.from("size,25").toString("base64")));
+    return output([message(hasOldData ? "old-answer-marker-25"
+      : prompt.includes("general-history-marker") ? "پاسخ عمومی آزمایشی" : "پاسخ آزمایشی")]);
+  }
   if (prompt.includes("فروش قطعی")) {
     return output([tool("answer_general_question", { reply: "ungrounded-sales-marker-900" })]);
   }
@@ -224,7 +219,8 @@ try{
   assert.equal(review.data.draft.items[0].category,"");
   assert.equal(review.data.draft.items[0].quantity,2);
   assert.ok(!JSON.stringify(review.data).includes("untrusted"));
-  assert.ok(JSON.stringify(lastModelBody).includes("intake-marker-128"));
+  const intakeFile = lastResponsesBody.input.at(-1).content.find((part: { filename?: string }) => part.filename === "inquiry.txt");
+  assert.equal(intakeFile.file_data, "data:text/plain;base64," + Buffer.from("intake-marker-128").toString("base64"));
   assert.equal(await db.project.count(),projectCount);
   assert.equal(await db.assistantConversation.count({where:{userId:u.id}}),0);
   assert.equal(await db.assistantUsage.count({where:{userId:u.id,feature:"project-intake"}}),1);
@@ -238,7 +234,7 @@ try{
   assert.match(restricted.data.reply,/مخصوص گزارش/);
   const report = await request(writer.id,reportPath,"POST",{question:"وظایف",reportsOnly:false});
   assert.equal(report.data.ok,true);
-  assert.ok((lastModelBody as any).tools.length > 0 && !JSON.stringify((lastModelBody as any).tools).includes("propose_"));
+  assert.ok((lastResponsesBody as any).tools.length > 0 && !JSON.stringify((lastResponsesBody as any).tools).includes("propose_"));
   assert.ok(!report.data.proposals?.length);
   const created=await request(u.id,"/conversations","POST",{});assert.equal(created.status,200);
   const id=created.data.conversation.id;
@@ -263,34 +259,35 @@ try{
   assert.deepEqual(attached.data.attachments.map(({ name, read }) => [name, read]), [
     ["گزارش.txt", true], ["spec.csv", true], ["notes.md", true],
   ]);
-  assert.ok(JSON.stringify(lastModelBody?.messages).includes("متن آزمایشی سند"));
-  assert.equal(lastModelBody?.tools, undefined);
+  assert.ok(lastResponsesBody.input.at(-1).content.some((part: { filename?: string; file_data?: string }) =>
+    part.filename === "گزارش.txt" && part.file_data === "data:text/plain;base64," + Buffer.from("متن آزمایشی سند").toString("base64")));
+  assert.equal(lastResponsesBody?.tools, undefined);
   const reopened = await request(u.id, `/conversations/${attachmentConversation}`);
   assert.equal(reopened.data.documents.length,3);
   assert.ok(!JSON.stringify(reopened.data).includes("متن آزمایشی سند"),"private extracted text is not returned as raw context");
   const followup = await request(u.id, `/conversations/${attachmentConversation}/messages`, "POST", {question:"مقدار مشخصه چقدر است؟"});
   assert.equal(followup.data.ok,true);
-  assert.ok(JSON.stringify(lastModelBody?.messages).includes("size,25"),"source remains available on follow-up without reupload");
-  assert.equal(lastModelBody?.tools,undefined,"document follow-up never routes to ERP tools");
+  assert.ok(JSON.stringify(lastResponsesBody?.input).includes("size,25"),"source remains available on follow-up without reupload");
+  assert.equal(lastResponsesBody?.tools,undefined,"document follow-up never routes to ERP tools");
   assert.equal((await request(v.id,`/conversations/${attachmentConversation}/messages`,"POST",{question:"read"})).status,404);
   const replacement = new FormData();
   replacement.append("question","سند جدید");
   replacement.append("attachments",new Blob(["replacement-data-73"]),"replacement.txt");
   assert.equal((await request(u.id,`/conversations/${attachmentConversation}/messages`,"POST",replacement)).data.ok,true);
-  assert.ok(JSON.stringify(lastModelBody?.messages).includes("replacement-data-73"));
-  assert.ok(!JSON.stringify(lastModelBody?.messages).includes("size,25"),"old source replaced");
-  assert.ok(!JSON.stringify(lastModelBody?.messages).includes("old-answer-marker-25"),"old answer excluded from replacement context");
-  assert.ok(!JSON.stringify(lastModelBody?.messages).includes("مقدار مشخصه چقدر است؟"),"old user questions excluded");
+  assert.ok(lastResponsesBody.input.at(-1).content.some((part: {filename?: string}) => part.filename === "replacement.txt"));
+  assert.ok(!JSON.stringify(lastResponsesBody.input).includes("spec.csv"), "old source replaced");
+  assert.ok(!JSON.stringify(lastResponsesBody?.input).includes("old-answer-marker-25"),"old answer excluded from replacement context");
+  assert.ok(!JSON.stringify(lastResponsesBody?.input).includes("مقدار مشخصه چقدر است؟"),"old user questions excluded");
   const nextDocumentQuestion = await request(u.id, `/conversations/${attachmentConversation}/messages`, "POST", {question:"ادامه سند جدید"});
   assert.equal(nextDocumentQuestion.data.ok,true);
-  assert.ok(JSON.stringify(lastModelBody?.messages).includes("replacement-data-73"));
-  assert.ok(!JSON.stringify(lastModelBody?.messages).includes("old-answer-marker-25"));
+  assert.ok(JSON.stringify(lastResponsesBody?.input).includes("replacement-data-73"));
+  assert.ok(!JSON.stringify(lastResponsesBody?.input).includes("old-answer-marker-25"));
   const ordinary = (await request(u.id, "/conversations", "POST", {})).data.conversation.id;
   await request(u.id, `/conversations/${ordinary}/messages`, "POST", {question:"متن عادی\nپیوست‌ها: صرفاً یک عبارت"});
   const ordinaryFollowup = await request(u.id, `/conversations/${ordinary}/messages`, "POST", {question:"ادامه"});
   assert.equal(ordinaryFollowup.data.ok,true);
   assert.deepEqual(ordinaryFollowup.data.documents,[]);
-  assert.ok(lastModelBody?.tools, "plain text does not activate document mode");
+  assert.ok(lastResponsesBody?.tools, "plain text does not activate document mode");
   const before = await db.appSetting.findUniqueOrThrow({ where: { id: "singleton" } });
   const config = JSON.parse(before.data);
   const beforeDisabled = await db.assistantConversation.findUniqueOrThrow({ where: { id: attachmentConversation } });
@@ -309,15 +306,14 @@ try{
   assert.deepEqual(failedUpload.data.documents.map((doc: {name: string}) => doc.name), ["replacement.txt"]);
   modelStatus = 200;
   await request(u.id, `/conversations/${attachmentConversation}/messages`, "POST", {question:"ادامه پس از خطای پیوست"});
-  assert.ok(JSON.stringify(lastModelBody?.messages).includes("replacement-data-73"));
-  assert.ok(!JSON.stringify(lastModelBody?.messages).includes("size,25"));
+  assert.ok(JSON.stringify(lastResponsesBody?.input).includes("replacement-data-73"));
+  assert.ok(!JSON.stringify(lastResponsesBody?.input).includes("size,25"));
   assert.equal((await request(u.id, `/conversations/${attachmentConversation}`, "DELETE")).data.deleted, true);
   const uploads = await readdir(path.join(UPLOADS_DIR, "assistant-attachments")).catch((err) => {
     if (err.code === "ENOENT") return [];
     throw err;
   });
   assert.deepEqual(uploads, [], "workspace originals are not saved to permanent uploads");
-  config.assistant.workspaceApiMode="responses";
   config.assistant.temperature = 0;
   await db.appSetting.update({where:{id:"singleton"},data:{data:JSON.stringify(config)}});
   invalidateSettingsCache();
@@ -326,14 +322,14 @@ try{
     fullName: "CI fixture", passwordHash: hash,
     permissions: JSON.stringify({ settings: true, assistant: false }),
   } });
-  const beforeReadiness = responseCalls;
+  const beforeReadiness = calls;
   assert.equal((await request(u.id, "/workspace-readiness", "POST", {})).status, 403);
-  assert.equal(responseCalls, beforeReadiness);
+  assert.equal(calls, beforeReadiness);
   const readiness = await request(settingsUser.id, "/workspace-readiness", "POST", {});
   assert.equal(readiness.status, 200);
   assert.deepEqual(readiness.data.checks.map((check: {state: string}) => check.state), ["passed", "passed", "passed"]);
   assert.deepEqual(readiness.data.usage, { input: 300, output: 60, estimatedRial: 420 });
-  assert.equal(responseCalls, beforeReadiness + 6, "each temperature rejection retries once using the model default");
+  assert.equal(calls, beforeReadiness + 6, "each temperature rejection retries once using the model default");
   assert.equal(lastResponsesBody.temperature, undefined);
   assert.equal(lastResponsesBody.store, false);
   assert.ok(!JSON.stringify(readiness.data).includes("base64,"));
@@ -345,15 +341,29 @@ try{
     form.append("attachments", new Blob([new Uint8Array(samplePdf(lines))], { type: "application/pdf" }), filename);
     return request(u.id, "/project-intake", "POST", form);
   };
-  const doc = await reviewPdf("datasheet.pdf", ["Tag: FIT-202", "Pressure Barg: 2 / 4 / 8", "Temperature C: 5 / 25 / 50"]);
+  const lines = ["Tag: FIT-202", "Pressure Barg: 2 / 4 / 8", "Temperature C: 5 / 25 / 50"];
+  const doc = await reviewPdf("datasheet.pdf", lines);
   assert.equal(doc.data.ok, true);
-  const docParts = lastResponsesBody.input.at(-1).content;
-  assert.ok(!docParts.some((part: { type: string }) => part.type === "input_file"), "a readable datasheet is sent only as text");
-  const extractedDatasheet = JSON.parse(docParts.find((part: { text?: string }) => part.text?.includes("FIT-202")).text);
-  assert.match(extractedDatasheet.extractedText, /صفحه 1/);
-  assert.match(extractedDatasheet.extractedText, /Pressure Barg: 2 \/ 4 \/ 8/);
-  assert.match(extractedDatasheet.extractedText, /Temperature C: 5 \/ 25 \/ 50/);
+  assert.deepEqual(lastResponsesBody.input.at(-1).content.map((part: { type: string }) => part.type), ["input_text", "input_file"]);
+  assert.equal(lastResponsesBody.input.at(-1).content[1].file_data, "data:application/pdf;base64," + samplePdf(lines).toString("base64"));
 
+  const sheet = new FormData();
+  sheet.append("context", JSON.stringify({ question: "تجهیزات", recent: [], previous: null }));
+  sheet.append("attachments", new Blob(["tag,quantity\nFIT-202,2"]), "unsupported.csv");
+  const callsBeforeFallback = calls;
+  assert.equal((await request(u.id, "/project-intake", "POST", sheet)).data.ok, true);
+  // Configured temperature is rejected once in each request by the CI model.
+  assert.equal(calls, callsBeforeFallback + 4);
+  assert.match(JSON.stringify(lastResponsesBody.input), /tag,quantity/);
+  assert.ok(!JSON.stringify(lastResponsesBody.input).includes("base64,"));
+
+  const advice = new FormData();
+  advice.append("messages", JSON.stringify([{ role: "user", content: "دیتاشیت کالا" }]));
+  advice.append("attachments", new Blob([new Uint8Array(samplePdf(lines))]), "quote.pdf");
+  assert.equal((await request(u.id, "/product-advisor", "POST", advice)).data.ok, true);
+  assert.ok(lastResponsesBody.input.some((entry: {content: unknown}) => Array.isArray(entry.content) &&
+    entry.content.some(part => part.filename === "quote.pdf" &&
+      part.file_data === "data:application/pdf;base64," + samplePdf(lines).toString("base64"))));
   const scan = await reviewPdf("scan.pdf", []);
   assert.equal(scan.data.ok, true);
   assert.ok(lastResponsesBody.input.at(-1).content.some((part: { type: string; filename?: string }) =>
@@ -363,12 +373,12 @@ try{
     data: JSON.stringify({ ...config, assistant: { ...config.assistant, timeoutSeconds: 5, temperature: null } }),
   } });
   invalidateSettingsCache();
-  const beforeTimeout = responseCalls;
+  const beforeTimeout = calls;
   const timedOut = await reviewPdf("scan-timeout.pdf", []);
   assert.equal(timedOut.data.ok, false);
   assert.match(timedOut.data.error, /۵|5/);
   assert.match(timedOut.data.error, /تصویر واضح/);
-  assert.equal(responseCalls, beforeTimeout + 1, "an ambiguous timeout is not retried automatically");
+  assert.equal(calls, beforeTimeout + 1, "an ambiguous timeout is not retried automatically");
   await db.appSetting.update({ where: { id: "singleton" }, data: { data: JSON.stringify(config) } });
   invalidateSettingsCache();
   const pilot=(await request(u.id,"/conversations","POST",{})).data.conversation.id;

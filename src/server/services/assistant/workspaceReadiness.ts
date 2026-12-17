@@ -39,14 +39,13 @@ export function samplePdf(lines: string[]): Buffer {
 export async function testWorkspaceReadiness(user: AuthUser): Promise<WorkspaceReadiness> {
   const config = await loadAssistantConfig();
   const apiKey = await loadApiKey();
-  const apiMode = config.workspaceApiMode ?? "chat-completions";
-  const result: WorkspaceReadiness = { model: config.model, apiMode, checks: [], elapsedMs: 0 };
+  const result: WorkspaceReadiness = { model: config.model, checks: [], elapsedMs: 0 };
   if (!apiKey) return { ...result, error: "کلید API ثبت نشده است." };
 
   const start = Date.now();
   const tariff = tariffFor((await loadSettings())?.assistant?.tariff, config.baseUrl, config.model);
   const baseRequest = {
-    apiMode, baseUrl: config.baseUrl, model: config.model, apiKey,
+    baseUrl: config.baseUrl, model: config.model, apiKey,
     maxTokens: Math.min(config.maxTokens, 1024),
     timeoutSeconds: Math.min(config.timeoutSeconds, 30),
     temperature: config.temperature,
@@ -99,30 +98,43 @@ export async function testWorkspaceReadiness(user: AuthUser): Promise<WorkspaceR
   });
   if (!toolPassed) return finish();
 
-  if (apiMode === "responses") {
-    const tag = `${randomInt(100, 1000)}-FIT-${randomInt(100, 1000)}`;
-    const temp = [randomInt(1, 10), randomInt(20, 30), randomInt(40, 60)];
-    const pressure = [randomInt(1, 5), randomInt(6, 11), randomInt(12, 21)];
-    const pdf = samplePdf([
-      "Test instrument datasheet",
-      `Tag: ${tag}`,
-      `Temperature, deg C [min / normal / max]: ${temp.join(" / ")}`,
-      `Pressure, barg [min / normal / max]: ${pressure.join(" / ")}`,
-    ]);
-    const document = await run({ messages: [{ role: "user", content: [
-      { type: "text", text: "Read the attached datasheet. Return one line: tag|temperature min/normal/max|pressure min/normal/max. Use the given units deg C and barg, without printing units or explanation. Use ASCII digits." },
+  const tag = `${randomInt(100, 1000)}-FIT-${randomInt(100, 1000)}`;
+  const temp = [randomInt(1, 10), randomInt(20, 30), randomInt(40, 60)];
+  const pressure = [randomInt(1, 5), randomInt(6, 11), randomInt(12, 21)];
+  const pdf = samplePdf([
+    "Test instrument datasheet",
+    `Tag: ${tag}`,
+    `Temperature, deg C [min / normal / max]: ${temp.join(" / ")}`,
+    `Pressure, barg [min / normal / max]: ${pressure.join(" / ")}`,
+  ]);
+  const document = await run({
+    messages: [{ role: "user", content: [
+      { type: "text", text: "Read the attached datasheet. Call report_datasheet with the tag and both series in min/normal/max order, separated by slashes. Append deg C to the temperature series and barg to the pressure series. Use ASCII digits." },
       { type: "input_file", filename: "workspace-sample.pdf", file_data: `data:application/pdf;base64,${pdf.toString("base64")}` },
-    ] }] });
-    const expected = `${tag}|${temp.join("/")}|${pressure.join("/")}`;
-    const pdfPassed = document.ok && !document.toolCalls?.length && document.content?.replace(/[\s`]/g, "") === expected;
-    result.checks.push({
-      label: "خواندن PDF و تطبیق تگ، دما و فشار",
-      state: pdfPassed ? "passed" : "failed",
-      detail: pdfPassed ? undefined : document.error || "تگ یا مقادیر حداقل، نرمال و حداکثر با سند نمونه تطبیق نداشت.",
-    });
-  } else {
-    result.checks.push({ label: "خواندن مستقیم PDF", state: "skipped", detail: "این آزمون برای موتور Responses API اجرا می‌شود." });
+    ] }],
+    tools: [{
+      name: "report_datasheet", description: "Report the three fields read from the datasheet.",
+      parameters: { type: "object", properties: {
+        tag: { type: "string" }, temperature: { type: "string" }, pressure: { type: "string" },
+      }, required: ["tag", "temperature", "pressure"], additionalProperties: false },
+    }],
+    requireTool: true,
+  });
+  let pdfPassed = false;
+  const fileCall = document.toolCalls?.[0];
+  if (document.ok && document.toolCalls?.length === 1 && fileCall?.name === "report_datasheet") {
+    try {
+      const fields = JSON.parse(fileCall.arguments);
+      pdfPassed = fields.tag === tag
+        && String(fields.temperature).replace(/\s/g, "") === temp.join("/") + "degC"
+        && String(fields.pressure).replace(/\s/g, "") === pressure.join("/") + "barg";
+    } catch { /* Invalid arguments fail the readiness check. */ }
   }
+  result.checks.push({
+    label: "تحلیل مستقیم PDF و خروجی ساختاریافته",
+    state: pdfPassed ? "passed" : "failed",
+    detail: pdfPassed ? undefined : document.error || "تگ، مقادیر یا واحدهای دما و فشار با سند نمونه تطبیق نداشت.",
+  });
 
   result.checks.push({
     label: "گزارش توکن و تعرفه مدل",

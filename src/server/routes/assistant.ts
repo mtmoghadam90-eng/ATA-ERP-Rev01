@@ -1,6 +1,6 @@
 import express from "express";
 import { RouteDeps, sendError } from "./types";
-import { AuthUser, hasPermission } from "../auth";
+import { AuthUser, checkKeyAccess, hasPermission } from "../auth";
 import {
   askAssistant, clearApiKey, loadApiKey, loadAssistantConfig, maskKey,
   saveApiKey, testAssistant,
@@ -15,6 +15,8 @@ import { draftWorkflowRule } from "../services/assistant/workflowDraft";
 import { durationReportPage } from "../services/assistant/durationReports";
 import { registerConversationRoutes } from "./assistantConversations";
 import { authenticatedAccessCurrent } from "../services/userService";
+import { readAssistantFiles } from "./assistantFiles";
+import { authenticateBeforeBody, refuseBody } from "../requestBodies";
 import { testWorkspaceReadiness } from "../services/assistant/workspaceReadiness";
 
 /**
@@ -148,12 +150,24 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
    * is saved. Nothing here writes to the catalogue.
    */
   app.post("/api/assistant/product-advisor", async (req, res) => {
-    const user = await requireAssistant(req, res);
-    if (!user) return;
+    let release: (() => void) | null = null;
     try {
+      const user = await authenticateBeforeBody(req, res, requireAssistant);
+      if (!user) return;
+      const denied = checkKeyAccess(user, "erp_products", "read");
+      if (denied) { refuseBody(req, res, 403, denied); return; }
+      const files = await readAssistantFiles(req, res, true);
+      if (!files) return;
+      release = files.release;
       const body = (req.body ?? {}) as { messages?: unknown; attachments?: unknown };
-      const raw = Array.isArray(body.messages) ? body.messages : [];
-      const history = raw
+      let raw: unknown = body.messages;
+      if (req.is("multipart/form-data")) {
+        try { raw = JSON.parse(String(raw ?? "")); }
+        catch { res.status(400).json({ success: false, error: "پیام بررسی درخواست معتبر نیست." }); return; }
+      }
+      const entries = Array.isArray(raw) ? raw.slice(-20) : [];
+      const history = entries
+        .filter(entry => entry && typeof entry === "object")
         .map((entry) => entry as { role?: unknown; content?: unknown })
         .filter((entry) => entry.role === "user" || entry.role === "assistant")
         .map((entry) => ({
@@ -172,11 +186,11 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
         .filter((url) => url.startsWith("/uploads/"))
         .slice(0, 10);
 
-      const answer = await askAdvisor(history, attachments, user);
+      const answer = await askAdvisor(history, req.is("multipart/form-data") ? [] : attachments, user, files.attachments);
       if (await stillAuthorized(user, res)) res.json({ success: true, ...answer });
     } catch (err) {
       sendError(res, err, "POST /api/assistant/product-advisor");
-    }
+    } finally { release?.(); }
   });
 
   /**
