@@ -1,3 +1,4 @@
+import type { ProjectItemOption } from "../utils/projectItemOptions";
 import { ListResponse, api } from "./client";
 import type { calculateProjectFinance } from "../utils/finance";
 import type { ActivityAttachment } from "../utils/attachments";
@@ -365,6 +366,8 @@ export interface CategoryGroupRow {
 }
 
 export const projectsApi = {
+  addItemOption: (kind: ProjectItemOption, value: string) =>
+    api.postQuietly<{ value: string }>("/api/projects/item-options", { kind, value }),
   list: (query: Record<string, string | number | undefined>, signal?: AbortSignal) =>
     api.get<ListResponse<ProjectRow>>("/api/projects", query, signal),
 

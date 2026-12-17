@@ -1,3 +1,6 @@
+import { logAction } from "../services/auditService";
+import { addProjectItemOption } from "../services/projectItemOptions";
+import { isProjectItemOption, PROJECT_ITEM_OPTION_FIELDS } from "../../utils/projectItemOptions";
 import express from "express";
 import archiver from "archiver";
 import { parseListQuery } from "../listing";
@@ -66,6 +69,28 @@ function pickInput(body: unknown, user?: AuthUser): ProjectInput {
 
 export function registerProjectRoutes(app: express.Express, deps: RouteDeps): void {
   const KEY = "erp_projects";
+
+  app.post("/api/projects/item-options", async (req, res) => {
+    const user = await deps.requireKeyAccess(req, res, KEY, "write");
+    if (!user) return;
+    const { kind, value } = req.body ?? {};
+    if (!isProjectItemOption(kind)) {
+      res.status(400).json({ success: false, error: "فقط دسته کالا یا نوع تجهیز را می‌توان از فرم پروژه افزود." });
+      return;
+    }
+    try {
+      const added = await addProjectItemOption(kind, value);
+      if (added.created) {
+        await logAction({
+          action: "UPDATE", module: "پروژه‌ها", entityId: "settings",
+          description: `افزودن ${PROJECT_ITEM_OPTION_FIELDS[kind].label} «${added.value}» از فرم پروژه`,
+        }, user, getTodayShamsi()).catch(err => console.error("Could not audit project item option", err));
+      }
+      res.status(added.created ? 201 : 200).json({ success: true, value: added.value });
+    } catch (err) {
+      sendError(res, err, "POST /api/projects/item-options");
+    }
+  });
 
   app.get("/api/projects", async (req, res) => {
     const user = await deps.requireKeyAccess(req, res, KEY, "read");

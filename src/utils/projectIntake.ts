@@ -3,6 +3,8 @@ import type { AssistantDocumentState } from "./assistantDocumentMemory";
 export interface RequestedEquipment {
   category: string;
   equipmentType: string;
+  proposedCategory?: string;
+  proposedEquipmentType?: string;
   size: string;
   tagNumber: string;
   quantity: number | null;

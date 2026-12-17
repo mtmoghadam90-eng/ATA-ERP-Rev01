@@ -9,6 +9,8 @@ import { buildCustomerOptions } from '../utils/customerLabel';
 import { assistantAttachmentProblem, MAX_ASSISTANT_ATTACHMENTS } from '../utils/assistantAttachments';
 import type { AssistantDocumentMemory } from '../utils/assistantDocumentMemory';
 import AssistantMarkdown from './AssistantMarkdown';
+import ProjectItemOptionSelect from './ProjectItemOptionSelect';
+import type { ProjectItemOption } from '../utils/projectItemOptions';
 import type { IntakeMessage, ProjectDraft, RequestedEquipment } from '../utils/projectIntake';
 
 type Fields = Pick<ProjectDraft, 'name' | 'description' | 'customerInquiryNumber'>;
@@ -16,19 +18,23 @@ interface Props {
   current: Fields & { customerId: string; itemCount: number };
   categories: string[];
   equipment: string[];
+  onOptionAdded?: (kind: ProjectItemOption, value: string) => void;
   onApply: (values: Partial<Fields>, items: RequestedEquipment[] | undefined, customer?: CustomerRow) => void;
 }
 const labels = { name: 'عنوان پروژه', customerInquiryNumber: 'شماره استعلام مشتری', description: 'شرح درخواست' };
 const field = 'min-w-0 w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs';
 const emptyPrompt = 'درخواست پیوست را برای ایجاد پروژه بررسی کن.';
 
-export default function ProjectIntake({ current, categories, equipment, onApply }: Props) {
+export default function ProjectIntake({ current, categories, equipment, onOptionAdded, onApply }: Props) {
   const [messages, setMessages] = useState<IntakeMessage[]>([]);
   const [question, setQuestion] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [documentMemory, setDocumentMemory] = useState<AssistantDocumentMemory>();
   const [draft, setDraft] = useState<ProjectDraft | null>(null);
   const [replace, setReplace] = useState<Record<string, boolean>>({});
+  const [addedOptions, setAddedOptions] = useState<Record<ProjectItemOption, string[]>>({ category: [], equipmentType: [] });
+  const categoryOptions = [...new Set([...categories, ...addedOptions.category])];
+  const equipmentOptions = [...new Set([...equipment, ...addedOptions.equipmentType])];
   const [buyer, setBuyer] = useState<CustomerRow>();
   const [applied, setApplied] = useState(false);
   const [error, setError] = useState('');
@@ -96,13 +102,24 @@ export default function ProjectIntake({ current, categories, equipment, onApply 
     setError('');
   };
 
-  const updateItem = (index: number, patch: Partial<RequestedEquipment>) => {
-    if (draft) setDraft({ ...draft, items: draft.items.map((row, i) => i === index ? { ...row, ...patch } : row) });
+  const updateItem = (target: RequestedEquipment, patch: Partial<RequestedEquipment>) => {
+    setDraft(currentDraft => currentDraft && ({
+      ...currentDraft, items: currentDraft.items.map(row => row === target ? { ...row, ...patch } : row),
+    }));
+  };
+  const setItemOption = (item: RequestedEquipment, kind: ProjectItemOption, value: string) => {
+    const proposal = kind === 'category' ? 'proposedCategory' : 'proposedEquipmentType';
+    updateItem(item, { [kind]: value, [proposal]: undefined });
+  };
+  const addItemOption = (item: RequestedEquipment, kind: ProjectItemOption, value: string) => {
+    setAddedOptions(current => current[kind].includes(value) ? current : { ...current, [kind]: [...current[kind], value] });
+    onOptionAdded?.(kind, value);
+    setItemOption(item, kind, value);
   };
   const entries = (Object.keys(labels) as (keyof Fields)[]).filter(key => draft?.[key] && draft[key] !== current[key]);
   const values = Object.fromEntries(entries.filter(key => !current[key] || replace[key]).map(key => [key, draft![key]]));
   const useRows = !!draft?.items.length && (!current.itemCount || replace.items);
-  const incomplete = useRows && draft.items.some(item => !item.quantity || !item.equipmentType || (categories.length && !item.category));
+  const incomplete = useRows && draft.items.some(item => !item.quantity || !item.equipmentType || (categoryOptions.length && !item.category) || item.proposedCategory || item.proposedEquipmentType);
   const canApply = !incomplete && (Object.keys(values).length > 0 || useRows || (!!buyer && !current.customerId));
   const overwrite = (key: string, label: string) => (
     <label className="flex items-center gap-2 text-amber-800">
@@ -154,15 +171,23 @@ export default function ProjectIntake({ current, categories, equipment, onApply 
             {current.itemCount > 0 && overwrite('items', `جایگزین هر ${current.itemCount} ردیف فعلی فرم شود`)}
             {draft.items.map((item, i) => <div key={i} className="space-y-1 rounded-lg bg-slate-50 p-2">
               <p className="break-words">ردیف {i+1} · تگ <bdi>{item.tagNumber || '—'}</bdi> · سایز <bdi>{item.size || '—'}</bdi></p>
-              <div className="grid grid-cols-[1fr_1.4fr_4rem] gap-1">
-                <select className={field} aria-label="دسته کالا" value={item.category} onChange={e => updateItem(i, { category: e.target.value })}>
-                  <option value="">دسته</option>{categories.map(c => <option key={c}>{c}</option>)}
-                </select>
-                <select className={field} aria-label="نوع تجهیز" value={item.equipmentType} onChange={e => updateItem(i, { equipmentType: e.target.value })}>
-                  <option value="">نوع تجهیز</option>{equipment.map(c => <option key={c}>{c}</option>)}
-                </select>
-                <input type="number" min="1" aria-label="تعداد" placeholder="تعداد" className={field} value={item.quantity ?? ''}
-                  onChange={e => { const n = Number(e.target.value); updateItem(i, { quantity: Number.isSafeInteger(n) && n > 0 && n < 1e15 ? n : null }); }}/>
+              <div className="grid grid-cols-2 items-start gap-2">
+                <ProjectItemOptionSelect kind="category" options={categoryOptions} value={item.category}
+                  suggestion={item.proposedCategory}
+                  onChange={value => setItemOption(item, 'category', value)}
+                  onAdded={value => addItemOption(item, 'category', value)}/>
+                <ProjectItemOptionSelect kind="equipmentType" options={equipmentOptions} value={item.equipmentType}
+                  suggestion={item.proposedEquipmentType}
+                  onChange={value => setItemOption(item, 'equipmentType', value)}
+                  onAdded={value => addItemOption(item, 'equipmentType', value)}/>
+                <label className="col-span-2 flex items-center gap-2">
+                  <span className="text-[10px] font-bold text-slate-600">تعداد</span>
+                  <input type="number" min="1" className={field + ' max-w-24'} value={item.quantity ?? ''}
+                    onChange={event => {
+                      const n = Number(event.target.value);
+                      updateItem(item, { quantity: Number.isSafeInteger(n) && n > 0 && n < 1e15 ? n : null });
+                    }}/>
+                </label>
               </div>
             </div>)}
             {incomplete && <p className="text-amber-800">دسته، نوع تجهیز و تعداد را تکمیل کنید یا در گفتگو توضیح دهید.</p>}

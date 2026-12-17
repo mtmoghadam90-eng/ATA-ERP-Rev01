@@ -2,7 +2,8 @@ import type { AuthUser } from "../../auth";
 import { loadSettings } from "../../settings";
 import { assistantUnavailableReason } from "../../../utils/assistant";
 import { defaultEquipmentTypes, type IntakeAnswer, type ProjectDraft } from "../../../utils/projectIntake";
-import { matchKnownCategory } from "../../../utils/productCategories";
+import { projectItemOptionName } from "../../../utils/projectItemOptions";
+import { matchKnownCategory, projectItemCategory } from "../../../utils/productCategories";
 import { loadApiKey, loadAssistantConfig } from "./assistantService";
 import { prepareDocumentParts, type AssistantInputFile } from "./attachments";
 import { readAgentDocuments } from "./documentMemory";
@@ -43,9 +44,15 @@ export function parseProjectDraft(raw: string, categories: string[], equipment: 
       customerInquiryNumber: field(data.customerInquiryNumber, 100), description: field(data.description, 12000),
       items: data.items.map((row: Record<string, unknown>) => {
         const quantity = row.quantity;
+        const categoryName = projectItemCategory(field(row.category, 100), categories);
+        const equipmentName = field(row.equipmentType, 200);
+        const category = matchKnownCategory(categoryName, categories) ?? "";
+        const equipmentType = matchKnownCategory(equipmentName, equipment) ?? "";
         return {
-          category: matchKnownCategory(field(row.category, 100), categories) ?? "",
-          equipmentType: matchKnownCategory(field(row.equipmentType, 200), equipment) ?? "",
+          category,
+          equipmentType,
+          proposedCategory: category ? undefined : projectItemOptionName("category", categoryName) || undefined,
+          proposedEquipmentType: equipmentType ? undefined : projectItemOptionName("equipmentType", equipmentName) || undefined,
           size: field(row.size, 100), tagNumber: field(row.tagNumber, 2000),
           quantity: typeof quantity === "number" && Number.isSafeInteger(quantity) && quantity > 0 && quantity < 1e15 ? quantity : null,
         };
@@ -98,7 +105,7 @@ export async function reviewProjectRequest(user: AuthUser, context: unknown, fil
         "name عنوان کوتاه پروژه، customerName نام خریدار، customerInquiryNumber شماره استعلام خود مشتری است. اطلاعات نامعلوم را خالی و تعداد نامعلوم را null بگذار. عدد نساز.",
         "برای مشخصات فنی هر مقدار را با عنوان سطر، واحد و سرستون همان جدول تطبیق بده. اگر چیدمان مبهم است، مشخصه را نامشخص بگذار و از کارشناس بپرس. اگر unreadableSections چیزی را مشخص کرده، دربارهٔ همان قسمت سؤال بپرس یا تصویر واضح بخواه.",
         "description شرح منظم و کامل شامل هر قلم، مشخصات، برند، واحد، شرایط فرایندی، زمان تحویل و موارد باز است. تگ‌ها و واحدها را عیناً حفظ کن.",
-        "برای هر قلم یک ردیف بساز. category و equipmentType فقط از دو فهرست زیر باشند. اگر گزینهٔ منطبق وجود ندارد خالی بگذار و نام اصلی را در شرح حفظ کن.",
+        "برای هر قلم یک ردیف بساز. برای category و equipmentType ابتدا گزینهٔ هم‌معنی را از دو فهرست زیر پیدا کن و عین همان نام را بفرست. اگر واقعاً گزینهٔ هم‌معنی نیست و نام از درخواست روشن است، یک نام عمومی برای تأیید کارشناس پیشنهاد بده. دسته حداکثر ۳۰ نویسه و نوع تجهیز حداکثر ۲۰۰ نویسه باشد. برند، مدل و تگ را جزو این دو نام نگذار. اگر معلوم نیست خالی بگذار.",
         JSON.stringify({ categories, equipment }),
       ].join("\n") },
       { role: "user", content: documentParts },
