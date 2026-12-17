@@ -829,17 +829,17 @@ head("Rich text field: the toolbar formats what is selected");
 head("Project intake: review in the form, no automatic save");
 {
   const realFetch = g.fetch;
-  const posts: FormData[] = [];
+  const posts: (FormData | string)[] = [];
   const applied: unknown[][] = [];
   const draft = { name: 'تأمین گیج', customerName: 'فولاد', customerInquiryNumber: 'R-23', description: 'شرح تجهیز',
     items: [{ category: 'فشار', equipmentType: 'گیج فشار', tagNumber: 'PT-11', size: 'DN25', quantity: null }] };
   g.fetch = async (path: string, init?: RequestInit) => {
     if (init?.method === 'POST') {
       if (path !== '/api/assistant/project-intake') throw new Error('unexpected write ' + path);
-      posts.push(init.body as FormData);
+      posts.push(init.body as FormData | string);
     }
     return { ok: true, status: 200, json: async () => ({ success: true, ok: true, reply: 'تعداد را بررسی کنید',
-      rows: [{id:'c1',companyName:'فولاد'}], draft: posts.length > 1 ? {...draft, items:[{...draft.items[0],quantity:3}]} : draft }) };
+      rows: [{id:'c1',companyName:'فولاد'}], documentMemory:{id:'project-doc',files:['request.txt']}, draft: posts.length > 1 ? {...draft, items:[{...draft.items[0],quantity:3}]} : draft }) };
   };
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
@@ -852,12 +852,13 @@ head("Project intake: review in the form, no automatic save");
     const picker = host.querySelector('input[type=file]')!;
     act(() => handlers(picker).onChange?.({target:{files:[new File(['tag-1'], 'request.txt')],value:''}}));
     await act(async () => button('ارسال').click());
-    ok('the file is sent directly with the project request', (posts[0]?.get('attachments') as File)?.name === 'request.txt');
+    ok('the file is sent directly with the project request', ((posts[0] as FormData)?.get('attachments') as File)?.name === 'request.txt');
     ok('a missing quantity is never defaulted to one', button('انتقال به فرم پروژه').disabled);
     ok('a draft and a customer suggestion do not change the form', !applied.length && host.textContent!.includes('فولاد'));
     act(() => handlers(host.querySelector('textarea')!).onChange?.({target:{value:'سه عدد'}}));
     await act(async () => button('ارسال').click());
-    const context = JSON.parse(String(posts[1].get('context')));
+    const context = JSON.parse(JSON.parse(String(posts[1])).context);
+    ok('follow-up sends the document reference without another file upload', context.documentId === 'project-doc' && typeof posts[1] === 'string');
     ok('follow-up sends the previous draft and the clarification', context.previous.items[0].tagNumber === 'PT-11' && context.question === 'سه عدد' && context.recent.length === 1);
     await act(async () => button('انتقال به فرم پروژه').click());
     ok('manual title preserved, no automatic customer, reviewed items transferred once', applied.length === 1 &&

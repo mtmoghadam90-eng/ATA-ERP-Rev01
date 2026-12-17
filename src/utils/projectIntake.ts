@@ -1,3 +1,5 @@
+import type { AssistantDocumentState } from "./assistantDocumentMemory";
+
 export interface RequestedEquipment {
   category: string;
   equipmentType: string;
@@ -19,7 +21,7 @@ export interface IntakeMessage {
   reply: string;
 }
 
-export type IntakeAnswer = { ok: true; reply: string; draft: ProjectDraft } | { ok: false; error: string };
+export type IntakeAnswer = AssistantDocumentState & ({ ok: true; reply: string; draft: ProjectDraft } | { ok: false; error: string });
 
 export const defaultEquipmentTypes = [
   'فلومتر کوریولیس', 'فلومتر التراسونیک', 'فلومتر الکترومغناطیسی', 'فلومتر توربینی',

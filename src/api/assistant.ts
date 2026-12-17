@@ -1,3 +1,4 @@
+import type { AssistantDocumentState } from "../utils/assistantDocumentMemory";
 import type { IntakeAnswer, IntakeMessage, ProjectDraft } from "../utils/projectIntake";
 import { api } from "./client";
 import type { WorkflowRule } from "../types";
@@ -80,7 +81,7 @@ export interface SuggestedItem extends NormalizedSuggestion {
   unitCost?: number | null;
 }
 
-export interface AdvisorAnswer {
+export interface AdvisorAnswer extends AssistantDocumentState {
   ok: boolean;
   reply?: string;
   error?: string;
@@ -137,9 +138,11 @@ export const assistantApi = {
     api.post<{ conversation: ConversationSummary }>("/api/assistant/conversations", {}),
   conversation: (id: string) =>
     api.get<{ conversation: ConversationSummary; turns: SavedAssistantTurn[]; documents?: ConversationDocument[] }>(`/api/assistant/conversations/${encodeURIComponent(id)}`),
-  reviewProject: (question: string, recent: IntakeMessage[], previous: ProjectDraft | null, files: File[]) => {
+  reviewProject: (question: string, recent: IntakeMessage[], previous: ProjectDraft | null, files: File[], documentId?: string) => {
+    const context = JSON.stringify({ question, recent: recent.slice(-6), previous, documentId });
+    if (!files.length) return api.postQuietly<IntakeAnswer>("/api/assistant/project-intake", { context });
     const body = new FormData();
-    body.append("context", JSON.stringify({ question, recent: recent.slice(-6), previous }));
+    body.append("context", context);
     for (const file of files) body.append("attachments", file);
     return api.postQuietly<IntakeAnswer>("/api/assistant/project-intake", body);
   },
@@ -168,10 +171,10 @@ export const assistantApi = {
   cancelAction: (id: string) =>
     api.post<{ proposal: AssistantProposal }>(`/api/assistant/actions/${id}/cancel`, {}),
 
-  advise: (messages: { role: "user" | "assistant"; content: string }[], attachments: File[]) => {
-    if (!attachments.length) return api.post<AdvisorAnswer>("/api/assistant/product-advisor", { messages });
+  advise: (messages: { role: "user" | "assistant"; content: string }[], attachments: File[], documentId?: string) => {
+    if (!attachments.length) return api.post<AdvisorAnswer>("/api/assistant/product-advisor", { messages, documentId });
     const body = new FormData();
-    body.append("messages", JSON.stringify(messages.slice(-12).map(turn => ({ ...turn, content: turn.content.slice(0, 3000) }))));
+    body.append("messages", JSON.stringify({ documentId, messages: messages.slice(-12).map(turn => ({ ...turn, content: turn.content.slice(0, 3000) })) }));
     for (const file of attachments) body.append("attachments", file);
     return api.postQuietly<AdvisorAnswer>("/api/assistant/product-advisor", body);
   },

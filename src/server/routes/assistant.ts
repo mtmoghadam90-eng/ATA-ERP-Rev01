@@ -152,6 +152,7 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
   app.post("/api/assistant/product-advisor", async (req, res) => {
     let release: (() => void) | null = null;
     try {
+      res.setHeader("Cache-Control", "private, no-store");
       const user = await authenticateBeforeBody(req, res, requireAssistant);
       if (!user) return;
       const denied = checkKeyAccess(user, "erp_products", "read");
@@ -159,10 +160,15 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
       const files = await readAssistantFiles(req, res, true);
       if (!files) return;
       release = files.release;
-      const body = (req.body ?? {}) as { messages?: unknown; attachments?: unknown };
+      const body = (req.body ?? {}) as { messages?: unknown; attachments?: unknown; documentId?: unknown };
       let raw: unknown = body.messages;
+      let documentId: unknown = body.documentId;
       if (req.is("multipart/form-data")) {
-        try { raw = JSON.parse(String(raw ?? "")); }
+        try {
+          const parsed = JSON.parse(String(raw ?? ""));
+          raw = Array.isArray(parsed) ? parsed : parsed?.messages;
+          documentId = parsed?.documentId;
+        }
         catch { res.status(400).json({ success: false, error: "پیام بررسی درخواست معتبر نیست." }); return; }
       }
       const entries = Array.isArray(raw) ? raw.slice(-20) : [];
@@ -186,7 +192,7 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
         .filter((url) => url.startsWith("/uploads/"))
         .slice(0, 10);
 
-      const answer = await askAdvisor(history, req.is("multipart/form-data") ? [] : attachments, user, files.attachments);
+      const answer = await askAdvisor(history, req.is("multipart/form-data") ? [] : attachments, user, files.attachments, documentId);
       if (await stillAuthorized(user, res)) res.json({ success: true, ...answer });
     } catch (err) {
       sendError(res, err, "POST /api/assistant/product-advisor");
