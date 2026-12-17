@@ -93,7 +93,7 @@ model.post("/v1/responses",(req,res)=>{
   }
   if (req.body.tools?.[0]?.name === "draft_project_request") {
     // Simulate a model that responds to text, but stalls on a file that needs OCR.
-    if (fileParts.some((part: { filename?: string }) => part.filename === "scan-timeout.pdf")) return;
+    if (fileParts.some((part: { filename?: string }) => part.filename === "scan-timeout.pdf" || part.filename === "readable-timeout.pdf")) return;
     return output([tool("draft_project_request", intakeDraft)]);
   }
   if (req.body.tools?.some((item: { name: string }) => item.name === "read_workspace_sample_code")) {
@@ -194,7 +194,7 @@ try{
   const hash=await bcrypt.hash("ci-fixture-only-"+randomUUID(),4);
   const makeUser=(assistant:boolean)=>db.user.create({data:{username:"ai-ci-"+randomUUID(),fullName:"CI fixture",passwordHash:hash,permissions:JSON.stringify({assistant,assistantActions:false,settings:false})}});
   const [u,v,denied]=await Promise.all([makeUser(true),makeUser(true),makeUser(false)]);
-  await db.appSetting.upsert({where:{id:"singleton"},create:{id:"singleton",data:JSON.stringify({assistant:{enabled:true,model:tariff.model,baseUrl:tariff.baseUrl,tariff,maxToolCalls:3,allowActions:true}})},update:{data:JSON.stringify({assistant:{enabled:true,model:tariff.model,baseUrl:tariff.baseUrl,tariff,maxToolCalls:3,allowActions:true}})}});
+  await db.appSetting.upsert({where:{id:"singleton"},create:{id:"singleton",data:JSON.stringify({assistant:{enabled:true,model:tariff.model,baseUrl:tariff.baseUrl,tariff,maxToolCalls:3,allowActions:true,workspaceApiMode:"chat-completions"}})},update:{data:JSON.stringify({assistant:{enabled:true,model:tariff.model,baseUrl:tariff.baseUrl,tariff,maxToolCalls:3,allowActions:true,workspaceApiMode:"chat-completions"}})}});
   invalidateSettingsCache();
   await db.assistantCredentials.upsert({where:{id:"default"},create:{id:"default",apiKey:"ci-fake-provider-key"},update:{apiKey:"ci-fake-provider-key"}});
   assert.equal((await request(denied.id,"/conversations")).status,403);
@@ -378,7 +378,14 @@ try{
   assert.equal(timedOut.data.ok, false);
   assert.match(timedOut.data.error, /۵|5/);
   assert.match(timedOut.data.error, /تصویر واضح/);
-  assert.equal(calls, beforeTimeout + 1, "an ambiguous timeout is not retried automatically");
+  assert.equal(calls, beforeTimeout + 1, "a scan timeout does not cause another attempt without readable text");
+  const callsBeforeTextRetry = calls;
+  const recovered = await reviewPdf("readable-timeout.pdf", lines);
+  assert.equal(recovered.data.ok, true);
+  assert.equal(calls, callsBeforeTextRetry + 2, "one text retry recovers an otherwise stalled file");
+  assert.match(JSON.stringify(lastResponsesBody.input), /Pressure Barg/);
+  assert.ok(!JSON.stringify(lastResponsesBody.input).includes("base64,"));
+
   await db.appSetting.update({ where: { id: "singleton" }, data: { data: JSON.stringify(config) } });
   invalidateSettingsCache();
   const pilot=(await request(u.id,"/conversations","POST",{})).data.conversation.id;

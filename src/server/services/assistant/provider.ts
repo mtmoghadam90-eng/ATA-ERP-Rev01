@@ -16,14 +16,7 @@ export interface ChatToolCall {
   arguments: string;
 }
 
-/**
- * A user message may carry pictures alongside its text.
- *
- * The OpenAI-compatible shape for that is an array of parts rather than a
- * string, and only a vision model accepts it — one that does not answers 400,
- * which `describeFailure` reports as the provider's own refusal rather than as
- * a fault here.
- */
+/** Content supplied to the model as text, an image, or an original document. */
 export type ChatContentPart =
   | { type: "text"; text: string }
   | { type: "image_url"; image_url: { url: string } }
@@ -62,9 +55,14 @@ export interface ChatRequest {
   timeoutSeconds: number;
 }
 
-export async function chat(request: ChatRequest, prepareFileFallback?: () => Promise<boolean>): Promise<ChatResult> {
+export type PrepareFileFallback = (reason: "rejected" | "timeout") => Promise<boolean>;
+
+export async function chat(request: ChatRequest, prepareFileFallback?: PrepareFileFallback): Promise<ChatResult> {
   const result = await callWithUsage(request);
-  if (!result.fileInputRejected || !prepareFileFallback || !await prepareFileFallback()) return result;
+  const reason = result.fileInputRejected ? "rejected" : result.timedOut ? "timeout" : null;
+  if (!reason || !prepareFileFallback || !await prepareFileFallback(reason)) return result;
+  // A timed-out request may still be billed. A second attempt needs its own
+  // reservation and access check, just as each ordinary model call does.
   return callWithUsage(request);
 }
 

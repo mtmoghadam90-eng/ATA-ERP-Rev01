@@ -1,4 +1,4 @@
-import type { ChatContentPart } from "./provider";
+import type { ChatContentPart, PrepareFileFallback } from "./provider";
 import fs from "node:fs/promises";
 import path from "node:path";
 import * as XLSX from "xlsx";
@@ -290,19 +290,26 @@ export function prepareDocumentParts(
   const attachmentStatus: { name: string; read: boolean; problem?: string }[] = originals.length
     ? originals.map(({ name }) => ({ name, read: true }))
     : activeDocuments.map(({ name, text, imageDataUrl, problem }) => ({ name, read: !!(text || imageDataUrl), problem }));
-  return {
-    documentParts,
-    attachmentStatus,
-    readExtracted,
-    recover: async () => {
-      if (!originals.length || retried) return false;
-      retried = true;
-      const files = await readExtracted();
-      // Keep the entire batch in the answer. A partial replacement could omit a
-      // required item from the draft without the reviewer knowing it was dropped.
-      if (files.some(file => !file.text && !file.imageDataUrl)) return false;
-      documentParts.splice(0, documentParts.length, ...extractedParts(question, files));
-      return true;
-    },
+  const recover: PrepareFileFallback = async reason => {
+    if (!originals.length || retried) return false;
+    retried = true;
+    const files = await readExtracted();
+    // A partial replacement could omit a required item from the draft. After
+    // a timeout, retry only when every file can become a smaller text input.
+    files.forEach((file, index) => {
+      if (!file.text && !file.imageDataUrl) {
+        attachmentStatus[index].read = false;
+        attachmentStatus[index].problem = file.problem || "متن قابل استخراج نیست.";
+      }
+    });
+    if (files.some(file => !file.text && (reason === "timeout" || !file.imageDataUrl))) return false;
+    if (reason === "timeout") {
+      const originalSize = originals.reduce((total, file) => total + file.buffer.length * 4 / 3, 0);
+      const textSize = files.reduce((total, file) => total + Buffer.byteLength(file.text ?? ""), 0);
+      if (textSize >= originalSize) return false;
+    }
+    documentParts.splice(0, documentParts.length, ...extractedParts(question, files));
+    return true;
   };
+  return { documentParts, attachmentStatus, readExtracted, recover };
 }

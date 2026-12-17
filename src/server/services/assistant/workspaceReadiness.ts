@@ -55,7 +55,7 @@ export async function testWorkspaceReadiness(user: AuthUser): Promise<WorkspaceR
   let input = 0;
   let output = 0;
   let cost = 0;
-  const run = async (request: Pick<ChatRequest, "messages" | "tools" | "requireTool">) => {
+  const run = async (request: Pick<ChatRequest, "messages" | "tools" | "requireTool"> & { timeoutSeconds?: number }) => {
     const response = await chat({ ...baseRequest, ...request });
     const prompt = validTokenCount(response.usage?.promptTokens);
     const completion = validTokenCount(response.usage?.completionTokens);
@@ -108,6 +108,7 @@ export async function testWorkspaceReadiness(user: AuthUser): Promise<WorkspaceR
     `Pressure, barg [min / normal / max]: ${pressure.join(" / ")}`,
   ]);
   const document = await run({
+    timeoutSeconds: config.timeoutSeconds,
     messages: [{ role: "user", content: [
       { type: "text", text: "Read the attached datasheet. Call report_datasheet with the tag and both series in min/normal/max order, separated by slashes. Append deg C to the temperature series and barg to the pressure series. Use ASCII digits." },
       { type: "input_file", filename: "workspace-sample.pdf", file_data: `data:application/pdf;base64,${pdf.toString("base64")}` },
@@ -140,7 +141,7 @@ export async function testWorkspaceReadiness(user: AuthUser): Promise<WorkspaceR
     label: "گزارش توکن و تعرفه مدل",
     state: allUsageReported && input > 0 && tariff ? "passed" : "failed",
     detail: !allUsageReported || input === 0
-      ? "سرویس تعداد توکن ورودی و خروجی همهٔ درخواست‌ها را گزارش نکرد."
+      ? "برای بعضی درخواست‌ها آمار کامل توکن دریافت نشد."
       : tariff ? undefined : "تعرفه معتبر ورودی و خروجی برای مدل و آدرس فعلی ثبت نشده است.",
   });
   return finish();

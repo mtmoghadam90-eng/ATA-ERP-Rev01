@@ -9,7 +9,7 @@ import {
   buildSystemPrompt, resolveAssistantConfig,
 } from "../../../utils/assistant";
 import { AssistantProposal } from "../../../utils/assistantActions";
-import { ChatMessage, type ChatContentPart, type ChatToolDefinition, chat } from "./provider";
+import { ChatMessage, type ChatContentPart, type ChatToolDefinition, type PrepareFileFallback, chat } from "./provider";
 import { prepareDocumentParts, type AssistantInputFile, type ReadableAttachment } from "./attachments";
 import { AssistantTool, assistantTools, durationAdjustment, durationTool, managementMetricsTool, projectLossReasonsTool, purchaseCostTool, toolDefinitions } from "./tools";
 import { assistantActionsFor, prepareProposal, mayUseAssistantActions } from "./actions";
@@ -337,7 +337,7 @@ export async function runAssistantTurn(input: {
   apiKey: string;
   companyName?: string;
   documentParts?: ChatContentPart[];
-  prepareFileFallback?: () => Promise<boolean>;
+  prepareFileFallback?: PrepareFileFallback;
   plannedReads?: PlannedRead[];
   mixed?: boolean;
 }, tools = assistantTools(), callModel = chat): Promise<AssistantAnswer> {

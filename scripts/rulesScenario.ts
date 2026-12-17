@@ -3903,7 +3903,7 @@ head("Product adviser: a suggestion is a preview of the line");
    * the question.
    */
   ok("what could not be read is reported back",
-    advisor.includes("read: !!(file.text || file.imageDataUrl)"));
+    advisor.includes("stored.problems.map(") && advisor.includes("attachments: readReport"));
   ok("and the panel shows it",
     readSrc("src/components/ProductAdvisorModal.tsx").includes("filter((a) => !a.read)"));
 
@@ -4689,7 +4689,7 @@ head("Assistant: a temperature the model refuses to be told");
       choices.push(JSON.parse(String(init?.body)).tool_choice);
       return choices.length === 1
         ? new Response('{"error":{"message":"Invalid value for tool_choice: required is not supported"}}', { status: 400 })
-        : new Response('{"choices":[{"message":{"content":"ready"}}]}');
+        : new Response('{"output_text":"ready"}');
     }) as typeof fetch;
     const fallback = await chat({
       baseUrl: "https://fixture.invalid/v1", apiKey: "fixture", model: "fixture", maxTokens: 100,
@@ -4736,17 +4736,13 @@ head("Assistant: a temperature the model refuses to be told");
   ok("the connection test sends the configured temperature",
     !/temperature: 0,/.test(service));
 
-  const provider = readSrc("src/server/services/assistant/provider.ts");
-  ok("a null temperature is left out of the body rather than sent as null",
-    provider.includes('typeof request.temperature === "number"'));
-  ok("and each refused parameter is dropped at most once",
-    provider.includes("dropped.has(refused)"));
-  /*
-   * Dropping the token cap is never an option — it is the only thing between a
-   * confused model and a bill. It is renamed instead.
-   */
-  ok("the token cap is renamed, never removed",
-    provider.includes("max_completion_tokens: request.maxTokens"));
+  const { buildResponsesBody } = await import("../src/server/services/assistant/responsesProvider");
+  const wire = JSON.parse(buildResponsesBody({
+    baseUrl: "https://fixture.invalid/v1", apiKey: "fixture", model: "fixture",
+    maxTokens: 100, timeoutSeconds: 5, temperature: null, messages: [{ role: "user", content: "گزارش فروش" }],
+  }));
+  ok("a null temperature is omitted from the Responses body", !("temperature" in wire));
+  eq("the output token cap is part of every Responses request", wire.max_output_tokens, 100);
 }
 
 head("Assistant actions: prepared, never written");
