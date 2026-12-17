@@ -2,7 +2,7 @@ import type { ChatRequest, ChatResult, ChatToolCall } from "./provider";
 import { unsupportedParameterFrom } from "../../../utils/assistant";
 
 /** Stateless transport. ERP owns the context and tool authorization. */
-export function buildResponsesBody(request: ChatRequest): string {
+export function buildResponsesBody(request: ChatRequest, sendToolChoice = true): string {
   const input: Record<string,unknown>[] = [];
   for (const message of request.messages) {
     if (message.role === "tool") {
@@ -20,7 +20,7 @@ export function buildResponsesBody(request: ChatRequest): string {
   }
   return JSON.stringify({model:request.model,input,store:false,max_output_tokens:request.maxTokens,
     ...(typeof request.temperature==="number"?{temperature:request.temperature}:{}),
-    ...(request.tools?.length?{tools:request.tools.map(t=>({type:"function",name:t.name,description:t.description,parameters:t.parameters,strict:false})),tool_choice:request.requireTool?"required":"auto",include:["reasoning.encrypted_content"]}:{}),
+    ...(request.tools?.length?{tools:request.tools.map(t=>({type:"function",name:t.name,description:t.description,parameters:t.parameters,strict:false})),...(sendToolChoice ? {tool_choice:request.requireTool?"required":"auto"} : {}),include:["reasoning.encrypted_content"]}:{}),
   });
 }
 
@@ -30,6 +30,7 @@ export async function callResponsesProvider(request: ChatRequest, accessCurrent?
   try {
     let response: Response;
     let attempt = request;
+    let sendToolChoice = true;
     for (;;) {
       if (accessCurrent && !await accessCurrent()) {
         return { ok: false, error: "اعتبار نشست یا دسترسی کاربر تغییر کرده است.", definitelyUnbilled: true };
@@ -37,23 +38,37 @@ export async function callResponsesProvider(request: ChatRequest, accessCurrent?
       response = await fetch(request.baseUrl + "/responses", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + request.apiKey },
-        body: buildResponsesBody(attempt),
+        body: buildResponsesBody(attempt, sendToolChoice),
         signal: controller.signal,
       });
       if (response.ok) break;
       const code = response.status;
-      const rejectsTemperature = code === 400 && typeof attempt.temperature === "number"
-        && unsupportedParameterFrom(code, await response.text()) === "temperature";
-      if (rejectsTemperature) {
+      const detail = code === 400 || code === 415 || code === 422 ? await response.text() : "";
+      const refusedParameter = unsupportedParameterFrom(code, detail);
+      if (typeof attempt.temperature === "number" && refusedParameter === "temperature") {
         attempt = { ...attempt, temperature: null };
         continue;
       }
+      if (sendToolChoice && attempt.tools?.length && refusedParameter === "tool_choice") {
+        sendToolChoice = false;
+        continue;
+      }
       if (!response.bodyUsed) await response.body?.cancel().catch(() => {});
-      return { ok: false, error: `Responses API پاسخ موفق نداد (HTTP ${code}). سازگاری مدل، کلید و تنظیمات را بررسی کنید.`, definitelyUnbilled: [401, 403, 404, 429].includes(code) };
+      const hasFile = request.messages.some(message => message.role === "user" && Array.isArray(message.content)
+        && message.content.some(part => part.type === "input_file" || part.type === "image_url"));
+      const fileInputRejected = hasFile && (code === 413 || code === 415 || (
+        (code === 400 || code === 422)
+        && /input_file|input_image|file_data|mime.type|file.{0,30}(?:type|format|support)|(?:pdf|image|file).{0,30}(?:unsupported|not supported)|(?:unsupported|not supported).{0,30}(?:pdf|image|file)/i.test(detail)
+      ));
+      if (fileInputRejected) {
+        return { ok: false, error: "سرویس مدل فایل یا تصویر را در این قالب نپذیرفت. متن یا تصویر دیگری بفرستید.",
+          fileInputRejected: true, definitelyUnbilled: true };
+      }
+      return { ok: false, error: `ارتباط با مدل موفق نبود (HTTP ${code}). آدرس، کلید و پشتیبانی مدل از Responses API را بررسی کنید.`, definitelyUnbilled: [401, 403, 404, 429].includes(code) };
     }
     const p=await response.json() as {status?:string;error?:unknown;output_text?:string;output?:Record<string,unknown>[];usage?:{input_tokens?:number;output_tokens?:number}};
     const usage=typeof p.usage?.input_tokens==="number"&&typeof p.usage?.output_tokens==="number"?{promptTokens:p.usage.input_tokens,completionTokens:p.usage.output_tokens}:undefined;
-    if(p.error || (p.status && p.status!=="completed")) return {ok:false,error:"پاسخ موتور جدید کامل نشد. سقف توکن یا سازگاری مدل را بررسی کنید.",usage};
+    if(p.error || (p.status && p.status!=="completed")) return {ok:false,error:"پاسخ مدل کامل نشد. سقف توکن یا سازگاری مدل را بررسی کنید.",usage};
     const items=Array.isArray(p.output)?p.output:[];
     const calls:ChatToolCall[]=[];
     const texts:string[]=[];
@@ -71,7 +86,7 @@ export async function callResponsesProvider(request: ChatRequest, accessCurrent?
       }
     }
     const content=texts.join("\n") || (typeof p.output_text==="string"?p.output_text:"");
-    if(!calls.length&&!content.trim()) return {ok:false,error:"موتور جدید پاسخ متنی یا ابزار قابل استفاده برنگرداند.",usage};
+    if(!calls.length&&!content.trim()) return {ok:false,error:"مدل پاسخ متنی یا ابزار قابل استفاده برنگرداند.",usage};
     return {ok:true,content,toolCalls:calls,responseItems:replay,usage};
   } catch {
     if (controller.signal.aborted) {

@@ -1,11 +1,11 @@
-import type { ChatContentPart } from "./provider";
+import type { ChatContentPart, PrepareFileFallback } from "./provider";
 import fs from "node:fs/promises";
 import path from "node:path";
 import * as XLSX from "xlsx";
 import sharp from "sharp";
 import { accessibleUpload } from "../uploadAccess";
 import type { AuthUser } from "../../auth";
-import { MAX_ASSISTANT_ATTACHMENT_BYTES } from "../../../utils/assistantAttachments";
+import { assistantAttachmentProblem, MAX_ASSISTANT_ATTACHMENT_BATCH_BYTES } from "../../../utils/assistantAttachments";
 
 /**
  * A customer's own documents, in something a model can read.
@@ -137,23 +137,33 @@ async function readPdf(buffer: Buffer, preserveLayout: boolean): Promise<string 
   }
 }
 
-async function readOne(url: string, budget: number, user: AuthUser): Promise<ReadableAttachment> {
-  const authorized = await accessibleUpload(url, user);
-  const name = authorized?.name || "فایل پیوست";
-  if (!authorized) return { name, problem: "فایل یافت نشد یا اجازه دسترسی به آن را ندارید." };
-  const filePath = authorized.filePath;
-
-  let buffer: Buffer;
-  try {
-    if ((await fs.stat(filePath)).size > MAX_ASSISTANT_ATTACHMENT_BYTES) {
-      return { name, problem: "حجم فایل برای تحلیل هوش مصنوعی بیش از ۱۲ مگابایت است." };
+/** Legacy proforma clients can still point to an existing authorized upload. */
+export async function loadAssistantUploads(urls: string[], user: AuthUser) {
+  const files: AssistantInputFile[] = [];
+  const problems: ReadableAttachment[] = [];
+  let remaining = MAX_ASSISTANT_ATTACHMENT_BATCH_BYTES;
+  for (const url of urls.slice(0, 10)) {
+    const authorized = await accessibleUpload(url, user);
+    if (!authorized) {
+      problems.push({ name: "فایل پیوست", problem: "فایل یافت نشد یا اجازه دسترسی به آن را ندارید." });
+      continue;
     }
-    buffer = await fs.readFile(filePath);
-  } catch {
-    return { name, problem: "این فایل خوانده نشد." };
+    const name = authorized.name || path.basename(authorized.filePath);
+    try {
+      const size = (await fs.stat(authorized.filePath)).size;
+      const problem = assistantAttachmentProblem({ name, size });
+      if (problem || size > remaining) {
+        problems.push({ name, problem: problem || "سقف حجم مجموع پیوست‌ها تکمیل شد." });
+        continue;
+      }
+      const buffer = await fs.readFile(authorized.filePath);
+      remaining -= buffer.length;
+      files.push({ name, buffer });
+    } catch {
+      problems.push({ name, problem: "این فایل خوانده نشد." });
+    }
   }
-
-  return readBufferedAttachment({ name, buffer }, path.extname(filePath).toLowerCase(), budget);
+  return { files, problems };
 }
 
 async function readBufferedAttachment(
@@ -214,10 +224,6 @@ async function readWithTextBudget<T>(
   return out;
 }
 
-export function readAttachments(urls: string[], user: AuthUser): Promise<ReadableAttachment[]> {
-  return readWithTextBudget(urls.slice(0, 10), (url, budget) => readOne(url, budget, user));
-}
-
 export function readWorkspaceAttachments(files: readonly AssistantInputFile[]): Promise<ReadableAttachment[]> {
   return readWithTextBudget(files, async (file, budget) => {
     const ext = path.extname(file.name).toLowerCase();
@@ -235,39 +241,75 @@ export function readWorkspaceAttachments(files: readonly AssistantInputFile[]): 
   });
 }
 
-export async function prepareDocumentParts(
-  question: string, attachmentsInput: readonly AssistantInputFile[], pdfMode: "text" | "native" | "prefer-text",
-  activeDocuments: readonly ReadableAttachment[] = [],
-) {
-  const files = attachmentsInput.length ? await readWorkspaceAttachments(attachmentsInput) : activeDocuments;
-  const pdfs = pdfMode === "text" ? [] : attachmentsInput.map((file, index) => {
-    if (!/\.pdf$/i.test(file.name)) return null;
-    // Intake can send the page text directly. Reserve the full PDF for documents
-    // whose text could not be extracted, such as scanned enquiries.
-    if (pdfMode === "prefer-text" && files[index]?.text) return null;
-    return file.buffer;
-  });
-  if (pdfs.reduce((n, buffer) => n + (buffer?.length ?? 0), 0) > 12 * 1024 * 1024) {
-    return { error: "حجم مجموع PDF برای تحلیل مستقیم بیش از ۱۲ مگابایت است." } as const;
-  }
-  const attachmentStatus = files.map((file, index) => {
-    const read = !!(pdfs[index] || file.text || file.imageDataUrl);
-    return { name: file.name, read, problem: read ? undefined : file.problem };
-  });
-  const documentParts: ChatContentPart[] = [{ type: "text", text: question }];
-  for (const [index, file] of files.entries()) {
-    if (file.text) documentParts.push({
+const documentMime: Record<string, string> = {
+  ".pdf": "application/pdf",
+  ".xls": "application/vnd.ms-excel",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".xlsm": "application/vnd.ms-excel.sheet.macroEnabled.12",
+  ".csv": "text/csv", ".txt": "text/plain", ".md": "text/markdown",
+  ".json": "application/json", ".xml": "application/xml", ".htm": "text/html", ".html": "text/html",
+};
+
+function extractedParts(question: string, files: readonly ReadableAttachment[]): ChatContentPart[] {
+  const parts: ChatContentPart[] = [{ type: "text", text: question }];
+  for (const file of files) {
+    if (file.text) parts.push({
       type: "text",
       text: JSON.stringify({ filename: file.name, extractedText: file.text }),
     });
     if (file.imageDataUrl) {
-      documentParts.push({ type: "text", text: `تصویر پیوست: ${file.name}` });
-      documentParts.push({ type: "image_url", image_url: { url: file.imageDataUrl } });
+      parts.push({ type: "text", text: `تصویر پیوست ${file.name}` });
+      parts.push({ type: "image_url", image_url: { url: file.imageDataUrl } });
     }
-    const pdf = pdfs[index];
-    if (pdf) documentParts.push({
-      type: "input_file", filename: file.name, file_data: `data:application/pdf;base64,${pdf.toString("base64")}`,
-    });
   }
-  return { files, attachmentStatus, documentParts };
+  return parts;
+}
+
+export function prepareDocumentParts(
+  question: string, originals: readonly AssistantInputFile[], activeDocuments: readonly ReadableAttachment[] = [],
+) {
+  const documentParts = extractedParts(question, originals.length ? [] : activeDocuments);
+  for (const { name, buffer } of originals) {
+    const ext = path.extname(name).toLowerCase();
+    const imageMime = IMAGE_TYPES[ext];
+    const data = buffer.toString("base64");
+    if (imageMime) {
+      documentParts.push({ type: "text", text: `تصویر پیوست ${name}` });
+      documentParts.push({ type: "image_url", image_url: { url: `data:${imageMime};base64,${data}` } });
+    } else {
+      documentParts.push({
+        type: "input_file", filename: name,
+        file_data: `data:${documentMime[ext] || "application/octet-stream"};base64,${data}`,
+      });
+    }
+  }
+  let extracted: Promise<readonly ReadableAttachment[]> | undefined;
+  const readExtracted = () => extracted ??= originals.length
+    ? readWorkspaceAttachments(originals) : Promise.resolve(activeDocuments);
+  let retried = false;
+  const attachmentStatus: { name: string; read: boolean; problem?: string }[] = originals.length
+    ? originals.map(({ name }) => ({ name, read: true }))
+    : activeDocuments.map(({ name, text, imageDataUrl, problem }) => ({ name, read: !!(text || imageDataUrl), problem }));
+  const recover: PrepareFileFallback = async reason => {
+    if (!originals.length || retried) return false;
+    retried = true;
+    const files = await readExtracted();
+    // A partial replacement could omit a required item from the draft. After
+    // a timeout, retry only when every file can become a smaller text input.
+    files.forEach((file, index) => {
+      if (!file.text && !file.imageDataUrl) {
+        attachmentStatus[index].read = false;
+        attachmentStatus[index].problem = file.problem || "متن قابل استخراج نیست.";
+      }
+    });
+    if (files.some(file => !file.text && (reason === "timeout" || !file.imageDataUrl))) return false;
+    if (reason === "timeout") {
+      const originalSize = originals.reduce((total, file) => total + file.buffer.length * 4 / 3, 0);
+      const textSize = files.reduce((total, file) => total + Buffer.byteLength(file.text ?? ""), 0);
+      if (textSize >= originalSize) return false;
+    }
+    documentParts.splice(0, documentParts.length, ...extractedParts(question, files));
+    return true;
+  };
+  return { documentParts, attachmentStatus, readExtracted, recover };
 }

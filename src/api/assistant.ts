@@ -46,7 +46,6 @@ export interface AssistantAnswer {
 export interface AssistantConfigResponse {
   config: {
     enabled: boolean;
-    workspaceApiMode?: 'chat-completions' | 'responses';
     baseUrl: string;
     model: string;
     systemPrompt: string;
@@ -169,17 +168,13 @@ export const assistantApi = {
   cancelAction: (id: string) =>
     api.post<{ proposal: AssistantProposal }>(`/api/assistant/actions/${id}/cancel`, {}),
 
-  /**
-   * Reads a customer's enquiry and proposes items for the proforma.
-   *
-   * `attachments` are `/uploads/...` URLs from the ordinary upload endpoint;
-   * the server reads the files itself rather than taking their contents from
-   * the browser.
-   */
-  advise: (
-    messages: { role: "user" | "assistant"; content: string }[],
-    attachments: string[],
-  ) => api.post<AdvisorAnswer>("/api/assistant/product-advisor", { messages, attachments }),
+  advise: (messages: { role: "user" | "assistant"; content: string }[], attachments: File[]) => {
+    if (!attachments.length) return api.post<AdvisorAnswer>("/api/assistant/product-advisor", { messages });
+    const body = new FormData();
+    body.append("messages", JSON.stringify(messages.slice(-12).map(turn => ({ ...turn, content: turn.content.slice(0, 3000) }))));
+    for (const file of attachments) body.append("attachments", file);
+    return api.postQuietly<AdvisorAnswer>("/api/assistant/product-advisor", body);
+  },
 
   /**
    * Turns a sentence into a workflow rule, for the editor to show.

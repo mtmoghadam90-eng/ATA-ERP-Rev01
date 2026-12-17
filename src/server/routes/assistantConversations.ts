@@ -1,14 +1,13 @@
 import type express from "express";
-import multer from "multer";
 import { randomUUID } from "node:crypto";
 import { getDb } from "../db";
 import { AuthUser, checkKeyAccess, sameAuthenticatedAccess } from "../auth";
 import { findAuthUser } from "../services/userService";
 import { answerWorkspaceQuestion, loadAssistantConfig, type AssistantAnswer, type WorkspaceSource } from "../services/assistant/assistantService";
-import type { AssistantInputFile, ReadableAttachment } from "../services/assistant/attachments";
-import { authenticateBeforeBody, createRequestSlots, readRequestBody, refuseBody } from "../requestBodies";
+import type { ReadableAttachment } from "../services/assistant/attachments";
+import { authenticateBeforeBody, refuseBody } from "../requestBodies";
 import { sendError } from "./types";
-import { assistantAttachmentProblem, MAX_ASSISTANT_ATTACHMENTS, MAX_ASSISTANT_ATTACHMENT_BYTES } from "../../utils/assistantAttachments";
+import { readAssistantFiles } from "./assistantFiles";
 import { reviewProjectRequest } from "../services/assistant/projectIntake";
 import { assistantUnavailableReason } from "../../utils/assistant";
 
@@ -17,19 +16,6 @@ type SavedTurn = { role: "user" | "assistant"; content: string; failed?: boolean
 
 const pageSize = 30;
 const summary = { id: true, title: true, updatedAt: true } as const;
-const MAX_MULTIPART_BYTES = MAX_ASSISTANT_ATTACHMENTS * MAX_ASSISTANT_ATTACHMENT_BYTES + 160 * 1024;
-const parseAttachments = multer({
-  storage: multer.memoryStorage(),
-  defParamCharset: "utf8",
-  limits: {
-    fileSize: MAX_ASSISTANT_ATTACHMENT_BYTES + 1,
-    files: MAX_ASSISTANT_ATTACHMENTS,
-    fields: 1,
-    fieldSize: 128 * 1024,
-    parts: MAX_ASSISTANT_ATTACHMENTS + 2,
-  },
-}).array("attachments", MAX_ASSISTANT_ATTACHMENTS);
-
 function readTurns(value: string): SavedTurn[] {
   return JSON.parse(value) as SavedTurn[];
 }
@@ -53,7 +39,6 @@ function responseText(answer: AssistantAnswer): string {
 }
 
 export function registerConversationRoutes(app: express.Express, guard: Guard): void {
-  const takeAttachmentSlot = createRequestSlots(2);
   // History may contain earlier cost and customer data. A permission change
   // revokes the whole previous epoch, rather than trying to redact model prose.
   const owner = async (req: express.Request, res: express.Response) => {
@@ -126,40 +111,11 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
         refuseBody(req, res, 400, "گزارش‌گیری فقط از اطلاعات ERP انجام می‌شود.");
         return;
       }
-      const attachments: AssistantInputFile[] = [];
-      if (req.is("multipart/form-data")) {
-        const config = await loadAssistantConfig();
-        if (!config.enabled) {
-          refuseBody(req, res, 503, assistantUnavailableReason(config, false));
-          return;
-        }
-        releaseAttachmentSlot = takeAttachmentSlot();
-        if (!releaseAttachmentSlot) {
-          refuseBody(req, res, 429, "درخواست‌های دارای پیوست در حال پردازش‌اند. کمی صبر کنید و دوباره تلاش کنید.");
-          return;
-        }
-        if (Number(req.headers["content-length"]) > MAX_MULTIPART_BYTES) {
-          refuseBody(req, res, 413, "حجم پیوست‌های درخواست بیش از حد مجاز است.");
-          return;
-        }
-        try {
-          if (!await readRequestBody(req, res, parseAttachments, { timeoutMs: 120_000, wireLimit: MAX_MULTIPART_BYTES })) return;
-        } catch (err) {
-          const oversized = err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE";
-          refuseBody(req, res, oversized ? 413 : 400, oversized
-            ? "حجم هر پیوست نباید بیشتر از ۱۲ مگابایت باشد."
-            : "پیام و حداکثر ۳ فایل معتبر ارسال کنید.");
-          return;
-        }
-        for (const file of (req.files as Express.Multer.File[] | undefined) ?? []) {
-          const problem = assistantAttachmentProblem({ name: file.originalname, size: file.size });
-          if (problem) {
-            refuseBody(req, res, 400, problem);
-            return;
-          }
-          attachments.push({ name: file.originalname.slice(-255), buffer: file.buffer });
-        }
-      } else if (req.body?.attachments !== undefined
+      const files = await readAssistantFiles(req, res);
+      if (!files) return;
+      const { attachments } = files;
+      releaseAttachmentSlot = files.release;
+      if (!req.is("multipart/form-data") && req.body?.attachments !== undefined
         && (!Array.isArray(req.body.attachments) || req.body.attachments.length > 0)) {
         refuseBody(req, res, 400, "پیوست‌ها را همراه فایل پیام ارسال کنید.");
         return;
