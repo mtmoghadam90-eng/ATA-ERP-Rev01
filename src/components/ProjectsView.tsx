@@ -1,5 +1,7 @@
 import AssistantDrawer from './AssistantDrawer';
 import ProjectIntake from './ProjectIntake';
+import ProjectItemOptionSelect from './ProjectItemOptionSelect';
+import type { ProjectItemOption } from '../utils/projectItemOptions';
 import { defaultEquipmentTypes } from '../utils/projectIntake';
 import CustomerEditButton from './CustomerEditButton';
 
@@ -855,8 +857,12 @@ export default function ProjectsView({
 
   // The company's own category list — the one the products screen and every
   // report group by — rather than four hardcoded codes.
-  const equipmentTypes = settings?.dropdownItems?.equipmentTypes ?? defaultEquipmentTypes;
-  const itemCategories = settings?.dropdownItems?.categories ?? [];
+  const [addedOptions, setAddedOptions] = useState<Record<ProjectItemOption, string[]>>({ category: [], equipmentType: [] });
+  const equipmentTypes = [...new Set([...(settings?.dropdownItems?.equipmentTypes ?? defaultEquipmentTypes), ...addedOptions.equipmentType])];
+  const itemCategories = [...new Set([...(settings?.dropdownItems?.categories ?? []), ...addedOptions.category])];
+  const includeItemOption = (kind: ProjectItemOption, value: string) => {
+    setAddedOptions(current => current[kind].includes(value) ? current : { ...current, [kind]: [...current[kind], value] });
+  };
   const normalizeItemCategory = (raw: any): string => itemCategoryFromText(raw, itemCategories);
 
   const faToEnDigitsLocal = (str: any): string => {
@@ -998,31 +1004,13 @@ export default function ProjectsView({
       )
     );
   };
-  const handleItemCategoryChange = (index, cat) => {
-    setItemsNeeded(
-      itemsNeeded.map((item, i) => {
-        if (i !== index) return item;
-        const updatedName = buildGenericItemName(cat, item.equipmentType || "", item.size || "");
-        return {
-          ...item,
-          category: cat,
-          name: updatedName
-        };
-      })
-    );
-  };
-  const handleItemEquipmentTypeChange = (index, eqType) => {
-    setItemsNeeded(
-      itemsNeeded.map((item, i) => {
-        if (i !== index) return item;
-        const updatedName = buildGenericItemName(item.category || "", eqType, item.size || "");
-        return {
-          ...item,
-          equipmentType: eqType,
-          name: updatedName
-        };
-      })
-    );
+  const changeItemOption = (target: typeof itemsNeeded[number], kind: ProjectItemOption, value: string) => {
+    setItemsNeeded(current => current.map(item => {
+      if (item !== target) return item;
+      const updated = { ...item, [kind]: value };
+      updated.name = buildGenericItemName(updated.category || "", updated.equipmentType || "", updated.size || "");
+      return updated;
+    }));
   };
   const handleItemSizeChange = (index, sz) => {
     setItemsNeeded(
@@ -4154,7 +4142,7 @@ export default function ProjectsView({
                   <AssistantDrawer title="بررسی درخواست با هوش مصنوعی" compact disabled={saving}>
                     {close => <ProjectIntake
                       current={{ name, description, customerInquiryNumber, customerId, itemCount: itemsNeeded.length }}
-                      categories={itemCategories} equipment={equipmentTypes}
+                      categories={itemCategories} equipment={equipmentTypes} onOptionAdded={includeItemOption}
                       onApply={(values, items, customer) => {
                         if (values.name) setName(values.name);
                         if (values.description) setDescription(values.description);
@@ -4850,9 +4838,9 @@ export default function ProjectsView({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4">
                 {/* Requested Products Multi-Row Block */}
                 <div className="md:col-span-2 space-y-3 pt-3 border-t border-slate-100">
-                  <div className="flex justify-between items-center">
+                  <div className="flex flex-wrap justify-between items-center gap-2">
                     <label className="text-xs font-bold text-slate-700">محصولات یا اقلام درخواستی کارفرما / مشتری</label>
-                    <div className="flex gap-2 items-center">
+                    <div className="flex flex-wrap gap-2 items-center">
                       {addProduct && (
                         <button
                           type="button"
@@ -4941,49 +4929,21 @@ export default function ProjectsView({
                             <div className="grid grid-cols-12 gap-2 items-end">
                               {isGeneric ? (
                                 <>
-                                  {/* Category selection */}
-                                  <div className="col-span-3 space-y-1">
-                                    <label className="text-[10px] font-bold text-slate-500 block">دسته کالا *</label>
-                                    {(() => {
-                                      const current = projectItemCategory(item.category, itemCategories);
-                                      return (
-                                        <select
-                                          value={current}
-                                          onChange={(e) => handleItemCategoryChange(index, e.target.value)}
-                                          className="w-full border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white text-right outline-none focus:ring-1 focus:ring-sky-500 font-bold text-slate-700"
-                                          data-project-item-category
-                                        >
-                                          {!current && <option value="">-- انتخاب دسته --</option>}
-                                          {/* A value no longer in the list is drawn, not rewritten to the first option. */}
-                                          {current && !itemCategories.includes(current) && (
-                                            <option value={current} disabled>{current}</option>
-                                          )}
-                                          {itemCategories.map((cat) => (
-                                            <option key={cat} value={cat}>{cat}</option>
-                                          ))}
-                                        </select>
-                                      );
-                                    })()}
+                                  <div className="col-span-6 lg:col-span-3 self-start">
+                                    <ProjectItemOptionSelect kind="category" options={itemCategories}
+                                      value={projectItemCategory(item.category, itemCategories)}
+                                      onChange={value => changeItemOption(item, 'category', value)}
+                                      onAdded={value => { includeItemOption('category', value); changeItemOption(item, 'category', value); }}/>
                                   </div>
-
-                                  {/* Equipment Type select */}
-                                  <div className="col-span-3 space-y-1">
-                                    <label className="text-[10px] font-bold text-slate-500 block">نوع تجهیز *</label>
-                                    <select
+                                  <div className="col-span-6 lg:col-span-3 self-start">
+                                    <ProjectItemOptionSelect kind="equipmentType" options={equipmentTypes} required
                                       value={item.equipmentType || ''}
-                                      onChange={(e) => handleItemEquipmentTypeChange(index, e.target.value)}
-                                      className="w-full border border-slate-200 rounded-lg px-2 py-1 text-xs bg-white text-right outline-none focus:ring-1 focus:ring-sky-500 font-bold text-slate-700"
-                                      required
-                                    >
-                                      <option value="">-- انتخاب تجهیز --</option>
-                                      {equipmentTypes.map((eq, eqIdx) => (
-                                        <option key={eqIdx} value={eq}>{eq}</option>
-                                      ))}
-                                    </select>
+                                      onChange={value => changeItemOption(item, 'equipmentType', value)}
+                                      onAdded={value => { includeItemOption('equipmentType', value); changeItemOption(item, 'equipmentType', value); }}/>
                                   </div>
 
                                   {/* Size input */}
-                                  <div className="col-span-2 space-y-1">
+                                  <div className="col-span-4 lg:col-span-2 space-y-1">
                                     <label className="text-[10px] font-bold text-slate-500 block">سایز</label>
                                     <input
                                       type="text"
@@ -4995,7 +4955,7 @@ export default function ProjectsView({
                                   </div>
 
                                   {/* Tag Number input */}
-                                  <div className="col-span-2 space-y-1">
+                                  <div className="col-span-4 lg:col-span-2 space-y-1">
                                     <label className="text-[10px] font-bold text-slate-500 block">تگ نامبر</label>
                                     <input
                                       type="text"
@@ -5008,7 +4968,7 @@ export default function ProjectsView({
                                 </>
                               ) : (
                                 <>
-                                  <div className="col-span-7 space-y-1">
+                                  <div className="col-span-12 lg:col-span-7 space-y-1">
                                     <label className="text-[10px] font-bold text-slate-500 block">انتخاب کالا از انبار *</label>
                                     <SearchableSelect wrapperClassName="flex-1 min-w-0"
                                       value={item.productId}
@@ -5065,7 +5025,7 @@ export default function ProjectsView({
                                   </div>
 
                                   {/* Tag Number input */}
-                                  <div className="col-span-3 space-y-1">
+                                  <div className="col-span-8 lg:col-span-3 space-y-1">
                                     <label className="text-[10px] font-bold text-slate-500 block">تگ نامبر</label>
                                     <input
                                       type="text"
@@ -5079,7 +5039,7 @@ export default function ProjectsView({
                               )}
 
                               {/* Quantity */}
-                              <div className="col-span-1 space-y-1">
+                              <div className="col-span-3 lg:col-span-1 space-y-1">
                                 <label className="text-[10px] font-bold text-slate-500 block text-center">تعداد</label>
                                 <input
                                   type="number"

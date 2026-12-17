@@ -44,6 +44,7 @@ import { RICH_COLOURS, RICH_MARKS, TABLE_SKELETON } from "../src/utils/richText"
 import { SPEC_IMAGE_FOLDER, specImageLine } from "../src/utils/specImages";
 import PurchaseOrderDocuments from "../src/components/PurchaseOrderDocuments";
 import type { PurchaseOrderDocument } from "../src/utils/purchaseOrderDocuments";
+import ProjectItemOptionSelect from "../src/components/ProjectItemOptionSelect";
 import ProjectIntake from "../src/components/ProjectIntake";
 import AssistantPanel from "../src/components/AssistantPanel";
 import NumberField from "../src/components/NumberField";
@@ -824,6 +825,48 @@ head("Rich text field: the toolbar formats what is selected");
 
   act(() => { root.unmount(); });
   host.remove();
+}
+
+head("Project item options: add manually or confirm a suggestion without submitting the form");
+{
+  const realFetch = g.fetch;
+  const posts: { url: string; kind: string; value: string }[] = [];
+  let submits = 0;
+  let kind: 'category' | 'equipmentType' = 'category';
+  g.fetch = async (url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    posts.push({ url, ...body });
+    return { ok: true, status: 201, json: async () => ({ success: true, value: body.value }) };
+  };
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  function Form() {
+    const [value, setValue] = useState('');
+    const [options, setOptions] = useState<string[]>([]);
+    return React.createElement('form', { onSubmit: event => { event.preventDefault(); submits++; } },
+      React.createElement(ProjectItemOptionSelect, {
+        kind, value, options,
+        suggestion: kind === 'equipmentType' ? 'سوئیچ موقعیت' : undefined,
+        onChange: setValue, onAdded: added => { setOptions(old => [...old, added]); setValue(added); },
+      }));
+  }
+  const button = (text: string) => [...host.querySelectorAll('button')].find(el => el.textContent?.trim() === text);
+  try {
+    await act(async () => root.render(React.createElement(Form, { key: kind })));
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="افزودن دسته کالا"]')?.click());
+    const input = host.querySelector('input')!;
+    act(() => handlers(input).onChange?.({ target: { value: 'موقعیت' } }));
+    await act(async () => button('تأیید و افزودن')?.click());
+    ok('manual quick-add selects the category and does not submit the project', host.querySelector('select')?.value === 'موقعیت' && submits === 0);
+    kind = 'equipmentType';
+    await act(async () => root.render(React.createElement(Form, { key: kind })));
+    ok('the suggestion is visible with no write and no selected value', host.textContent!.includes('سوئیچ موقعیت') && posts.length === 1 && !host.querySelector('select')!.value);
+    await act(async () => button('بررسی و افزودن')?.click());
+    ok('review opens the suggested name without saving', host.querySelector('input')?.value === 'سوئیچ موقعیت' && posts.length === 1);
+    await act(async () => button('تأیید و افزودن')?.click());
+    ok('only confirmation saves and selects the suggested type', posts.length === 2 && posts[1].url === '/api/projects/item-options' &&
+      posts[1].kind === 'equipmentType' && host.querySelector('select')?.value === 'سوئیچ موقعیت' && submits === 0);
+  } finally { act(() => root.unmount()); host.remove(); g.fetch = realFetch; }
 }
 
 head("Project intake: review in the form, no automatic save");

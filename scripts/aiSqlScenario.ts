@@ -12,6 +12,7 @@ import express from "express";
 import bcrypt from "bcryptjs";
 import { getDb, disconnectDb } from "../src/server/db";
 import { findAuthUser } from "../src/server/services/userService";
+import { registerProjectRoutes } from "../src/server/routes/projects";
 import { registerAssistantRoutes } from "../src/server/routes/assistant";
 import { checkKeyAccess } from "../src/server/auth";
 import { invalidateSettingsCache } from "../src/server/settings";
@@ -75,7 +76,7 @@ function mockSource(input: string) {
 const intakeDraft = {
   reply: "تأیید کنید", name: "گیج", customerName: "فولاد", customerInquiryNumber: "R-2",
   description: "شرح", customerId: "untrusted",
-  items: [{ category: "invalid", equipmentType: "گیج فشار", quantity: 2, size: "DN50", tagNumber: "PT-8", productId: "untrusted" }],
+  items: [{ category: "موقعیت", equipmentType: "گیج فشار", quantity: 2, size: "DN50", tagNumber: "PT-8", productId: "untrusted" }],
 };
 let lastResponsesBody: any;
 let lastCaptureBody: any;
@@ -183,7 +184,7 @@ const requireAuth=async(req:express.Request,res:express.Response)=>{
   if(!user){res.status(401).json({success:false});return null;}
   return user;
 };
-registerAssistantRoutes(app,{
+const routeDeps: Parameters<typeof registerAssistantRoutes>[1] = {
   requireAuth,
   requireKeyAccess:async(req,res,key,mode)=>{
     const u=await requireAuth(req,res);if(!u)return null;
@@ -191,7 +192,9 @@ registerAssistantRoutes(app,{
     return u;
   },
   reissueSession:()=>{},
-});
+};
+registerAssistantRoutes(app, routeDeps);
+registerProjectRoutes(app, routeDeps);
 const server=app.listen(0,"127.0.0.1");await once(server,"listening");
 const a=server.address();if(!a||typeof a==="string")throw new Error("app address");
 const base=`http://127.0.0.1:${a.port}/api/assistant`;
@@ -227,9 +230,30 @@ try{
   assert.equal((await request(noProjects.id,"/project-intake","POST",intake())).status,403);
   assert.equal(calls, callsBeforeIntake);
   const projectCount = await db.project.count();
+  const settingsBeforeDraft = (await db.appSetting.findUniqueOrThrow({ where: { id: "singleton" } })).data;
   const review = await request(u.id, "/project-intake", "POST", intake());
   assert.equal(review.data.ok,true);
-  assert.equal(review.data.draft.items[0].category,"");
+  assert.equal(review.data.draft.items[0].category, "");
+  assert.equal(review.data.draft.items[0].proposedCategory, "موقعیت");
+  assert.equal((await db.appSetting.findUniqueOrThrow({ where: { id: "singleton" } })).data, settingsBeforeDraft,
+    "the agent proposes a missing category without adding it");
+  const addOption = async (userId: string, kind: string, value: string) => {
+    const response = await fetch(`http://127.0.0.1:${a.port}/api/projects/item-options`, {
+      method: "POST", headers: { "content-type": "application/json", "x-ci-user": userId }, body: JSON.stringify({ kind, value }),
+    });
+    return { status: response.status, data: await response.json() as { value?: string } };
+  };
+  assert.equal((await addOption(noProjects.id, "category", "موقعیت")).status, 403);
+  assert.equal((await addOption(u.id, "industries", "موقعیت")).status, 400);
+  assert.equal((await addOption(u.id, "category", "X".repeat(31))).status, 400);
+  assert.equal((await addOption(u.id, "category", "موقعیت")).status, 201);
+  assert.deepEqual(await addOption(u.id, "category", "موقعيت"), { status: 200, data: { success: true, value: "موقعیت" } });
+  assert.equal((await addOption(u.id, "equipmentType", "سوئیچ موقعیت")).status, 201);
+  const updatedSettings = JSON.parse((await db.appSetting.findUniqueOrThrow({ where: { id: "singleton" } })).data);
+  assert.equal(updatedSettings.assistant.model, tariff.model);
+  assert.equal(updatedSettings.dropdownItems.categories.filter((s: string) => s === "موقعیت").length, 1);
+  assert.ok(updatedSettings.dropdownItems.equipmentTypes.includes("گیج فشار"));
+  assert.ok(updatedSettings.dropdownItems.equipmentTypes.includes("سوئیچ موقعیت"));
   assert.equal(review.data.draft.items[0].quantity,2);
   assert.ok(!JSON.stringify(review.data).includes("untrusted"));
   const intakeFile = lastCaptureBody.input.at(-1).content.find((part: { filename?: string }) => part.filename === "inquiry.txt");
@@ -245,7 +269,10 @@ try{
   const beforeFollowUp = calls;
   assert.equal((await request(v.id, "/project-intake", "POST", intakeFollowUp)).data.ok,false);
   assert.equal(calls, beforeFollowUp, "a different user cannot use the saved document ID");
-  assert.equal((await request(u.id, "/project-intake", "POST", intakeFollowUp)).data.ok,true);
+  const following = await request(u.id, "/project-intake", "POST", intakeFollowUp);
+  assert.equal(following.data.ok, true);
+  assert.equal(following.data.draft.items[0].category, "موقعیت", "a confirmed option is offered in subsequent agent requests");
+  assert.equal(following.data.draft.items[0].proposedCategory, undefined);
   assert.equal(calls, beforeFollowUp + 1, "follow-up does not reprocess the original file");
   assert.match(JSON.stringify(lastResponsesBody.input), /intake-marker-128/);
   assert.ok(!JSON.stringify(lastResponsesBody.input).includes("base64,"));
