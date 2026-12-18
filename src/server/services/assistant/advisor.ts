@@ -4,11 +4,12 @@ import { AuthUser, canSeeCosts, checkKeyAccess } from "../../auth";
 import { loadSettings } from "../../settings";
 import { getTodayShamsi } from "../../../dateUtils";
 import { landedUnitCostOf } from "../../../utils/costOfGoods";
-import { ChatMessage, ChatToolDefinition, chat } from "./provider";
+import { ChatMessage, ChatToolDefinition, chat, type ChatResult } from "./provider";
 import { loadApiKey, loadAssistantConfig } from "./assistantService";
 import { loadAssistantUploads, prepareDocumentParts, readWorkspaceAttachments, type AssistantInputFile, type ReadableAttachment } from "./attachments";
 import { readAgentDocuments } from "./documentMemory";
 import type { readProformaProjectContext } from "./proformaProjectContext";
+import { asksForRequestComparison, recordedRequestReview } from "./proformaRecordedReview";
 import type { AssistantDocumentState } from "../../../utils/assistantDocumentMemory";
 import { normalizeSuggestion, type AdvisorTechnicalProposal } from "../../../utils/advisorSuggestion";
 
@@ -490,7 +491,9 @@ export async function askAdvisor(
     projectDocuments.push(...savedFiles.documents);
     session.retain(context.documents, savedFiles);
   }
-  const documents = prepareDocumentParts(history.at(-1)?.content || "درخواست مشتری در پیوست است.", [], [...projectDocuments, ...context.documents]);
+  const question = history.at(-1)?.content || "درخواست مشتری در پیوست است.";
+  const comparesRequest = !!session && asksForRequestComparison(question);
+  const documents = prepareDocumentParts(question, [], [...projectDocuments, ...context.documents]);
   const readReport = documents.attachmentStatus;
 
   const messages: ChatMessage[] = [{
@@ -526,16 +529,37 @@ export async function askAdvisor(
     return remainingFileCount > 0 ? [...readReport, { name: "مدارک درخواست پروژه", read: false,
       problem: `${remainingFileCount.toLocaleString("fa-IR")} فایل دیگر در این نوبت بررسی نشد.` }] : readReport;
   };
+  const tools = [SEARCH_TOOL, SUGGEST_TOOL, ...(mayPrice ? [PRICE_TOOL] : []), ...(session ? [REQUEST_SOURCE_TOOL] : [])];
+  const retryable = (result: ChatResult) => result.incomplete === "output_limit" || result.incomplete === "unknown";
+  let shortened = false;
 
   for (let round = 0; round < config.maxToolCalls; round++) {
-    const result = await chat({
+    const request = {
       ...model,
-      usageContext: { actor: user, feature: 'product-advisor' },
+      usageContext: { actor: user, feature: 'product-advisor' as const },
       messages,
-      tools: [SEARCH_TOOL, SUGGEST_TOOL, ...(mayPrice ? [PRICE_TOOL] : []), ...(session ? [REQUEST_SOURCE_TOOL] : [])],
-    });
+      tools,
+    };
+    let result = await chat({ ...request, reasoningEffort: shortened ? "low" : undefined });
+    if (retryable(result) && !shortened) {
+      shortened = true;
+      // Reuse gathered evidence and completed tools. The requested token cap
+      // and the usual usage recheck apply to the retry too.
+      messages[0] = { role: "system", content: messages[0].content +
+        "\nپاسخ قبلی پیش از تکمیل پایان یافت. این بار کوتاه پاسخ بده. نتیجهٔ اصلی، مغایرت‌های مهم و موارد نامشخص را در چند بند کوتاه بگو. جزئیات فرعی را حذف کن. اگر یک منبع ضروری هنوز خوانده نشده، فقط همان را با ابزار بخوان." };
+      result = await chat({ ...request, reasoningEffort: "low" });
+    }
 
-    if (!result.ok) return { ok: false, error: result.error, attachments: reportOf(), documentMemory };
+    if (!result.ok) {
+      if (session && comparesRequest && (retryable(result) || result.timedOut)) {
+        const recorded = await session.project.readItems(1);
+        return {
+          ok: true, reply: recordedRequestReview(question, session.form, recorded.rows, recorded.more),
+          attachments: reportOf(), documentMemory,
+        };
+      }
+      return { ok: false, error: result.error, attachments: reportOf(), documentMemory };
+    }
 
     const calls = result.toolCalls ?? [];
     if (calls.length === 0) {
@@ -650,9 +674,11 @@ export async function askAdvisor(
     }
   }
 
+  const recorded = session && comparesRequest ? await session.project.readItems(1) : undefined;
   return {
     ok: true,
-    reply: "بررسی طولانی شد. اگر پیشنهادها کامل نیست، درخواست را دقیق‌تر بگویید.",
+    reply: recorded ? recordedRequestReview(question, session?.form, recorded.rows, recorded.more)
+      : "بررسی طولانی شد. اگر پیشنهادها کامل نیست، درخواست را دقیق‌تر بگویید.",
     items,
     margin,
     attachments: reportOf(),

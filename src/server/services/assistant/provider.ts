@@ -36,6 +36,7 @@ export interface ChatResult {
   error?: string;
   timedOut?: boolean;
   fileInputRejected?: boolean;
+  incomplete?: "output_limit" | "content_filter" | "unknown";
   usage?: { promptTokens: number; completionTokens: number };
   /** The request was blocked locally or explicitly refused before inference. */
   definitelyUnbilled?: boolean;
@@ -51,6 +52,7 @@ export interface ChatRequest {
   requireTool?: boolean;
   /** null leaves it to the model — see `AssistantConfig.temperature`. */
   temperature?: number | null;
+  reasoningEffort?: "low";
   maxTokens: number;
   timeoutSeconds: number;
 }

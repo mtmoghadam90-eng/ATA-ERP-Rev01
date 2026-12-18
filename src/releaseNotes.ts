@@ -7,6 +7,9 @@ interface ReleaseNote {
 // Add new releases at the top with a higher ID, even for releases on the same day.
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { id: 32, date: '2026-12-18', changes: [
+    { title: 'ادامهٔ بررسی پس از پاسخ ناتمام مدل', description: 'راهنمای پیش‌فاکتور در صورت ناتمام ماندن پاسخ، یک بار برای پاسخ کوتاه‌تر تلاش می‌کند. در بررسی تطابق، اگر مدل باز هم کامل پاسخ ندهد، نتیجهٔ اولیهٔ مقایسهٔ اطلاعات ثبت‌شده و موارد نیازمند بررسی را نشان می‌دهد.' },
+  ] },
   { id: 31, date: '2026-12-18', changes: [
     { title: 'همهٔ منابع مرحلهٔ بررسی درخواست', description: 'راهنمای پیش‌فاکتور شرح و اقلام پروژه، متن فعالیت‌های بررسی درخواست و مدارک همان مرحله را یک‌جا بررسی می‌کند. در پرونده‌های بزرگ می‌تواند صفحه‌ها و فایل‌های مرتبط را به‌تدریج بخواند.' },
   ] },
