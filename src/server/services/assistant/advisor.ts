@@ -649,8 +649,10 @@ export async function askAdvisor(
               if (original) {
                 [extracted] = await extractRequestFiles(user, model, session.projectId, [original], query || question);
                 rereadOriginals.set(key, extracted);
-                const sourceIndex = sources.indexOf(file);
-                if (extracted.text) sources[sourceIndex] = { ...file, text: [file.text, extracted.text].filter(Boolean).join("\n") };
+                const sourceIndex = projectDocuments.slice(1).length + index - 1;
+                if (extracted.text) {
+                  sources[sourceIndex] = { ...file, text: [sources[sourceIndex]?.text, extracted.text].filter(Boolean).join("\n") };
+                }
               }
             }
             value = extracted ? advisorDocumentPage(extracted, page)

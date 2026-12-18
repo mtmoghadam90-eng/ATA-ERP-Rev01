@@ -13,7 +13,7 @@ import {
 } from "../services/assistant/actions";
 import { getTodayShamsi } from "../../dateUtils";
 import { askAdvisor, indexAdvisorDocument } from "../services/assistant/advisor";
-import { advisorFileFingerprint, removeAdvisorOriginal, saveAdvisorOriginal } from "../services/assistant/advisorLibrary";
+import { advisorFileFingerprint, removeAdvisorOriginal, saveAdvisorOriginal, uniqueAdvisorFileName } from "../services/assistant/advisorLibrary";
 import { advisorId, emptyAdvisorSession, openAdvisorSession, type AdvisorSessionState } from "../services/assistant/proformaAdvisorSession";
 import { readProformaProjectContext } from "../services/assistant/proformaProjectContext";
 import { draftWorkflowRule } from "../services/assistant/workflowDraft";
@@ -208,7 +208,8 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
           documents: session.state.documents.map(document => document.name) });
         return;
       }
-      const document = await indexAdvisorDocument(file, user, typeof projectId === "string" ? projectId : undefined);
+      const name = uniqueAdvisorFileName(file.name, session.state.documents);
+      const document = await indexAdvisorDocument({ ...file, name }, user, typeof projectId === "string" ? projectId : undefined);
       if (!(await stillAuthorized(user, res))) return;
       originalId = await saveAdvisorOriginal(file);
       const documents = [...session.state.documents, { ...document, originalId, fingerprint }];

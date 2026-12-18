@@ -21,6 +21,16 @@ export function advisorFileFingerprint(file: AssistantInputFile) {
   return createHash("sha256").update(file.name).update("\0").update(file.buffer).digest("hex");
 }
 
+export function uniqueAdvisorFileName(name: string, documents: readonly AdvisorDocument[]) {
+  const taken = new Set(documents.map(file => file.name));
+  if (!taken.has(name)) return name;
+  const extension = path.extname(name);
+  const stem = name.slice(0, name.length - extension.length);
+  let suffix = 2;
+  while (taken.has(`${stem} (${suffix})${extension}`)) suffix++;
+  return `${stem} (${suffix})${extension}`;
+}
+
 export async function saveAdvisorOriginal(file: AssistantInputFile) {
   const id = randomUUID();
   await fs.mkdir(libraryDir, { recursive: true, mode: 0o700 });
