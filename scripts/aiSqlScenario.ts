@@ -107,6 +107,10 @@ model.post("/v1/responses",(req,res)=>{
     for (const part of fileParts) {
       if (part.type === "input_file") originalFilesSeen.set(part.filename, (originalFilesSeen.get(part.filename) ?? 0) + 1);
     }
+    if (fileParts.some((part: { filename?: string }) => part.filename?.endsWith("older-request.pdf"))) {
+      return res.json({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" },
+        output: [], usage: { input_tokens: 100, output_tokens: 20 } });
+    }
     if (fileParts.some((part: { filename?: string }) => part.filename === "scan-timeout.pdf" || part.filename === "readable-timeout.pdf")) return;
     const files = JSON.parse(fileParts[0].text) as { index: number; name: string }[];
     return output([tool("capture_document_contents", { files: files.map(({ index, name }) => {
@@ -138,6 +142,15 @@ model.post("/v1/responses",(req,res)=>{
   }
   if (req.body.tools?.some((item: { name: string }) => item.name === "suggest_items")) {
     const request = JSON.stringify(input.at(-1));
+    if (request.includes("CI-legacy-quote-match")) {
+      const inputs = JSON.stringify(input);
+      assert.match(inputs, /CI-legacy-recorded-request/);
+      assert.match(inputs, /CI-legacy-quote-specs/);
+      assert.match(request, /CI-legacy-PDF-pressure/);
+      assert.match(request, /older-scan\.pdf/);
+      assert.match(request, /متن قابل استخراج ندارد/);
+      return output([message("بازه فشار را می‌توان از متن درخواست بررسی کرد. جزئیات فایل اسکن‌شده نامشخص است.")]);
+    }
     if (request.includes("حاشیه سود ۲۰ درصد") && req.body.tools.some((item: { name: string }) => item.name === "suggest_quote_margin")) {
       return output([tool("suggest_quote_margin", { margin: 20 })]);
     }
@@ -580,6 +593,48 @@ try{
   assert.match(JSON.stringify(lastResponsesBody.input), /Pressure Barg/);
   assert.equal(originalFilesSeen.get(scanLabel), 1, "follow-up reuses the extracted project file");
   assert.doesNotMatch(JSON.stringify(lastResponsesBody.input), /base64,/);
+
+  const legacyProject = await projectFixture("CI-LEGACY-QUOTE", u.id);
+  const legacyAttachments = [];
+  for (const [name, content] of [
+    ["older-request.pdf", samplePdf(["CI-legacy-PDF-pressure 10 bar"])],
+    ["older-scan.pdf", samplePdf([])],
+  ] as const) {
+    const filename = `${randomUUID()}.pdf`;
+    const file = path.join(scanFolder, filename);
+    orderUploadFixturePaths.push(file, `${file}.upload-info.json`);
+    await writeFile(file, content, { flag: "wx" });
+    await saveUploadInfo(file, u.id, name);
+    legacyAttachments.push({ url: `/uploads/projects/${filename}`, name });
+  }
+  await db.project.update({ where: { id: legacyProject.id }, data: {
+    description: "CI-legacy-recorded-request", attachments: JSON.stringify(legacyAttachments),
+  } });
+  const legacyResponse = await fetch(`http://127.0.0.1:${a.port}/api/proformas`, { method: "POST",
+    headers: { "x-ci-user": u.id, "content-type": "application/json" },
+    body: JSON.stringify({
+      proformaNumber: "CI-LEGACY-TECH", proformaType: "TECHNICAL", projectId: legacyProject.id,
+      customerId: testCustomer.id, issueDate: "1405/09/03",
+      items: [{ productName: "Pressure gauge", techSpecs: "CI-legacy-quote-specs 10 bar" }],
+    }),
+  });
+  assert.equal(legacyResponse.status, 201);
+  const legacyQuote = (await legacyResponse.json() as { proforma: { id: string } }).proforma;
+  assert.equal(await db.projectIntakeHistory.count({ where: { projectId: legacyProject.id } }), 0);
+  const legacyQuestion = {
+    projectId: legacyProject.id, quoteId: legacyQuote.id, form: JSON.stringify({ rows: [{ specs: "CI-legacy-quote-specs 10 bar" }] }),
+    messages: [{ role: "user", content: "آیا این پیش‌فاکتور با درخواست مشتری تطابق دارد؟ CI-legacy-quote-match" }],
+  };
+  const legacyAnswer = await request(u.id, "/product-advisor", "POST", legacyQuestion);
+  assert.equal(legacyAnswer.data.ok, true);
+  assert.match(legacyAnswer.data.reply, /بازه فشار/);
+  const legacyLabel = "مدرک درخواست پروژه: older-request.pdf";
+  assert.equal(originalFilesSeen.get(legacyLabel), 1);
+  assert.deepEqual(legacyAnswer.data.attachments.slice(-2).map((file: {read: boolean}) => file.read), [true, false]);
+  const legacyHistory = await request(u.id, `/product-advisor/session?projectId=${legacyProject.id}&quoteId=${legacyQuote.id}`);
+  assert.deepEqual(legacyHistory.data.turns[1].attachments, legacyAnswer.data.attachments);
+  assert.equal((await request(u.id, "/product-advisor", "POST", legacyQuestion)).data.ok, true);
+  assert.equal(originalFilesSeen.get(legacyLabel), 1, "follow-up reuses the text fallback");
 
   const pricingUser = await db.user.create({ data: {
     username: "ai-pricing-" + randomUUID(), fullName: "CI fixture", passwordHash: hash,

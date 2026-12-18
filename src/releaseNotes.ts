@@ -7,6 +7,9 @@ interface ReleaseNote {
 // Add new releases at the top with a higher ID, even for releases on the same day.
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { id: 30, date: '2026-12-18', changes: [
+    { title: 'ادامهٔ بررسی پیش‌فاکتور با مدارک موجود', description: 'اگر مدل نتواند پیوست‌های پروژه را کامل بخواند، راهنما بررسی را با شرح و اقلام ثبت‌شده و متن قابل استخراج فایل‌ها ادامه می‌دهد و محدودیت هر پیوست را نشان می‌دهد.' },
+  ] },
   { id: 29, date: '2026-12-18', changes: [
     { title: 'هشدارهای راهنمای پیش‌فاکتور', description: 'خالی بودن کد کالا و تگ اختیاری در فهرست موارد نیازمند بررسی نمایش داده نمی‌شود. اگر برای ردیف مرتبط در درخواست پروژه تگ ثبت شده باشد، جاافتادن آن یادآوری می‌شود.' },
   ] },

@@ -269,7 +269,7 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
           turns: answer.ok ? [...session.state.turns, last, {
             role: "assistant", content: (answer.reply ?? "پاسخ بدون متن.").slice(0, 8000),
             items: answer.items?.map(({ unitCost: _cost, priceRial: _price, ...item }) => item),
-            margin: answer.margin, targetKey: rowKey,
+            margin: answer.margin, targetKey: rowKey, attachments: answer.attachments,
           }] : session.state.turns,
           documents: retained,
           projectFiles,

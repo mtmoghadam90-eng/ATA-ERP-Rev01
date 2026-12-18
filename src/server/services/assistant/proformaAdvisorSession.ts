@@ -1,12 +1,12 @@
 import { isAdvisorDraftId } from "../../../utils/proformaAdvisorScope";
-import type { SuggestedItem } from "./advisor";
+import type { AdvisorAnswer, SuggestedItem } from "./advisor";
 import { getDb } from "../../db";
 import { checkKeyAccess, type AuthUser } from "../../auth";
 import { visibilityClause as projectVisibility } from "../projectService";
 import { visibilityClause as quoteVisibility } from "../proformaService";
 import type { ReadableAttachment } from "./attachments";
 
-export type AdvisorHistoryTurn = { role: "user" | "assistant"; content: string; items?: SuggestedItem[]; margin?: number; targetKey?: string };
+export type AdvisorHistoryTurn = { role: "user" | "assistant"; content: string; items?: SuggestedItem[]; margin?: number; targetKey?: string; attachments?: AdvisorAnswer["attachments"] };
 export type AdvisorSessionState = {
   turns: AdvisorHistoryTurn[];
   documents: ReadableAttachment[];

@@ -3905,7 +3905,7 @@ head("Product adviser: a suggestion is a preview of the line");
   ok("what could not be read is reported back",
     advisor.includes("stored.problems.map(") && advisor.includes("attachments: readReport"));
   ok("and the panel shows it",
-    readSrc("src/components/ProductAdvisorModal.tsx").includes("filter((a) => !a.read)"));
+    readSrc("src/components/ProductAdvisorModal.tsx").includes("filter((a) => !a.read || a.problem)"));
 
   /* Adding a line touches the form, not the database. */
   const form = readSrc("src/components/ProformasView.tsx");
