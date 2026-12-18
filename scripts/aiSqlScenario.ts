@@ -142,6 +142,17 @@ model.post("/v1/responses",(req,res)=>{
   }
   if (req.body.tools?.some((item: { name: string }) => item.name === "suggest_items")) {
     const request = JSON.stringify(input.at(-1));
+    if (input.some((entry: {role?: string; content?: unknown}) =>
+      entry.role === "user" && JSON.stringify(entry.content ?? "").includes("CI-request-review-all"))) {
+      const inputs = JSON.stringify(input);
+      assert.match(inputs, /CI-request-review-note/);
+      assert.match(inputs, /CI-manual-request-document/);
+      assert.doesNotMatch(inputs, /CI-post-quote-private/);
+      const file = input.find((entry: {type?: string}) => entry.type === "function_call_output");
+      if (!file) return output([tool("read_project_request", { section: "file", index: 11 })]);
+      assert.match(file.output, /CI-linked-activity-document/);
+      return output([message("مدرک تکمیلی فعالیت بررسی درخواست هم بررسی شد.")]);
+    }
     if (request.includes("CI-legacy-quote-match")) {
       const inputs = JSON.stringify(input);
       assert.match(inputs, /CI-legacy-recorded-request/);
@@ -635,6 +646,45 @@ try{
   assert.deepEqual(legacyHistory.data.turns[1].attachments, legacyAnswer.data.attachments);
   assert.equal((await request(u.id, "/product-advisor", "POST", legacyQuestion)).data.ok, true);
   assert.equal(originalFilesSeen.get(legacyLabel), 1, "follow-up reuses the text fallback");
+
+  const uploadRequestText = async (name: string, content: string) => {
+    const filename = `${randomUUID()}.txt`;
+    const file = path.join(scanFolder, filename);
+    orderUploadFixturePaths.push(file, `${file}.upload-info.json`);
+    await writeFile(file, content, { flag: "wx" });
+    await saveUploadInfo(file, u.id, name);
+    return { name, url: `/uploads/projects/${filename}` };
+  };
+  for (let index = 0; index < 7; index++) {
+    legacyAttachments.push(await uploadRequestText(`request-${index}.txt`, `CI-request-file-${index}`));
+  }
+  const manualRequest = await uploadRequestText("request-manual.txt", "CI-manual-request-document");
+  const activityAttachment = await uploadRequestText("request-activity.txt", "CI-linked-activity-document");
+  const laterAttachment = await uploadRequestText("supplier-order.txt", "CI-post-quote-private-document");
+  await db.project.update({ where: { id: legacyProject.id }, data: {
+    attachments: JSON.stringify(legacyAttachments),
+    manualDocuments: JSON.stringify([
+      { ...manualRequest, folderName: "درخواست مشتری و استعلام اولیه" },
+      { ...laterAttachment, folderName: "سفارشات خرید تامین‌کنندگان" },
+    ]),
+  } });
+  const requestGroup = await db.projectCategoryGroup.create({ data: {
+    projectId: legacyProject.id, categoryId: randomUUID(), categoryName: "بررسي درخواست",
+  } });
+  const orderGroup = await db.projectCategoryGroup.create({ data: {
+    projectId: legacyProject.id, categoryId: randomUUID(), categoryName: "سفارشات خرید تامین‌کنندگان",
+  } });
+  await db.projectActivity.createMany({ data: [
+    { groupId: requestGroup.id, text: "CI-request-review-note", attachments: JSON.stringify([activityAttachment, legacyAttachments[0]]) },
+    { groupId: orderGroup.id, text: "CI-post-quote-private-note", attachmentUrl: laterAttachment.url },
+  ] });
+  const completeReview = await request(u.id, "/product-advisor", "POST", {
+    ...legacyQuestion, messages: [{ role: "user", content: "همهٔ منابع مرحله بررسی درخواست را بخوان CI-request-review-all" }],
+  });
+  assert.equal(completeReview.data.ok, true);
+  assert.match(completeReview.data.reply, /مدرک تکمیلی/);
+  assert.ok(completeReview.data.attachments.some((file: {name: string}) => file.name.endsWith("request-activity.txt")));
+  assert.equal(originalFilesSeen.get("مدرک درخواست پروژه: supplier-order.txt"), undefined);
 
   const pricingUser = await db.user.create({ data: {
     username: "ai-pricing-" + randomUUID(), fullName: "CI fixture", passwordHash: hash,
