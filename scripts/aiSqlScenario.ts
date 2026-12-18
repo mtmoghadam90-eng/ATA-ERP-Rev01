@@ -143,10 +143,14 @@ model.post("/v1/responses",(req,res)=>{
   }
   if (req.body.tools?.some((item: { name: string }) => item.name === "suggest_items")) {
     const request = JSON.stringify(input.at(-1));
-    if (/CI-answer-recovery|CI-answer-stays-incomplete/.test(request)) {
+    if (/CI-answer-recovery|CI-answer-stays-incomplete|CI-answer-provider-failed/.test(request)) {
       quoteAttempts.push({ cap: req.body.max_output_tokens, effort: req.body.reasoning?.effort });
       assert.match(request, /CI-project-only-marker-5371/);
       assert.match(JSON.stringify(input), /Body: SS304/);
+      if (request.includes("CI-answer-provider-failed")) {
+        return res.json({ status: "failed", error: { code: "server_error" }, output: [],
+          usage: { input_tokens: 100, output_tokens: 0 } });
+      }
       if (request.includes("CI-answer-recovery") && req.body.reasoning?.effort === "low") {
         return output([message("جنس بدنه با درخواست یکسان نیست.")]);
       }
@@ -632,7 +636,10 @@ try{
   assert.match(recordedReview.data.reply, /تعداد درخواست 2 و تعداد پیش‌فاکتور 3/);
   assert.match(recordedReview.data.reply, /SS316L.*SS304/);
   assert.doesNotMatch(recordedReview.data.reply, /CI-incomplete-output-discarded/);
-  assert.deepEqual(quoteAttempts.map(attempt => attempt.effort), [undefined, "low", undefined, "low"]);
+  const providerFailed = await compareRequest("CI-answer-provider-failed");
+  assert.equal(providerFailed.data.ok, true);
+  assert.match(providerFailed.data.reply, /بررسی اولیه از داده‌های ثبت‌شده/);
+  assert.deepEqual(quoteAttempts.map(attempt => attempt.effort), [undefined, "low", undefined, "low", undefined]);
   assert.equal(new Set(quoteAttempts.map(attempt => attempt.cap)).size, 1, "the configured output cap stays in force");
   assert.equal(originalFilesSeen.get(scanLabel), captureCount + 1, "the retry and follow-up do not resend the original PDF");
 

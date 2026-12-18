@@ -73,20 +73,21 @@ export async function callResponsesProvider(request: ChatRequest, accessCurrent?
       }
       return { ok: false, error: `ارتباط با مدل موفق نبود (HTTP ${code}). آدرس، کلید و پشتیبانی مدل از Responses API را بررسی کنید.`, definitelyUnbilled: [401, 403, 404, 429].includes(code) };
     }
-    const p=await response.json() as {status?:string;error?:unknown;incomplete_details?:{reason?:string};output_text?:string;output?:Record<string,unknown>[];usage?:{input_tokens?:number;output_tokens?:number}};
+    const p=await response.json() as {status?:string;error?:{code?:string};incomplete_details?:{reason?:string};output_text?:string;output?:Record<string,unknown>[];usage?:{input_tokens?:number;output_tokens?:number}};
     const usage=typeof p.usage?.input_tokens==="number"&&typeof p.usage?.output_tokens==="number"?{promptTokens:p.usage.input_tokens,completionTokens:p.usage.output_tokens}:undefined;
+    if (p.error?.code === "content_filter" || p.incomplete_details?.reason === "content_filter") {
+      return { ok: false, incomplete: "content_filter", error: "سرویس مدل تولید پاسخ را طبق سیاست محتوای خود متوقف کرد.", usage };
+    }
     if (p.status === "incomplete") {
       switch (p.incomplete_details?.reason) {
         case "max_output_tokens":
           return { ok: false, incomplete: "output_limit", error: "مدل پیش از تمام‌کردن پاسخ به سقف خروجی رسید.", usage };
-        case "content_filter":
-          return { ok: false, incomplete: "content_filter", error: "سرویس مدل تولید پاسخ را طبق سیاست محتوای خود متوقف کرد.", usage };
         default:
           return { ok: false, incomplete: "unknown", error: "سرویس مدل پاسخ را ناتمام پایان داد و علت را مشخص نکرد.", usage };
       }
     }
     if (p.error || (p.status && p.status !== "completed")) {
-      return { ok: false, error: "سرویس مدل درخواست را با وضعیت ناموفق پایان داد.", usage };
+      return { ok: false, generationFailed: true, error: "سرویس مدل درخواست را با وضعیت ناموفق پایان داد.", usage };
     }
     const items=Array.isArray(p.output)?p.output:[];
     const calls:ChatToolCall[]=[];
@@ -105,7 +106,7 @@ export async function callResponsesProvider(request: ChatRequest, accessCurrent?
       }
     }
     const content=texts.join("\n") || (typeof p.output_text==="string"?p.output_text:"");
-    if(!calls.length&&!content.trim()) return {ok:false,error:"مدل پاسخ متنی یا ابزار قابل استفاده برنگرداند.",usage};
+    if(!calls.length&&!content.trim()) return {ok:false,generationFailed:true,error:"مدل پاسخ متنی یا ابزار قابل استفاده برنگرداند.",usage};
     return {ok:true,content,toolCalls:calls,responseItems:replay,usage};
   } catch {
     if (controller.signal.aborted) {

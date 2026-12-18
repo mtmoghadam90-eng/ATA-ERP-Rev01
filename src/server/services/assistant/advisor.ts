@@ -551,7 +551,7 @@ export async function askAdvisor(
     }
 
     if (!result.ok) {
-      if (session && comparesRequest && (retryable(result) || result.timedOut)) {
+      if (session && comparesRequest && (retryable(result) || result.generationFailed || result.timedOut)) {
         const recorded = await session.project.readItems(1);
         return {
           ok: true, reply: recordedRequestReview(question, session.form, recorded.rows, recorded.more),

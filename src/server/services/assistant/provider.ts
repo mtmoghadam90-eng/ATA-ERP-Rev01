@@ -37,6 +37,7 @@ export interface ChatResult {
   timedOut?: boolean;
   fileInputRejected?: boolean;
   incomplete?: "output_limit" | "content_filter" | "unknown";
+  generationFailed?: boolean;
   usage?: { promptTokens: number; completionTokens: number };
   /** The request was blocked locally or explicitly refused before inference. */
   definitelyUnbilled?: boolean;
