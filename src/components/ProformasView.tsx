@@ -1921,10 +1921,10 @@ export default function ProformasView({
   const handleDuplicateItemLine = (index: number) => {
     const source = items[index];
     if (!source) return;
-    const { id: _id, advisorRowKey: _advisorRowKey, ...copy } = source;
+    const { id: _id, ...copy } = source;
     const newItems = [
       ...items.slice(0, index + 1),
-      { ...copy, editorKey: ++editorKey.current },
+      { ...copy, advisorRowKey: undefined, editorKey: ++editorKey.current },
       ...items.slice(index + 1),
     ];
     setItems(newItems);

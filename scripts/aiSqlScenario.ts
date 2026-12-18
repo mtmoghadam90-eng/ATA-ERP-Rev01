@@ -133,6 +133,9 @@ model.post("/v1/responses",(req,res)=>{
   }
   if (req.body.tools?.some((item: { name: string }) => item.name === "suggest_items")) {
     const request = JSON.stringify(input.at(-1));
+    if (request.includes("حاشیه سود ۲۰ درصد") && req.body.tools.some((item: { name: string }) => item.name === "suggest_quote_margin")) {
+      return output([tool("suggest_quote_margin", { margin: 20 })]);
+    }
     if (request.includes("کد سفارش و مغایرت") && !input.some((entry: {type?: string}) => entry.type === "function_call_output")) {
       return output([tool("suggest_items", { items: [{
         productName: "Pressure transmitter TX", match: "new", sku: "INVENTED-SKU",
@@ -551,6 +554,21 @@ try{
   assert.match(JSON.stringify(lastResponsesBody.input), /Pressure Barg/);
   assert.equal(originalFilesSeen.get(scanLabel), 1, "follow-up reuses the extracted project file");
   assert.doesNotMatch(JSON.stringify(lastResponsesBody.input), /base64,/);
+
+  const pricingUser = await db.user.create({ data: {
+    username: "ai-pricing-" + randomUUID(), fullName: "CI fixture", passwordHash: hash,
+    permissions: JSON.stringify({ assistant: true, costs: true }),
+  } });
+  const priceQuestion = {
+    projectId: advisorProject.id, draftId: anotherDraft, targetKey: "test-row-2",
+    messages: [{ role: "user", content: "با حاشیه سود ۲۰ درصد قیمت بده" }],
+  };
+  assert.equal((await request(u.id, "/product-advisor", "POST", priceQuestion)).data.margin, undefined);
+  const priceAdvice = await request(pricingUser.id, "/product-advisor", "POST", priceQuestion);
+  assert.equal(priceAdvice.data.ok, true);
+  assert.equal(priceAdvice.data.margin, 20);
+  assert.equal(priceAdvice.data.targetKey, "test-row-2");
+  assert.equal((await request(pricingUser.id, draftPath.replace(draftId, anotherDraft))).data.turns[1].margin, 20);
 
   const itemPatch = advisorTechnicalPatch({ productName: "پیش‌نویس ردیف" }, suggested);
   assert.ok(!("error" in itemPatch));
