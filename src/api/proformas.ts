@@ -11,6 +11,7 @@ import { ListResponse, api } from "./client";
 
 export interface ProformaItemRow {
   id: string;
+  advisorRowKey?: string | null;
   lineNo: number;
   productId: string | null;
   variantId: string | null;

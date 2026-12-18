@@ -135,6 +135,7 @@ export function detailToProforma(detail: ProformaDetail): Proforma {
     notes: detail.notes ?? "",
     items: (detail.items ?? []).map((item) => ({
       id: item.id,
+      advisorRowKey: item.advisorRowKey ?? undefined,
       productId: item.productId ?? "",
       variantId: item.variantId ?? undefined,
       productName: item.productName,
@@ -227,6 +228,7 @@ export function proformaToWriteInput(proforma: Partial<Proforma>): ProformaWrite
       // re-inserts every line with a fresh id. It is how a save by a user who
       // cannot see costs is matched to the stored line so its cost survives.
       id: item.id || null,
+      advisorRowKey: item.advisorRowKey,
       productId: item.productId || null,
       variantId: item.variantId || null,
       productName: item.productName,

@@ -325,6 +325,7 @@ export interface Supplier {
 
 export interface ProformaItem {
   id: string;
+  advisorRowKey?: string;
   productId: string;
   variantId?: string;
   productName: string;

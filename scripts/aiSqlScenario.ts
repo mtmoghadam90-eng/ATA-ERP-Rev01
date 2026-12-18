@@ -559,7 +559,7 @@ try{
     body: JSON.stringify({
       proformaNumber: "CI-ADVISOR-TECH", proformaType: "TECHNICAL", projectId: advisorProject.id,
       customerId: testCustomer.id, issueDate: "1405/09/03", advisorDraftId: draftId,
-      items: [{ productName: "پیش‌نویس ردیف", ...itemPatch.patch }],
+      items: [{ productName: "پیش‌نویس ردیف", ...itemPatch.patch, advisorRowKey: "test-row-1" }],
     }),
   });
   assert.equal(quoteResult.status, 201);
@@ -574,6 +574,18 @@ try{
   const savedSession = await request(u.id, savedPath);
   assert.equal(savedSession.status, 200);
   assert.equal(savedSession.data.turns[1].items[0].orderCode, "TX-316-2F");
+  assert.equal(savedSession.data.turns[1].targetKey, savedLine.advisorRowKey);
+  const quoteEdit = await fetch(`http://127.0.0.1:${a.port}/api/proformas/${savedQuote.id}`, { method: "PUT",
+    headers: { "x-ci-user": u.id, "content-type": "application/json" },
+    body: JSON.stringify({ items: [
+      { productName: "یک ردیف جدید" },
+      { id: savedLine.id, productName: savedLine.productName, ...itemPatch.patch },
+    ] }),
+  });
+  assert.equal(quoteEdit.status, 200);
+  const movedLine = await db.proformaItem.findFirstOrThrow({ where: { proformaId: savedQuote.id, lineNo: 2 } });
+  assert.notEqual(movedLine.id, savedLine.id);
+  assert.equal(movedLine.advisorRowKey, savedSession.data.turns[1].targetKey);
   assert.deepEqual(savedSession.data.documents, ["scoped-quote.pdf"]);
   assert.deepEqual((await request(u.id, draftPath)).data.turns, []);
   assert.equal((await request(u.id, savedPath.replace(advisorProject.id, other.id))).status, 403);

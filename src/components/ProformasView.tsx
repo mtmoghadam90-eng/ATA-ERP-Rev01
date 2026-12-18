@@ -1480,6 +1480,7 @@ export default function ProformasView({
     }
 
     setEditingProforma(pf);
+    setAdvisorDraftId(newAdvisorDraftId());
     setProformaType(pf.proformaType || "FINANCIAL");
     setCustomerId(pf.customerId);
     setContactCustomerId(pf.contactCustomerId || "");
@@ -1519,6 +1520,7 @@ export default function ProformasView({
       // this line back on save — the only way a user who cannot see costs can
       // edit a document without erasing them.
       id: item.id,
+      advisorRowKey: item.advisorRowKey,
       productId: item.productId,
       variantId: item.variantId,
       productName: item.productName,
@@ -1919,7 +1921,7 @@ export default function ProformasView({
   const handleDuplicateItemLine = (index: number) => {
     const source = items[index];
     if (!source) return;
-    const { id: _id, ...copy } = source;
+    const { id: _id, advisorRowKey: _advisorRowKey, ...copy } = source;
     const newItems = [
       ...items.slice(0, index + 1),
       { ...copy, editorKey: ++editorKey.current },
@@ -2485,7 +2487,7 @@ export default function ProformasView({
   const taxAmount = formTotals.taxAmount;
   const finalAmount = formTotals.finalAmount;
   // Handle Save (Add / Update)
-  const advisorRowKey = (row: DraftProformaItem) => row.id || `${advisorDraftId || "row"}-${row.editorKey}`;
+  const advisorRowKey = (row: DraftProformaItem) => row.advisorRowKey || row.id || `${advisorDraftId || "row"}-${row.editorKey}`;
   const advisorRowCost = (row: DraftProformaItem) =>
     showCosts && proformaType !== "TECHNICAL" && row.costSource
       && row.costCurrency === (currency || "ریال") && Number(row.unitCost) > 0
@@ -2571,9 +2573,10 @@ export default function ProformasView({
     const customerName = selectedCustObj?.companyName || "مشتری نامشخص";
     const projName = projects.find((p) => p.id === projectId)?.name || "";
     // Reconstruct items with subtotal price and correct item ID structure
-    const formattedItems: ProformaItem[] = items.map(({ editorKey: _editorKey, ...item }, i) => ({
+    const formattedItems: ProformaItem[] = items.map(({ editorKey, ...item }, i) => ({
       id: `pfi-${Date.now()}-${i}`,
       ...item,
+      advisorRowKey: advisorRowKey({ ...item, editorKey }),
       totalPriceRIYAL: item.quantity * item.unitPriceRIYAL,
     }));
 
@@ -2836,7 +2839,7 @@ export default function ProformasView({
       }
     }
 
-    const copiedItems: ProformaItem[] = full.items.map((item, i) => ({
+    const copiedItems: ProformaItem[] = full.items.map(({ advisorRowKey: _advisorRowKey, ...item }, i) => ({
       ...item,
       id: `pfi-${Date.now()}-${i}`,
       status: "جاری",

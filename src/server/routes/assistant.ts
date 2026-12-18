@@ -1,4 +1,5 @@
 import express from "express";
+import { isAdvisorRowKey } from "../../utils/proformaAdvisorScope";
 import { RouteDeps, sendError } from "./types";
 import { AuthUser, checkKeyAccess, hasPermission } from "../auth";
 import {
@@ -239,7 +240,7 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
       if (!(await stillAuthorized(user, res))) return;
       let retained = session?.state.documents ?? [];
       let projectFiles = session?.state.projectFiles;
-      const rowKey = typeof targetKey === "string" && /^[a-zA-Z0-9_-]{1,80}$/.test(targetKey) ? targetKey : undefined;
+      const rowKey = isAdvisorRowKey(targetKey) ? targetKey : undefined;
       const answer = await askAdvisor(actualHistory, req.is("multipart/form-data") ? [] : attachments,
         user, files.attachments, session ? undefined : documentId,
         session && project && !("error" in project) ? {

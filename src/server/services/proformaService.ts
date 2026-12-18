@@ -1,4 +1,4 @@
-import { isAdvisorDraftId } from "../../utils/proformaAdvisorScope";
+import { isAdvisorDraftId, isAdvisorRowKey } from "../../utils/proformaAdvisorScope";
 import { normalizeTagNumbers } from '../../utils/tagNumbers';
 import { DeviationEntry, deviationRefusal, normalizeDeviation } from "../../utils/deviations";
 import { Prisma } from "@prisma/client";
@@ -332,6 +332,7 @@ export interface ProformaItemInput {
    * line and have its cost put back — see `preserveLineCosts`.
    */
   id?: string | null;
+  advisorRowKey?: string | null;
   productId?: string | null;
   variantId?: string | null;
   productName?: string;
@@ -551,15 +552,30 @@ export function assertDeviationsComplete(items: ProformaItemInput[]): void {
  * its own inherits the document's rather than being guessed at later.
  */
 function itemMapper(
-  currency: string, technical: boolean, storedItems: { id: string; originCountryCode: string | null }[] = [],
+  currency: string,
+  technical: boolean,
+  storedItems: { id: string; originCountryCode: string | null; advisorRowKey: string | null }[] = [],
 ) {
-  const previousOrigins = new Map(storedItems.map((item) => [item.id, item.originCountryCode]));
+  const previousItems = new Map(storedItems.map(item => [item.id, item]));
+  const reservedKeys = new Set(storedItems.map(item => item.advisorRowKey ?? item.id));
+  const usedKeys = new Set<string>();
   return (row: ProformaItemInput) => {
+    const previous = row.id ? previousItems.get(row.id) : undefined;
     // Older clients did not send a country. An ID that belongs to this quote
     // keeps its stored value, including null for rows written before the field.
     const originCountryCode = row.originCountryCode === undefined && row.id
-      ? previousOrigins.get(row.id) : row.originCountryCode;
-    return mapItem({ ...row, originCountryCode }, currency, technical);
+      ? previous?.originCountryCode : row.originCountryCode;
+    const fields = mapItem({ ...row, originCountryCode }, currency, technical);
+    if (!fields) return null;
+
+    const advisorRowKey = previous
+      ? previous.advisorRowKey ?? previous.id
+      : isAdvisorRowKey(row.advisorRowKey) && !reservedKeys.has(row.advisorRowKey) ? row.advisorRowKey : null;
+    if (advisorRowKey) {
+      if (usedKeys.has(advisorRowKey)) throw new Error("شناسهٔ دو ردیف پیش‌فاکتور یکسان است.");
+      usedKeys.add(advisorRowKey);
+    }
+    return { ...fields, advisorRowKey };
   };
 }
 
