@@ -3903,7 +3903,7 @@ head("Product adviser: a suggestion is a preview of the line");
    * the question.
    */
   ok("what could not be read is reported back",
-    advisor.includes("stored.problems.map(") && advisor.includes("attachments: readReport"));
+    advisor.includes("stored.problems.map(") && advisor.includes("attachments: reportOf()"));
   ok("and the panel shows it",
     readSrc("src/components/ProductAdvisorModal.tsx").includes("filter((a) => !a.read || a.problem)"));
 

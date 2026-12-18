@@ -20,6 +20,7 @@ import { categoryKey } from "./productCategories";
 import { normalizeAttachments, type ActivityAttachment } from "./attachments";
 
 export const REQUEST_REVIEW_CATEGORY = "بررسی درخواست";
+export const REQUEST_REVIEW_FOLDER = "درخواست مشتری و استعلام اولیه";
 
 /** The id the settings patch gives the entry where a company had none. */
 export const REQUEST_REVIEW_CATEGORY_ID = "act-request-review";

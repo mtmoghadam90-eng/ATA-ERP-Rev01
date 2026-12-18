@@ -1,6 +1,6 @@
 import { categoryKey } from "./productCategories";
 import { moduleForCategory, type ProjectLinkedModule } from "./projectLinks";
-import { REQUEST_REVIEW_CATEGORY } from "./requestReview";
+import { REQUEST_REVIEW_CATEGORY, REQUEST_REVIEW_FOLDER } from "./requestReview";
 import { ACTIVITY_CATEGORY } from "./activityCategories";
 import type { ActivityAttachment } from "./attachments";
 
@@ -17,7 +17,7 @@ import type { ActivityAttachment } from "./attachments";
  * server); `test:rules` holds the two lists together.
  */
 export const DOCUMENT_FOLDER_NAMES = [
-  "درخواست مشتری و استعلام اولیه",
+  REQUEST_REVIEW_FOLDER,
   "پیش‌فاکتورها و مهندسی فروش",
   "استعلام قیمت تأمین‌کنندگان",
   "سفارشات خرید تامین‌کنندگان",
@@ -43,7 +43,7 @@ const FOLDER_FOR_MODULE: Record<Exclude<ProjectLinkedModule, "projects" | "tasks
 /** The documents folder a category's files belong in; «سایر مدارک» when nothing fits. */
 export function folderForCategory(categoryName: string | null | undefined): string {
   const key = categoryKey(categoryName);
-  if (key && key === categoryKey(REQUEST_REVIEW_CATEGORY)) return "درخواست مشتری و استعلام اولیه";
+  if (key && key === categoryKey(REQUEST_REVIEW_CATEGORY)) return REQUEST_REVIEW_FOLDER;
   if (key && key === categoryKey(ACTIVITY_CATEGORY.MEETINGS)) return "صورتجلسات";
   const module = moduleForCategory(String(categoryName ?? ""));
   if (module && module in FOLDER_FOR_MODULE) return FOLDER_FOR_MODULE[module as keyof typeof FOLDER_FOR_MODULE];
