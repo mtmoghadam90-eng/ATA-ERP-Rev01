@@ -920,7 +920,18 @@ head("Quotation advisor: optional fields and tags requested by the customer");
 {
   const realFetch = g.fetch;
   const tagReminder = "تگِ ثبت‌شده در درخواست پروژه وارد نشده است";
-  g.fetch = async (path: string) => {
+  const uploaded: string[] = [];
+  const questions: { uploads: number; multipart: boolean }[] = [];
+  g.fetch = async (path: string, init?: RequestInit) => {
+    if (path.startsWith("/api/assistant/product-advisor/files?")) {
+      const file = (init?.body as FormData).get("attachments") as File;
+      uploaded.push(file.name);
+      return { ok: true, status: 200, json: async () => ({ success: true, document: { name: file.name, read: true }, documents: [...uploaded] }) };
+    }
+    if (path === "/api/assistant/product-advisor") {
+      questions.push({ uploads: uploaded.length, multipart: init?.body instanceof FormData });
+      return { ok: true, status: 200, json: async () => ({ success: true, ok: true, reply: "پاسخ آزمایشی", savedDocuments: [...uploaded] }) };
+    }
     const data = path.startsWith("/api/assistant/handoff/")
       ? { lines: [], offers: [], needs: [{ key: "need-1", quantity: 1, tagNumber: "PT-12" }] }
       : { turns: [], documents: [] };
@@ -948,6 +959,16 @@ head("Quotation advisor: optional fields and tags requested by the customer");
     ok("filling the requested tag clears its warning while leaving the price warning",
       !host.textContent?.includes(tagReminder) && !!host.querySelector("summary")?.textContent?.includes("ردیف نیاز به بررسی") &&
       !!host.querySelector("details li")?.textContent?.endsWith("قیمت"));
+    const picker = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const files = Array.from({ length: 12 }, (_, index) => new File(["containing request facts"], `request-${index}.txt`));
+    act(() => handlers(picker).onChange?.({ target: { files, value: "" } }));
+    const send = [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === "بررسی کن")!;
+    await act(async () => send.click());
+    ok("all selected files are staged separately before sending the question as JSON",
+      uploaded.length === 12 && questions.length === 1 && questions[0].uploads === 12 && !questions[0].multipart);
+    act(() => handlers(host.querySelector("textarea")!).onChange?.({ target: { value: "فایل اول چه مشخصاتی داشت؟" } }));
+    await act(async () => send.click());
+    ok("the follow-up does not upload the selected files again", uploaded.length === 12 && questions.length === 2);
   } finally { act(() => root.unmount()); host.remove(); g.fetch = realFetch; }
 }
 
