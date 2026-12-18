@@ -17,6 +17,10 @@ import type { InquiryStep, SupplierInquiry, SupplierInquiryItem } from "../types
  */
 
 export interface InquiryItemRow {
+  requestKey?: string | null;
+  quoteKey?: string | null;
+  quoteLineKey?: string | null;
+  validUntilJalali?: string | null;
   id: string;
   /** The catalogue item and SKU being priced, when the line names one. */
   productId: string | null;
@@ -199,6 +203,8 @@ function rowToItem(item: InquiryItemRow): SupplierInquiryItem {
     name: item.name,
     brand: item.brand ?? undefined,
     partNumber: item.partNumber ?? undefined,
+    requestKey: item.requestKey ?? undefined, quoteKey: item.quoteKey ?? undefined,
+    quoteLineKey: item.quoteLineKey ?? undefined, validUntilJalali: item.validUntilJalali ?? undefined,
     tagNumber: item.tagNumber ?? undefined,
     quantity: Number(item.quantity),
     currency: item.currency as SupplierInquiryItem["currency"],
@@ -284,6 +290,8 @@ export function inquiryToWriteInput(inquiry: Partial<SupplierInquiry>): InquiryW
       name: item.name,
       brand: item.brand || null,
       partNumber: item.partNumber || null,
+      requestKey: item.requestKey, quoteKey: item.quoteKey,
+      quoteLineKey: item.quoteLineKey, validUntilJalali: item.validUntilJalali,
       tagNumber: item.tagNumber || null,
       quantity: item.quantity,
       currency: item.currency,

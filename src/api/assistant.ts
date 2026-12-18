@@ -142,8 +142,10 @@ export const assistantApi = {
     api.post<{ conversation: ConversationSummary }>("/api/assistant/conversations", {}),
   conversation: (id: string) =>
     api.get<{ conversation: ConversationSummary; turns: SavedAssistantTurn[]; documents?: ConversationDocument[] }>(`/api/assistant/conversations/${encodeURIComponent(id)}`),
-  reviewProject: (question: string, recent: IntakeMessage[], previous: ProjectDraft | null, files: File[], documentId?: string) => {
-    const context = JSON.stringify({ question, recent: recent.slice(-6), previous, documentId });
+  handoff: (id: string) => api.get<import("../utils/agentHandoff").ProjectHandoff>("/api/assistant/handoff/" + encodeURIComponent(id)),
+  intakeHistory: (id: string) => api.get<import("../utils/projectIntake").IntakeHistory>("/api/assistant/project-intake/" + encodeURIComponent(id)),
+  reviewProject: (question: string, recent: IntakeMessage[], previous: ProjectDraft | null, files: File[], documentId?: string, projectId?: string) => {
+    const context = JSON.stringify({ question, recent: recent.slice(-6), previous, documentId, projectId });
     if (!files.length) return api.postQuietly<IntakeAnswer>("/api/assistant/project-intake", { context });
     const body = new FormData();
     body.append("context", context);
@@ -182,7 +184,7 @@ export const assistantApi = {
   },
 
   advise: (messages: { role: "user" | "assistant"; content: string }[], attachments: File[],
-    context: { documentId?: string; projectId?: string; quoteId?: string; draftId?: string; targetKey?: string } = {},
+    context: { documentId?: string; projectId?: string; quoteId?: string; draftId?: string; form?: string; targetKey?: string } = {},
   ) => {
     if (!attachments.length) return api.post<AdvisorAnswer>("/api/assistant/product-advisor", { messages, ...context });
     const body = new FormData();

@@ -878,6 +878,10 @@ head("Project intake: review in the form, no automatic save");
     items: [{ category: 'فشار', equipmentType: 'گیج فشار', tagNumber: 'PT-11', size: 'DN25', quantity: null }] };
   g.fetch = async (path: string, init?: RequestInit) => {
     if (init?.method === 'POST') {
+      if (path === '/api/upload') {
+        ok('only approved transfer attaches the original file', posts.length === 2 && ((init.body as FormData).get('file') as File).name === 'request.txt');
+        return { ok: true, status: 200, json: async () => ({ success: true, url: '/uploads/projects/test.txt' }) };
+      }
       if (path !== '/api/assistant/project-intake') throw new Error('unexpected write ' + path);
       posts.push(init.body as FormData | string);
     }
@@ -906,6 +910,7 @@ head("Project intake: review in the form, no automatic save");
     await act(async () => button('انتقال به فرم پروژه').click());
     ok('manual title preserved, no automatic customer, reviewed items transferred once', applied.length === 1 &&
       !('name' in (applied[0][0] as object)) && !applied[0][2] && (applied[0][1] as {quantity:number}[])[0].quantity === 3);
+    ok('intake transfer carries files and history', applied[0]?.[4]?.[0]?.url === '/uploads/projects/test.txt' && (applied[0]?.[3] as {messages: unknown[]})?.messages.length === 2);
     ok('transferring a draft does not issue another request', posts.length === 2 && !button('انتقال به فرم پروژه'));
   } finally { act(() => root.unmount()); host.remove(); g.fetch = realFetch; }
 }

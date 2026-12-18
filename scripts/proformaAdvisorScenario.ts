@@ -1,3 +1,4 @@
+import { referencedLine, catalogueContains } from "../src/utils/agentHandoff";
 import { advisorTechnicalPatch } from "../src/utils/proformaAdvisorPatch";
 import { normalizeSuggestion } from "../src/utils/advisorSuggestion";
 import assert from "node:assert/strict";
@@ -12,6 +13,11 @@ for (const [cost, margin] of [[undefined, 20], [0, 20], [80, Infinity], [80, 100
 }
 assert.equal(advisorId("6af9fdb2-a3dc-8191-8a17-2f3936a16071"), true);
 for (const invalid of [null, "", "../../project", "a".repeat(37), {}]) assert.equal(advisorId(invalid), false);
+assert.equal(referencedLine("برای ردیف دوم قیمت بده"), 2);
+assert.equal(referencedLine("ردیف ۱۲ را برگردان"), 12);
+assert.equal(referencedLine("حاشیه ۲۰ درصد"), undefined);
+assert.equal(catalogueContains("TX-316", "TX-316-L"), false);
+assert.equal(catalogueContains("TX-316", "Model TX-316 (25 bar)"), true);
 console.log("Proforma advisor: input scope and pre-tax pricing assertions passed.");
 
 

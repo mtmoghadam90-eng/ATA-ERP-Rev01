@@ -19,6 +19,8 @@ export interface ProformaItemRow {
   originCountryCode: string | null;
   productCode: string | null;
   brand: string | null;
+  requestKey?: string | null;
+  decision?: string | null;
   tagNumber: string | null;
   quantity: string;
   unit: string | null;

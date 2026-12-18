@@ -1,3 +1,6 @@
+import { createInquiry } from "../src/server/services/inquiryService";
+import { projectHistory } from "../src/server/services/assistant/projectHistory";
+import { updateProject } from "../src/server/services/projectService";
 import { registerProformaRoutes } from "../src/server/routes/proformas";
 import { advisorTechnicalPatch } from "../src/utils/proformaAdvisorPatch";
 /**
@@ -46,6 +49,7 @@ function mockSource(input: string) {
     assert.ok(erpReadTools.some(definition => definition.name === tool));
     return { tool, arguments: JSON.stringify(args) };
   };
+  if (question.includes("CI-QUOTE-AGENT")) return { source: "erp", reads: [read("project_history", { project: "CI-QUOTE-AGENT", quoteIndex: 1 })] };
   if (question.includes("general-history-marker")) return { source: "general", reads: [] };
   if (question.includes("هزینه ترخیص کالا")) return {
     source: "erp", reads: review?.reason === "unsupported"
@@ -107,7 +111,7 @@ model.post("/v1/responses",(req,res)=>{
     return output([tool("capture_document_contents", { files: files.map(({ index, name }) => {
       const part = fileParts.find((p: { filename?: string }) => p.filename === name);
       const text = part
-        ? (name.endsWith(".pdf") ? "Pressure Barg: 2 / 4 / 8 | Tag: FIT-202" : Buffer.from(part.file_data.split(",")[1], "base64").toString())
+        ? (name === "scoped-quote.pdf" ? "ص ۲ TX-316-2F Body SS316" : name.endsWith(".pdf") ? "Pressure Barg: 2 / 4 / 8 | Tag: FIT-202" : Buffer.from(part.file_data.split(",")[1], "base64").toString())
         : JSON.parse(fileParts[index].text).extractedText;
       return { index, text, problem: "" };
     }) })]);
@@ -151,6 +155,11 @@ model.post("/v1/responses",(req,res)=>{
   const prompt = JSON.stringify(input.at(-1));
   const continuation = input.filter((item: {type: string}) => item.type === "function_call_output");
   const lastQuestion = JSON.stringify(input.filter((item: {role?: string}) => item.role === "user").at(-1));
+  if (lastQuestion.includes("CI-QUOTE-AGENT")) {
+    if (!continuation.length) return output([tool("project_history", { project: "CI-QUOTE-AGENT", quoteIndex: 1 })]);
+    const result = JSON.parse(continuation.at(-1).output);
+    return output([message(result.activities.find((item: { text: string }) => item.text.includes("CI-COMMENT"))?.text ?? "missing")]);
+  }
   if (lastQuestion.includes("هزینه ترخیص کالا") || lastQuestion.includes("ترکیب هزینه‌های جانبی")) {
     const selected = req.body.tools?.some((item: {name: string}) => item.name === "purchase_cost_analysis")
       && !req.body.tools.some((item: {name: string}) => item.name === "request_erp_data");
@@ -510,6 +519,17 @@ try{
   const other = await projectFixture("CI-RELATED-2", v.id);
   const unused = await projectFixture("CI-NO-SERVICE", u.id);
   const advisorProject = await projectFixture("CI-QUOTE-AGENT", u.id);
+  const actorQuote = (await findAuthUser(u.id))!;
+  await updateProject(advisorProject.id, {
+    items: [{ name: "TX", tagNumber: "PT-12", quantity: 2, requirement: {
+      specs: "Body: SS316L", issues: ["اتصال"], sources: [{ field: "Body", file: "request.pdf", location: "ص ۱" }],
+    } }],
+    intakeHistory: { revision: 0, messages: [{ question: "CI-private-intake", reply: "TX" }] },
+  }, actorQuote, "1405/09/03");
+  const originalNeed = await db.projectItem.findFirstOrThrow({ where: { projectId: advisorProject.id } });
+  assert.ok(originalNeed.requestKey);
+  assert.equal((await request(u.id, "/project-intake/" + advisorProject.id)).data.messages[0].question, "CI-private-intake");
+  assert.deepEqual((await request(v.id, "/project-intake/" + advisorProject.id)).data.messages, []);
   const scanFolder = path.join(UPLOADS_DIR, "projects");
   await mkdir(scanFolder, { recursive: true });
   const scanFilename = `${randomUUID()}.pdf`;
@@ -577,7 +597,7 @@ try{
     body: JSON.stringify({
       proformaNumber: "CI-ADVISOR-TECH", proformaType: "TECHNICAL", projectId: advisorProject.id,
       customerId: testCustomer.id, issueDate: "1405/09/03", advisorDraftId: draftId,
-      items: [{ productName: "پیش‌نویس ردیف", ...itemPatch.patch, advisorRowKey: "test-row-1" }],
+      items: [{ productName: "پیش‌نویس ردیف", ...itemPatch.patch, requestKey: originalNeed.requestKey, advisorRowKey: "test-row-1" }],
     }),
   });
   assert.equal(quoteResult.status, 201);
@@ -597,7 +617,7 @@ try{
     headers: { "x-ci-user": u.id, "content-type": "application/json" },
     body: JSON.stringify({ items: [
       { productName: "یک ردیف جدید" },
-      { id: savedLine.id, productName: savedLine.productName, ...itemPatch.patch },
+      { id: savedLine.id, productName: savedLine.productName, requestKey: originalNeed.requestKey, ...itemPatch.patch },
     ] }),
   });
   assert.equal(quoteEdit.status, 200);
@@ -616,6 +636,32 @@ try{
     { projectId: other.id, itemName: "بازدید پ", status: "تحویل داده شده", requestDate: testDate },
   ] });
   const suppliers = await Promise.all(["تأمین‌کننده الف", "تأمین‌کننده ب"].map(name => db.supplier.create({ data: { name } })));
+  const dataPath = "/handoff/" + advisorProject.id;
+  const projectInfo = await request(pricingUser.id, dataPath);
+  assert.equal(projectInfo.data.needs[0].requirement.specs, "Body: SS316L");
+  const chosenLine = projectInfo.data.lines.find((line: {requestKey: string}) => line.requestKey === originalNeed.requestKey);
+  assert.equal(chosenLine.decision.orderCode, "TX-316-2F");
+  assert.equal(chosenLine.decision.sources[0].location, "ص ۲");
+  assert.equal((await request(noProjects.id, dataPath)).status, 403);
+  await createInquiry({ supplierId: suppliers[0].id, projectId: advisorProject.id, creationDate: "1405/09/03",
+    discountPercent: 10, items: [{ name: "TX", priceForeign: 100, quantity: 2, currency: "دلار",
+      validUntilJalali: "1405/10/03", quoteKey: chosenLine.quoteKey, quoteLineKey: chosenLine.quoteLineKey,
+      requestKey: originalNeed.requestKey, partNumber: chosenLine.partNumber }],
+  }, actorQuote, "1405/09/03");
+  const supplierPrice = (await request(pricingUser.id, dataPath)).data.offers[0];
+  assert.equal(supplierPrice.price, 90);
+  assert.equal(supplierPrice.quoteLineKey, movedLine.advisorRowKey);
+  assert.equal(supplierPrice.validUntil, "1405/10/03");
+  assert.deepEqual((await request(u.id, dataPath)).data.offers, []);
+  const group = await db.projectCategoryGroup.create({ data: {
+    projectId: advisorProject.id, categoryName: "پیگیری", categoryId: randomUUID(),
+  } });
+  await db.projectActivity.createMany({ data: [
+    { groupId: group.id, text: "CI-COMMENT-before", createdAt: new Date("2026-01-01T12:00:00Z") },
+    { groupId: group.id, text: "CI-COMMENT-after", createdAt: new Date("2026-12-01T12:00:00Z") },
+  ] });
+  const comment = await request(writer.id, reportPath, "POST", {question:"در پروژه CI-QUOTE-AGENT بعد از پیش فاکتور اول چه کامنتی داشتیم؟"});
+  assert.equal(comment.data.reply, "CI-COMMENT-after");
   const shippingActor = { id: u.id, permissions: { costs: true, purchaseOrders: true } };
   const authorizedReader = { id: v.id, permissions: { costs: true, purchaseOrders: true } };
   const withoutCosts = { id: u.id, permissions: { costs: false, purchaseOrders: true } };
@@ -723,7 +769,7 @@ try{
     permissions: JSON.stringify({ assistant: true, purchaseOrders: true, costs: true }),
   } });
   await db.purchaseOrder.createMany({ data: [
-    { poNumber: "CI-COST-1", supplierId: suppliers[0].id, projectId: owned.id,
+    { poNumber: "CI-COST-1", goodsReadyDate: testDate, shipmentDate: new Date("2026-12-04T00:00:00Z"), supplierId: suppliers[0].id, projectId: owned.id,
       orderDate: testDate, status: "ترخیص گمرک", currency: "دلار", exchangeRate: 100, totalForeignAmount: 100,
       customsDutyRial: 1000, remittanceFeeRial: 500, shippingCostForeign: 10, shippingCurrency: "درهم", shippingExchangeRate: 25 },
     { poNumber: "CI-COST-2", supplierId: suppliers[1].id, projectId: other.id,
@@ -731,6 +777,9 @@ try{
     { poNumber: "CI-COST-DRAFT", supplierId: suppliers[1].id,
       orderDate: testDate, status: "پیش‌نویس", exchangeRate: 100, totalForeignAmount: 50, customsDutyRial: 9000 },
   ] });
+  const history = await projectHistory.run({ project: owned.code, section: "orders" }, { user: actorQuote, todayJalali: "1405/09/03" }) as any;
+  const po = history.orders.find((row: any) => row.number === "CI-COST-1");
+  assert.ok(po.goodsReady && po.shipped && po.goodsReady !== po.shipped);
   const costChat = (await request(costUser.id, "/conversations", "POST", {})).data.conversation.id;
   const customsQuestion = "هزینه ترخیص کالا چند درصد از ارزش کالا رو شامل میشه";
   const customs = await request(costUser.id, `/conversations/${costChat}/reports`, "POST", { question: customsQuestion });

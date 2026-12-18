@@ -1,6 +1,10 @@
 import type { AssistantDocumentState } from "./assistantDocumentMemory";
 
+export interface IntakeHistory { revision: number; messages: IntakeMessage[] }
+
 export interface RequestedEquipment {
+  requestKey?: string;
+  requirement?: import("./agentHandoff").LineEvidence;
   category: string;
   equipmentType: string;
   proposedCategory?: string;

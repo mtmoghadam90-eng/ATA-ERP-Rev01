@@ -1,3 +1,4 @@
+import { lineEvidence } from "../utils/agentHandoff";
 import type { Proforma, ProformaItem } from "../types";
 import type { ProformaDetail, ProformaRow, ProformaWriteInput } from "./proformas";
 import { assertComplete, markComplete, markPartial } from "./partial";
@@ -134,6 +135,8 @@ export function detailToProforma(detail: ProformaDetail): Proforma {
       ? money(detail.historicalExchangeRate) : undefined,
     notes: detail.notes ?? "",
     items: (detail.items ?? []).map((item) => ({
+      requestKey: item.requestKey ?? undefined,
+      decision: lineEvidence(item.decision),
       id: item.id,
       advisorRowKey: item.advisorRowKey ?? undefined,
       productId: item.productId ?? "",
@@ -235,7 +238,9 @@ export function proformaToWriteInput(proforma: Partial<Proforma>): ProformaWrite
       originCountryCode: item.originCountryCode,
       productCode: item.productCode || null,
       brand: item.brand || null,
-      tagNumber: item.tagNumber || null,
+      requestKey: item.requestKey,
+      decision: item.decision,
+      tagNumber: item.tagNumber ?? null,
       quantity: item.quantity,
       unit: item.unit || null,
       unitPriceRial: technical ? 0 : item.unitPriceRIYAL,

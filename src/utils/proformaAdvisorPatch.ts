@@ -31,6 +31,7 @@ export function advisorTechnicalPatch(row: QuoteRow, proposal: NormalizedSuggest
   }
   const changedIdentity = !linked && !!code && code !== row.productCode;
   return { patch: {
+    decision: { specs: technicalText, orderCode: proposal.orderCode, issues: proposal.issues ?? [], sources: proposal.sources ?? [] },
     ...(!linked && code ? { productCode: code, productName: proposal.productName } : {}),
     ...(technicalText || (linked && proposal.orderCode)
       ? { techSpecs: [linked && proposal.orderCode ? `Order code: ${proposal.orderCode}` : "", technicalText].filter(Boolean).join("\n") }

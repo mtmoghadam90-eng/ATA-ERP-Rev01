@@ -1,3 +1,4 @@
+import { comparableCode, type SupplierOffer } from "../utils/agentHandoff";
 import { advisorTechnicalPatch } from "../utils/proformaAdvisorPatch";
 import { advisorPriceBeforeTax } from "../utils/proformaAdvisorPricing";
 import { newAdvisorDraftId } from "../utils/proformaAdvisorScope";
@@ -575,7 +576,8 @@ export default function ProformasView({
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [advisorDraftId, setAdvisorDraftId] = useState<string>();
   const [savingAdvisorDraft, setSavingAdvisorDraft] = useState(false);
-  const [lastAdvisorEdit, setLastAdvisorEdit] = useState<{ before: DraftProformaItem; after: DraftProformaItem }>();
+  const [advisorEdits, setAdvisorEdits] = useState<{ before?: DraftProformaItem; after: DraftProformaItem }[]>([]);
+  useEffect(() => { if (!showCreateModal) setAdvisorEdits([]); }, [showCreateModal]);
   const [isCreateModalFullscreen, setIsCreateModalFullscreen] = useState(false);
   const [editingProforma, setEditingProforma] = useState<Proforma | null>(null);
   const [showPrintView, setShowPrintView] = useState(false);
@@ -1521,6 +1523,8 @@ export default function ProformasView({
       // edit a document without erasing them.
       id: item.id,
       advisorRowKey: item.advisorRowKey,
+      requestKey: item.requestKey, decision: item.decision,
+      unit: item.unit,
       productId: item.productId,
       variantId: item.variantId,
       productName: item.productName,
@@ -1699,6 +1703,7 @@ export default function ProformasView({
 
       return {
         editorKey: ++editorKey.current,
+        requestKey: line.requestKey,
         productId: line.productId === 'generic' ? '' : line.productId,
         variantId: line.variantId,
         productName: prod?.displayName || line.name,
@@ -1758,7 +1763,8 @@ export default function ProformasView({
    * alone on purpose: those are the two figures a machine has no business
    * deciding.
    */
-  const handleAddSuggestion = (item: SuggestedItem) => {
+  const handleAddSuggestion = (item: SuggestedItem, target?: string) => {
+    const source = items.find(row => advisorRowKey(row) === target);
     const product = item.productId
       ? products.find((p) => p.id === item.productId)
       : undefined;
@@ -1766,9 +1772,6 @@ export default function ProformasView({
       ? product?.variants?.find((v) => v.id === item.variantId)
       : undefined;
 
-    // The same rule the card renders and the document prints — see
-    // `suggestionSpecText`. Three copies of this format is how the card stops
-    // being a preview of the line.
     const specText = [
       product && item.orderCode ? `Order code: ${item.orderCode}` : "",
       suggestionSpecText(item),
@@ -1783,15 +1786,15 @@ export default function ProformasView({
       ? firstItem.deliveryPostfix
       : "پس از تایید پیش فاکتور و دریافت پیش پرداخت";
 
-    setItems([
-      ...items,
-      {
+    const added: DraftProformaItem = {
         editorKey: ++editorKey.current,
+        requestKey: source?.requestKey,
         // A product the adviser could not resolve becomes a free-text line
         // rather than a made-up foreign key.
         productId: product?.id ?? "",
         variantId: variant?.id,
         productName: item.productName,
+        decision: { specs: specText, orderCode: item.orderCode, issues: item.issues ?? [], sources: item.sources ?? [] },
         originCountryCode: DEFAULT_ORIGIN_COUNTRY,
         productCode: product ? variant?.sku || product.code : item.orderCode || item.sku || item.productCode || "",
         brand: item.brand || product?.brand || "",
@@ -1810,8 +1813,9 @@ export default function ProformasView({
         deliveryPostfix: postfix,
         paymentTerm: payment,
         status: "جاری",
-      },
-    ]);
+    };
+    setItems([...items, added]);
+    setAdvisorEdits(old => [...old, { after: added }]);
   };
 
   /**
@@ -2310,6 +2314,7 @@ export default function ProformasView({
 
     newItems[index] = {
       editorKey: newItems[index].editorKey,
+      requestKey: newItems[index].requestKey,
       productId: prodId,
       variantId: undefined, // Reset variant if product changes
       productName: prod.displayName,
@@ -2496,13 +2501,50 @@ export default function ProformasView({
   const applyAdvisorEdit = (before: DraftProformaItem, patch: Partial<DraftProformaItem>) => {
     const after = { ...before, ...patch };
     setItems(current => current.map(row => row === before ? after : row));
-    setLastAdvisorEdit({ before, after });
+    setAdvisorEdits(old => [...old, { before, after }]);
   };
-  const undoAdvisorEdit = () => {
-    if (!lastAdvisorEdit) return;
-    const { before, after } = lastAdvisorEdit;
-    setItems(current => current.map(row => row === after ? before : row));
-    setLastAdvisorEdit(undefined);
+  const undoAdvisorEdit = (key?: string) => {
+    const change = [...advisorEdits].reverse().find(entry =>
+      items.includes(entry.after) && (!key || advisorRowKey(entry.after) === key));
+    if (!change) return false;
+    const { before, after } = change;
+    setItems(current => current.flatMap(row => row !== after ? [row] : before ? [before] : []));
+    setAdvisorEdits(old => old.filter(entry => entry !== change));
+    return true;
+  };
+
+  const applyOfferCost = (key: string, offer: SupplierOffer, extra: number, apply: boolean) => {
+    const row = items.find(item => advisorRowKey(item) === key);
+    if (!row || !showCosts || proformaType === "TECHNICAL" || !Number.isFinite(extra) || extra < 0) return null;
+    const rate = pricingRateFor(offer.currency);
+    if (!rate || !documentExchangeRate) return null;
+    const seed = skuCostCalcSeed({ currency: offer.currency, costForeign: offer.price, rate, profitPct: 0 });
+    const stored = row.priceCalc;
+    const reuse = stored?.calcMode === "BREAKDOWN" && stored.calcCurrency === offer.currency;
+    const previousExtra = reuse ? Number(stored.advisorExtraRial || 0) : 0;
+    const calc = { ...(reuse ? stored : seed), calcMode: seed.calcMode, calcCurrency: offer.currency,
+      calcPriceForeign: offer.price, calcExchangeRate: rate,
+      advisorExtraRial: extra * documentExchangeRate,
+      calcOtherCostsRIYAL: (reuse ? Math.max(0, Number(stored.calcOtherCostsRIYAL || 0) - previousExtra) : 0) + extra * documentExchangeRate,
+    };
+    const landed = landedUnitCostOf(calc);
+    if (!landed) return null;
+    const cost = roundInCurrency(landed / documentExchangeRate, currency === "ریال");
+    if (apply) {
+      const code = row.decision?.orderCode || row.productCode;
+      if (offer.validUntil && offer.validUntil < getTodayShamsi()) return null;
+      if (code && offer.partNumber && comparableCode(code) !== comparableCode(offer.partNumber)) return null;
+      const summary = [
+        offer.supplier + " · " + offer.name + " · " + (offer.partNumber || "کد نامشخص"),
+        "قیمت خرید واحد " + formatMoney(offer.price) + " " + offer.currency + " با نرخ " + formatMoney(rate),
+        reuse ? "هزینه‌های ثبت‌شده در محاسبه‌گر لحاظ شد." : "قیمت خرید و هزینهٔ اضافی مبنای محاسبه است.",
+        "بهای واحد " + formatMoney(cost) + " " + currency + " روی ردیف اعمال شود؟",
+      ];
+      if (window.confirm(summary.join("\n"))) applyAdvisorEdit(row, {
+        unitCost: cost, costSource: COST_SOURCES.PRICE_CALCULATOR, costCurrency: currency, priceCalc: calc,
+      });
+    }
+    return cost;
   };
 
   const handleSaveProforma = (e: React.FormEvent) => {
@@ -3049,7 +3091,7 @@ export default function ProformasView({
      * not hold. Either way the renderer fell back to splitting the display
      * name. The structured fields are laid over whatever this screen holds.
      */
-    const detail = await proformasApi.get(pf.id).catch(() => null);
+    const detail = pf.id ? await proformasApi.get(pf.id).catch(() => null) : null;
     const recordFor = (
       id: string | null | undefined,
       projected: Partial<Customer> | null | undefined,
@@ -6845,7 +6887,19 @@ export default function ProformasView({
           open={showAdvisor}
           onClose={() => setShowAdvisor(false)}
           onAdd={handleAddSuggestion}
-          rows={items.map(row => ({ key: advisorRowKey(row), label: row.productName, tag: row.tagNumber, code: row.productCode, quantity: Number(row.quantity), specs: row.techSpecs,
+          preview={() => buildProformaDocument({
+            ...editingProforma, id: editingProforma?.id || "", proformaNumber: proformaNumber || "پیش‌نویس", proformaType,
+            customerId, customerName: customers.find(c => c.id === customerId)?.companyName || "",
+            projectId, projectName: projects.find(p => p.id === projectId)?.name, contactCustomerId, contactPrefix,
+            issueDate, expiryDate, deliveryDate, currency, status, notes, discountPercent, discountAmount,
+            totalAmount: subTotal, taxAmount, taxPercent, finalAmount, historicalExchangeRate: documentExchangeRate,
+            items: items.map(row => ({ ...row, id: advisorRowKey(row), totalPriceRIYAL: row.unitPriceRIYAL * row.quantity })),
+          })}
+          offerCost={applyOfferCost}
+          canPrice={showCosts && proformaType !== "TECHNICAL"}
+          undoRow={undoAdvisorEdit}
+          rows={items.map(row => ({ key: advisorRowKey(row), requestKey: row.requestKey, decision: row.decision,
+            deviations: row.deviations, label: row.productName, tag: row.tagNumber, code: row.decision?.orderCode || row.productCode, quantity: Number(row.quantity), specs: row.techSpecs,
             hasQuantity: Number(row.quantity) > 0, hasSpecs: !!row.techSpecs?.trim(),
             hasPrice: proformaType === "TECHNICAL" || Number(row.unitPriceRIYAL) > 0,
             hasDelivery: !!row.deliveryRange?.trim(), hasPayment: proformaType === "TECHNICAL" || !!row.paymentTerm?.trim() || row.supplyMethod === "INVENTORY", verifiedUnitCost: advisorRowCost(row) }))}
@@ -6864,7 +6918,7 @@ export default function ProformasView({
             if (price === null || !window.confirm(`قیمت واحد ${formatMoney(price)} ${currency} پیش از مالیات در ردیف اعمال شود؟`)) return;
             applyAdvisorEdit(row, { unitPriceRIYAL: price });
           }}
-          onUndo={lastAdvisorEdit && items.includes(lastAdvisorEdit.after) ? undoAdvisorEdit : undefined}
+          onUndo={advisorEdits.some(edit => items.includes(edit.after)) ? () => undoAdvisorEdit() : undefined}
           currency={currency}
         />
       )}

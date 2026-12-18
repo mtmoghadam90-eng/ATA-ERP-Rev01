@@ -1,3 +1,4 @@
+import { lineEvidence } from "../utils/agentHandoff";
 import type { Project } from "../types";
 import type { LinkedCustomer, ProjectDetail, ProjectRow, ProjectWriteInput } from "./projects";
 import { assertComplete, markComplete, markPartial } from "./partial";
@@ -117,6 +118,8 @@ export function detailToProject(detail: ProjectDetail): Project {
     financialContactId: detail.financialContactId ?? undefined,
     technicalContactId: detail.technicalContactId ?? undefined,
     itemsNeeded: (detail.items ?? []).map((item) => ({
+      requestKey: item.requestKey ?? item.id,
+      requirement: lineEvidence(item.requirement),
       // A line with no product is a generic requirement, and the forms say so
       // with this word — the column cannot hold it, because it is a foreign key.
       productId: item.productId ?? "generic",
@@ -231,6 +234,8 @@ export function projectToWriteInput(
       category: item.category ?? null,
       equipmentType: item.equipmentType ?? null,
       size: item.size ?? null,
+      requestKey: item.requestKey,
+      requirement: item.requirement,
       tagNumber: item.tagNumber ?? null,
     })),
     milestones: (project.milestones ?? []).map((m) => ({

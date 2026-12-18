@@ -156,6 +156,8 @@ export interface ProjectItemRow {
   category: string | null;
   equipmentType: string | null;
   size: string | null;
+  requestKey?: string | null;
+  requirement?: string | null;
   tagNumber: string | null;
 }
 

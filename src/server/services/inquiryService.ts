@@ -5,7 +5,7 @@ import { normalizeAttachments, offerFileColumns } from "../../utils/attachments"
 import { ListQuery, ListResult, buildResult, paginationArgs, searchClause, searchVariants } from "../listing";
 import { AuthUser, canSeeCosts, hasPermission } from "../auth";
 import { redactInquiries, redactInquiry } from "../costs";
-import { expandDateFields } from "../dates";
+import { expandDateFields, normalizeJalali, jalaliToDate } from "../dates";
 import { syncChildren, toNullableString, toNumber } from "../childSync";
 import { scrubProductRefs } from "../refIntegrity";
 import { loadSettings } from "../settings";
@@ -98,6 +98,7 @@ const LIST_SELECT = {
   items: {
     orderBy: { lineNo: "asc" },
     select: {
+      requestKey: true, quoteKey: true, quoteLineKey: true, validUntilJalali: true,
       id: true, name: true, brand: true, partNumber: true, tagNumber: true,
       quantity: true, currency: true, priceForeign: true, priceRial: true,
       deliveryTime: true, notes: true,
@@ -156,6 +157,10 @@ export async function getInquiry(id: string, user: AuthUser) {
 /* --------------------------------- writes --------------------------------- */
 
 export interface InquiryItemInput {
+  requestKey?: string;
+  quoteKey?: string;
+  quoteLineKey?: string;
+  validUntilJalali?: string;
   /** The catalogue item being priced, and its SKU, when the line names one. */
   productId?: string | null;
   variantId?: string | null;
@@ -217,7 +222,10 @@ export interface InquiryInput {
 function mapItem(row: InquiryItemInput): Record<string, unknown> | null {
   const name = toNullableString(row?.name, 400);
   if (!name) return null;
+  if (row.validUntilJalali && !jalaliToDate(row.validUntilJalali)) throw new Error("تاریخ اعتبار قیمت نامعتبر است.");
   return {
+    requestKey: toNullableString(row.requestKey, 80), quoteKey: toNullableString(row.quoteKey, 36),
+    quoteLineKey: toNullableString(row.quoteLineKey, 80), validUntilJalali: normalizeJalali(row.validUntilJalali),
     // Optional by design: an inquiry is often the first time a part is
     // mentioned, priced before anyone decides to carry it. A blank string from
     // an empty picker must land as NULL, not as a foreign key to nothing.
@@ -593,10 +601,15 @@ export async function updateInquiry(
       data: scalarData(input) as Prisma.SupplierInquiryUncheckedUpdateInput,
     });
 
+    const projectChanged = input.projectId !== undefined && input.projectId !== before.projectId;
+    if (projectChanged && input.items === undefined) {
+      await tx.supplierInquiryItem.updateMany({ where: { inquiryId: id }, data: { requestKey: null, quoteKey: null, quoteLineKey: null } });
+    }
     if (input.items !== undefined) {
       await syncChildren({
         delegate: tx.supplierInquiryItem, parentWhere: { inquiryId: id },
-        rows: (await scrubProductRefs(tx, input.items)) ?? [], map: mapItem,
+        rows: (await scrubProductRefs(tx, input.items)) ?? [],
+        map: row => mapItem(projectChanged ? { ...row, requestKey: undefined, quoteKey: undefined, quoteLineKey: undefined } : row),
       });
     }
 

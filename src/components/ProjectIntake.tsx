@@ -1,3 +1,5 @@
+import { uploadFile } from "../imageUtils";
+import type { IntakeHistory } from "../utils/projectIntake";
 import { useEffect, useRef, useState } from 'react';
 import { Check, Loader2, Paperclip, Send, X } from 'lucide-react';
 import { assistantApi } from '../api/assistant';
@@ -19,14 +21,28 @@ interface Props {
   categories: string[];
   equipment: string[];
   onOptionAdded?: (kind: ProjectItemOption, value: string) => void;
-  onApply: (values: Partial<Fields>, items: RequestedEquipment[] | undefined, customer?: CustomerRow) => void;
+  projectId?: string;
+  history?: IntakeHistory;
+  onApply: (values: Partial<Fields>, items: RequestedEquipment[] | undefined, customer: CustomerRow | undefined, history: IntakeHistory, uploads: { name: string; size: number; url: string }[]) => void;
 }
 const labels = { name: 'عنوان پروژه', customerInquiryNumber: 'شماره استعلام مشتری', description: 'شرح درخواست' };
 const field = 'min-w-0 w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs';
 const emptyPrompt = 'درخواست پیوست را برای ایجاد پروژه بررسی کن.';
 
-export default function ProjectIntake({ current, categories, equipment, onOptionAdded, onApply }: Props) {
-  const [messages, setMessages] = useState<IntakeMessage[]>([]);
+export default function ProjectIntake({ projectId, history, current, categories, equipment, onOptionAdded, onApply }: Props) {
+  const [messages, setMessages] = useState<IntakeMessage[]>(history?.messages ?? []);
+  const [revision, setRevision] = useState(history?.revision ?? 0);
+  const [loading, setLoading] = useState(!!projectId && !history);
+  const [originals, setOriginals] = useState<File[]>([]);
+  const uploaded = useRef(new Map<File, string>());
+  useEffect(() => {
+    if (!projectId || history) return;
+    let active = true;
+    void assistantApi.intakeHistory(projectId).then(saved => {
+      if (active) { setMessages(saved.messages); setRevision(saved.revision); setLoading(false); }
+    }).catch(() => { if (active) setError("بارگذاری سابقه انجام نشد. فرم را دوباره باز کنید."); });
+    return () => { active = false; };
+  }, [projectId, history]);
   const [question, setQuestion] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [documentMemory, setDocumentMemory] = useState<AssistantDocumentMemory>();
@@ -56,13 +72,14 @@ export default function ProjectIntake({ current, categories, equipment, onOption
     setError('');
   };
   const send = async () => {
-    if (pending.current || (!question.trim() && !files.length)) return;
+    if (loading || pending.current || (!question.trim() && !files.length)) return;
     pending.current = true;
     setBusy(true);
     setError('');
     try {
       const text = question.trim() || emptyPrompt;
-      const answer = await assistantApi.reviewProject(text, messages, draft, files, documentMemory?.id);
+      const answer = await assistantApi.reviewProject(text, messages, draft, files, documentMemory?.id, projectId);
+      if (answer.ok || answer.documentMemory) setOriginals(old => [...new Set([...old, ...files])]);
       if (answer.documentMemory) {
         setDocumentMemory(answer.documentMemory);
         setFiles([]);
@@ -91,6 +108,7 @@ export default function ProjectIntake({ current, categories, equipment, onOption
   };
 
   const newConversation = () => {
+    setOriginals([]);
     setMessages([]);
     setQuestion('');
     setFiles([]);
@@ -120,7 +138,27 @@ export default function ProjectIntake({ current, categories, equipment, onOption
   const values = Object.fromEntries(entries.filter(key => !current[key] || replace[key]).map(key => [key, draft![key]]));
   const useRows = !!draft?.items.length && (!current.itemCount || replace.items);
   const incomplete = useRows && draft.items.some(item => !item.quantity || !item.equipmentType || (categoryOptions.length && !item.category) || item.proposedCategory || item.proposedEquipmentType);
-  const canApply = !incomplete && (Object.keys(values).length > 0 || useRows || (!!buyer && !current.customerId));
+  const canApply = !incomplete && (originals.length > 0 || messages.length > 0 || Object.keys(values).length > 0 || useRows || (!!buyer && !current.customerId));
+  const transfer = async () => {
+    if (pending.current || !draft || !canApply) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const uploads = [];
+      for (const file of originals) {
+        const url = uploaded.current.get(file) || await uploadFile(file);
+        if (!url) throw new Error("بارگذاری فایل ناموفق بود.");
+        uploaded.current.set(file, url);
+        uploads.push({ name: file.name, size: file.size, url });
+      }
+      setApplied(true);
+      onApply(values, useRows ? draft.items : undefined, current.customerId ? undefined : buyer, { messages, revision }, uploads);
+      setOriginals([]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "انتقال فایل انجام نشد. دوباره تلاش کنید.");
+    } finally { pending.current = false; setBusy(false); }
+  };
   const overwrite = (key: string, label: string) => (
     <label className="flex items-center gap-2 text-amber-800">
       <input type="checkbox" checked={!!replace[key]} onChange={e => setReplace({ ...replace, [key]: e.target.checked })}/>
@@ -189,11 +227,18 @@ export default function ProjectIntake({ current, categories, equipment, onOption
                     }}/>
                 </label>
               </div>
+              {item.requirement && <div className="space-y-1">
+                <textarea className={field} aria-label="مشخصات درخواستی" value={item.requirement.specs}
+                  onChange={e => updateItem(item, { requirement: { ...item.requirement!, specs: e.target.value } })}/>
+                {item.requirement.sources.map((s,i) => <p key={i}>{s.field} · {s.file} · {s.location}</p>)}
+                <textarea className={field} aria-label="موارد باز" placeholder="موارد باز، هر مورد در یک خط" value={item.requirement.issues.join('\n')}
+                  onChange={e => updateItem(item, { requirement: { ...item.requirement!, issues: e.target.value.split('\n') } })}/>
+              </div>}
             </div>)}
             {incomplete && <p className="text-amber-800">دسته، نوع تجهیز و تعداد را تکمیل کنید یا در گفتگو توضیح دهید.</p>}
           </div>}
           <button type="button" disabled={!canApply} className="flex w-full items-center justify-center gap-1 rounded-xl bg-emerald-600 p-2 font-bold text-white disabled:opacity-40"
-            onClick={() => { setApplied(true); onApply(values, useRows ? draft.items : undefined, current.customerId ? undefined : buyer); }}>
+            onClick={() => void transfer()}>
             <Check size={15}/> انتقال به فرم پروژه
           </button>
           <p className="text-slate-500">پس از بازبینی فرم، با «ایجاد پروژه» ثبت کنید.</p>
@@ -202,6 +247,8 @@ export default function ProjectIntake({ current, categories, equipment, onOption
       <div className="max-h-[45dvh] shrink-0 space-y-2 overflow-y-auto border-t border-slate-200 p-3">
         {files.map((f, i) => <button key={i} disabled={busy} type="button" className="ml-2 inline-flex max-w-full items-center gap-1 rounded-lg bg-slate-100 px-2"
           onClick={() => { setFiles(old => old.filter((_, n) => n !== i)); setError(''); }} title="حذف پیوست"><span className="truncate">{f.name}</span><X size={13}/></button>)}
+        {loading && <p>در حال دریافت سابقه…</p>}
+        {!!originals.length && <p>با انتقال به فرم، {originals.length} فایل هم به پروژه پیوست می‌شود.</p>}
         {documentMemory && <p className="break-words text-[11px] text-indigo-700">فایل‌های همین گفتگو <bdi>{documentMemory.files.join('، ')}</bdi></p>}
         {error && <p role="alert" className="whitespace-pre-wrap text-rose-700">{error}</p>}
         <div className="flex items-end gap-2">
@@ -215,7 +262,7 @@ export default function ProjectIntake({ current, categories, equipment, onOption
             placeholder="متن درخواست یا توضیحات تکمیلی…" value={question} onChange={e => setQuestion(e.target.value)}
             onPaste={e => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(Array.from(e.clipboardData.files)); } }}
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}/>
-          <button type="button" onClick={() => void send()} disabled={busy || (!question.trim() && !files.length)}
+          <button type="button" onClick={() => void send()} disabled={loading || busy || (!question.trim() && !files.length)}
             className="flex shrink-0 items-center gap-1 rounded-xl bg-indigo-600 px-3 py-2 text-white disabled:opacity-40">
             {busy ? <Loader2 size={15} className="animate-spin"/> : <Send size={15}/>} {busy ? 'بررسی…' : 'ارسال'}
           </button>

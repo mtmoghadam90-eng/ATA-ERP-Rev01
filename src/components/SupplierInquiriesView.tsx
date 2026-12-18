@@ -1,3 +1,5 @@
+import { assistantApi } from "../api/assistant";
+import type { ApprovedLine } from "../utils/agentHandoff";
 import React, { useState, useMemo, useEffect } from 'react';
 import { useExchangeRates } from '../api/exchangeRates';
 import { ACTIVITY_CATEGORY } from '../utils/activityCategories';
@@ -1501,6 +1503,7 @@ function InquiryFormInner({
         currency: offerCurrency,
         priceRiyal: 0,
         notes: '',
+        requestKey: item.requestKey,
         tagNumber: item.tagNumber
       }));
     }
@@ -1515,13 +1518,47 @@ function InquiryFormInner({
    * here therefore fetches it; the alternative is holding every project in the
    * browser, which is what this migration is undoing.
    */
+  const [approvedLines, setApprovedLines] = useState<ApprovedLine[]>([]);
+  const [handoffError, setHandoffError] = useState("");
+  const [readingLines, setReadingLines] = useState(false);
+  const seedVersion = React.useRef(0);
+  useEffect(() => {
+    setApprovedLines([]);
+    setHandoffError("");
+  }, [projectId, forWarehouse]);
+  const getQuoteLines = async () => {
+    setReadingLines(true);
+    const token = ++seedVersion.current;
+    try {
+      const data = await assistantApi.handoff(projectId);
+      if (token !== seedVersion.current) return;
+      setApprovedLines(data.lines);
+      setHandoffError(data.lines.length ? "" : "ردیف ثبت‌شده‌ای برای این پروژه پیدا نشد.");
+    } catch { setHandoffError("دریافت ردیف‌ها ممکن نشد. دسترسی به دستیار و پیش‌فاکتورها را بررسی کنید."); }
+    finally { setReadingLines(false); }
+  };
+  const addQuoteLine = (line: ApprovedLine) => {
+    if (!window.confirm("مشخصات ردیف انتخابی به استعلام منتقل شود؟ قیمت باید از آفر تأمین‌کننده وارد شود.")) return;
+    const row: SupplierInquiryItem = {
+      id: "inq-" + Date.now(), name: line.name, requestKey: line.requestKey, quoteKey: line.quoteKey,
+      quoteLineKey: line.quoteLineKey, partNumber: line.partNumber, tagNumber: line.tagNumber, quantity: line.quantity,
+      productId: line.productId, variantId: line.variantId, priceForeign: 0, priceRiyal: 0, currency: offerCurrency,
+      notes: [line.specs, ...(line.decision?.sources.map(s => [s.field,s.file,s.location].join(" · ")) ?? [])].join("\n"),
+    };
+    setItems(old => {
+      const index = old.findIndex(i => i.requestKey && i.requestKey === row.requestKey && !i.quoteKey && !i.priceForeign && !i.priceRiyal && !i.notes && !i.deliveryTime);
+      return index < 0 ? [...old, row] : old.map((i,n) => n === index ? row : i);
+    });
+  };
   const seedItemsFromProject = (id: string) => {
     if (!id) {
       setItems([]);
       return;
     }
+    const request = ++seedVersion.current;
     projectsApi.get(id)
       .then((detail) => {
+        if (request !== seedVersion.current) return;
         const needed = detailToProject(detail).itemsNeeded ?? [];
         setItems(needed.map((item, idx) => ({
           id: `inq-item-${Date.now()}-${idx}`,
@@ -1531,11 +1568,12 @@ function InquiryFormInner({
           currency: offerCurrency,
           priceRiyal: 0,
           notes: '',
+          requestKey: item.requestKey,
           tagNumber: item.tagNumber
         })));
       })
       // A project whose items cannot be read still allows a hand-typed offer.
-      .catch(() => setItems([]));
+      .catch(() => { if (request === seedVersion.current) setItems([]); });
   };
 
   const handleAddItemRow = () => {
@@ -1795,6 +1833,20 @@ function InquiryFormInner({
   return (
     <>
     <form onSubmit={handleSubmit} className="space-y-6">
+      {projectId && !forWarehouse && (!editingInquiry || editingInquiry.projectId === projectId) && (
+        <section className="space-y-2 rounded-xl border border-indigo-100 bg-indigo-50 p-3 text-xs">
+          <button type="button" className="font-bold text-indigo-700" disabled={readingLines} onClick={getQuoteLines}>
+            {readingLines ? "در حال دریافت…" : "انتخاب از ردیف‌های پیش‌فاکتور پروژه"}
+          </button>
+          {handoffError && <p>{handoffError}</p>}
+          {approvedLines.map(line => <details key={line.quoteKey + line.quoteLineKey} className="rounded-lg bg-white p-2">
+            <summary className="cursor-pointer">{line.number} · {line.name} · {line.partNumber} · {line.tagNumber}</summary>
+            <p className="my-2 whitespace-pre-wrap" dir="auto">{line.specs}</p>
+            {line.decision?.issues.map((issue,n) => <p key={n} className="text-amber-800">{issue}</p>)}
+            <button type="button" className="text-indigo-700" disabled={items.some(i => i.quoteKey === line.quoteKey && i.quoteLineKey === line.quoteLineKey)} onClick={() => addQuoteLine(line)}>انتقال به استعلام</button>
+          </details>)}
+        </section>
+      )}
       {/* Fields */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* Project Selector */}
@@ -1830,6 +1882,7 @@ function InquiryFormInner({
           <SearchableSelect
             value={projectId}
             onChange={(val) => {
+              seedVersion.current++;
               setProjectId(val);
               setPickedProject(projects.find((project) => project.id === val));
               if (!editingInquiry) seedItemsFromProject(val);
@@ -2166,6 +2219,9 @@ function InquiryFormInner({
                       placeholder="مثال: ۲ هفته"
                       className="w-full px-2 py-1.5 border border-slate-200 rounded-lg focus:outline-none bg-white"
                     />
+                    <label className="mt-2 block text-[10px]">اعتبار قیمت تا
+                      <ShamsiDatePicker value={item.validUntilJalali || ""} onChange={date => handleItemFieldChange(index, "validUntilJalali", date)}/>
+                    </label>
                   </td>
                   <td className="p-2 max-md:col-span-2">
                     <span className="md:hidden block text-[10px] font-bold text-slate-500 mb-0.5">توضیحات آفر</span>

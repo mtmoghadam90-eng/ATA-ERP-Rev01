@@ -1,3 +1,4 @@
+import { lineEvidence } from "../../../utils/agentHandoff";
 import { createHash } from "node:crypto";
 import { checkKeyAccess, type AuthUser } from "../../auth";
 import { fromJsonColumn } from "../../childSync";
@@ -9,13 +10,18 @@ export async function readProformaProjectContext(projectId: string, user: AuthUs
   if (checkKeyAccess(user, "erp_proformas", "write") || checkKeyAccess(user, "erp_projects", "read")) {
     return { error: "برای استفاده از پروندهٔ پروژه، دسترسی به پروژه و ویرایش پیش‌فاکتور لازم است." } as const;
   }
+  return readProjectRequest(projectId, user);
+}
+
+export async function readProjectRequest(projectId: string, user: AuthUser) {
+  if (checkKeyAccess(user, "erp_projects", "read")) return { error: "دسترسی به پروژه لازم است." } as const;
   const visibility = visibilityClause(user);
   const project = await getDb().project.findFirst({
     where: visibility ? { AND: [{ id: projectId }, visibility] } : { id: projectId },
     select: {
       code: true, description: true, customerInquiryNumber: true, attachments: true,
       items: { take: 40, orderBy: [{ lineNo: "asc" }, { id: "asc" }], select: {
-        lineNo: true, name: true, quantity: true, equipmentType: true, size: true, tagNumber: true,
+        requestKey: true, requirement: true, lineNo: true, name: true, quantity: true, equipmentType: true, size: true, tagNumber: true,
       } },
       _count: { select: { items: true } },
     },
@@ -40,7 +46,7 @@ export async function readProformaProjectContext(projectId: string, user: AuthUs
         inquiry: project.customerInquiryNumber,
         description: project.description?.slice(0, 4000),
         rows: project.items.map(({ quantity, name, tagNumber, ...row }) => ({
-          ...row, name: name.slice(0, 400), tagNumber: tagNumber?.slice(0, 160), quantity: String(quantity),
+          ...row, requirement: lineEvidence(row.requirement), name: name.slice(0, 400), tagNumber: tagNumber?.slice(0, 160), quantity: String(quantity),
         })),
         omittedRows: project._count.items - project.items.length,
         omittedFiles: Math.max(0, links.length - 4),
