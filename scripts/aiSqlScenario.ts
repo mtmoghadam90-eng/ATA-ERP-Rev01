@@ -49,6 +49,7 @@ function mockSource(input: string) {
     assert.ok(erpReadTools.some(definition => definition.name === tool));
     return { tool, arguments: JSON.stringify(args) };
   };
+  if (question.includes("CI-READY-DATE")) return { source: "erp", reads: [read("project_history", { project: "CI-RELATED-1", section: "orders" })] };
   if (question.includes("CI-QUOTE-AGENT")) return { source: "erp", reads: [read("project_history", { project: "CI-QUOTE-AGENT", quoteIndex: 1 })] };
   if (question.includes("general-history-marker")) return { source: "general", reads: [] };
   if (question.includes("هزینه ترخیص کالا")) return {
@@ -155,6 +156,11 @@ model.post("/v1/responses",(req,res)=>{
   const prompt = JSON.stringify(input.at(-1));
   const continuation = input.filter((item: {type: string}) => item.type === "function_call_output");
   const lastQuestion = JSON.stringify(input.filter((item: {role?: string}) => item.role === "user").at(-1));
+  if (lastQuestion.includes("CI-READY-DATE")) {
+    if (!continuation.length) return output([tool("project_history", { project: "CI-RELATED-1", section: "orders" })]);
+    const result = JSON.parse(continuation.at(-1).output);
+    return output([message(result.orders.find((item: { number: string }) => item.number === "CI-COST-1")?.goodsReady ?? "missing")]);
+  }
   if (lastQuestion.includes("CI-QUOTE-AGENT")) {
     if (!continuation.length) return output([tool("project_history", { project: "CI-QUOTE-AGENT", quoteIndex: 1 })]);
     const result = JSON.parse(continuation.at(-1).output);
@@ -780,6 +786,8 @@ try{
   const history = await projectHistory.run({ project: owned.code, section: "orders" }, { user: actorQuote, todayJalali: "1405/09/03" }) as any;
   const po = history.orders.find((row: any) => row.number === "CI-COST-1");
   assert.ok(po.goodsReady && po.shipped && po.goodsReady !== po.shipped);
+  const ready = await request(writer.id, reportPath, "POST", {question:"سفارش پروژه CI-RELATED-1 چه زمانی آماده حمل شد؟ CI-READY-DATE"});
+  assert.equal(ready.data.reply, po.goodsReady);
   const costChat = (await request(costUser.id, "/conversations", "POST", {})).data.conversation.id;
   const customsQuestion = "هزینه ترخیص کالا چند درصد از ارزش کالا رو شامل میشه";
   const customs = await request(costUser.id, `/conversations/${costChat}/reports`, "POST", { question: customsQuestion });

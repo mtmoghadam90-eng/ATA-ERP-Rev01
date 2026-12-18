@@ -23,9 +23,32 @@ export function catalogueContains(code: string, text: string) {
   const needle = comparableCode(code);
   if (!needle) return false;
   const haystack = comparableCode(text);
-  const index = haystack.indexOf(needle);
-  if (index < 0) return false;
-  return !/[A-Z0-9_-]/.test(haystack[index - 1] ?? "") && !/[A-Z0-9_-]/.test(haystack[index + needle.length] ?? "");
+  for (let index = haystack.indexOf(needle); index >= 0; index = haystack.indexOf(needle, index + 1)) {
+    if (!/[A-Z0-9_-]/.test(haystack[index - 1] ?? "") && !/[A-Z0-9_-]/.test(haystack[index + needle.length] ?? "")) return true;
+  }
+  return false;
+}
+
+// Allow made-to-order codes only when the catalogue also contains each
+// option and its supporting quotation. Compatibility still needs human review.
+export function orderTableEvidence(code: string, raw: unknown, text: string, file: string): AdvisorSource[] | undefined {
+  if (!Array.isArray(raw) || raw.length < 2 || raw.length > 20) return;
+  const normalize = (s: string) => comparableCode(s).replace(/\s+/g, " ");
+  const source = normalize(text);
+  const evidence: AdvisorSource[] = [];
+  let assembled = "";
+  for (const part of raw) {
+    if (typeof part?.code !== "string" || typeof part.quote !== "string" || typeof part.location !== "string") return;
+    const token = comparableCode(part.code);
+    const quote = normalize(part.quote);
+    const location = part.location.trim();
+    if (!/^[A-Z0-9][A-Z0-9._/-]*$/.test(token) || !location || location.length > 120 ||
+        quote.length < token.length + 3 || quote.length > 240 || !catalogueContains(token, quote) || !source.includes(quote)) return;
+    if (assembled && !["", "-", "/", "."].includes(part.separator)) return;
+    assembled += (assembled ? part.separator : "") + token;
+    evidence.push({ field: "گزینه " + token, location, file });
+  }
+  if (assembled === comparableCode(code)) return evidence;
 }
 
 export interface ApprovedLine {

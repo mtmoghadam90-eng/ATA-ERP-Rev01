@@ -1415,6 +1415,7 @@ function InquiryFormInner({
     () => !!editingInquiry && !editingInquiry.projectId,
   );
   const chooseWarehouse = (warehouse: boolean) => {
+    seedVersion.current++;
     setForWarehouse(warehouse);
     if (warehouse) {
       setProjectId('');
@@ -1522,23 +1523,27 @@ function InquiryFormInner({
   const [handoffError, setHandoffError] = useState("");
   const [readingLines, setReadingLines] = useState(false);
   const seedVersion = React.useRef(0);
+  const lookupVersion = React.useRef(0);
   useEffect(() => {
+    lookupVersion.current++;
+    setReadingLines(false);
     setApprovedLines([]);
     setHandoffError("");
   }, [projectId, forWarehouse]);
   const getQuoteLines = async () => {
     setReadingLines(true);
-    const token = ++seedVersion.current;
+    const token = ++lookupVersion.current;
     try {
       const data = await assistantApi.handoff(projectId);
-      if (token !== seedVersion.current) return;
+      if (token !== lookupVersion.current) return;
       setApprovedLines(data.lines);
       setHandoffError(data.lines.length ? "" : "ردیف ثبت‌شده‌ای برای این پروژه پیدا نشد.");
-    } catch { setHandoffError("دریافت ردیف‌ها ممکن نشد. دسترسی به دستیار و پیش‌فاکتورها را بررسی کنید."); }
-    finally { setReadingLines(false); }
+    } catch { if (token === lookupVersion.current) setHandoffError("دریافت ردیف‌ها ممکن نشد. دسترسی به دستیار و پیش‌فاکتورها را بررسی کنید."); }
+    finally { if (token === lookupVersion.current) setReadingLines(false); }
   };
   const addQuoteLine = (line: ApprovedLine) => {
     if (!window.confirm("مشخصات ردیف انتخابی به استعلام منتقل شود؟ قیمت باید از آفر تأمین‌کننده وارد شود.")) return;
+    seedVersion.current++;
     const row: SupplierInquiryItem = {
       id: "inq-" + Date.now(), name: line.name, requestKey: line.requestKey, quoteKey: line.quoteKey,
       quoteLineKey: line.quoteLineKey, partNumber: line.partNumber, tagNumber: line.tagNumber, quantity: line.quantity,

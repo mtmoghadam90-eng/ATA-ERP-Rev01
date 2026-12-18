@@ -186,9 +186,9 @@ export const assistantApi = {
   advise: (messages: { role: "user" | "assistant"; content: string }[], attachments: File[],
     context: { documentId?: string; projectId?: string; quoteId?: string; draftId?: string; form?: string; targetKey?: string } = {},
   ) => {
-    if (!attachments.length) return api.post<AdvisorAnswer>("/api/assistant/product-advisor", { messages, ...context });
+    if (!attachments.length) return api.post<AdvisorAnswer>("/api/assistant/product-advisor", { messages: messages.slice(context.projectId ? -1 : -20), ...context });
     const body = new FormData();
-    body.append("messages", JSON.stringify({ ...context, messages: messages.slice(-12).map(turn => ({ ...turn, content: turn.content.slice(0, 3000) })) }));
+    body.append("messages", JSON.stringify({ ...context, messages: messages.slice(context.projectId ? -1 : -12).map(turn => ({ ...turn, content: turn.content.slice(0, 3000) })) }));
     for (const file of attachments) body.append("attachments", file);
     return api.postQuietly<AdvisorAnswer>("/api/assistant/product-advisor", body);
   },

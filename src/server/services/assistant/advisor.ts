@@ -1,4 +1,4 @@
-import { catalogueContains } from "../../../utils/agentHandoff";
+import { catalogueContains, orderTableEvidence } from "../../../utils/agentHandoff";
 import { getDb } from "../../db";
 import { AuthUser, canSeeCosts, checkKeyAccess } from "../../auth";
 import { loadSettings } from "../../settings";
@@ -173,7 +173,14 @@ async function resolveSuggestion(
   if (item.orderCode) {
     const refs = item.sources?.filter(s => s.field === "orderCode") ?? [];
     const matches = sources.filter(doc => refs.some(s => s.file === doc.name));
-    if (matches.length !== 1 || !catalogueContains(item.orderCode, matches[0].text ?? "")) {
+    const catalogue = matches.length === 1 ? matches[0] : undefined;
+    const parts = catalogue && orderTableEvidence(item.orderCode, raw.orderParts, catalogue.text ?? "", catalogue.name);
+    if (catalogue && catalogueContains(item.orderCode, catalogue.text ?? "")) {
+      // Literal manufacturer code.
+    } else if (parts) {
+      item.sources = [...refs.slice(0, 1), ...parts, ...(item.sources ?? []).filter(s => s.field !== "orderCode")].slice(0, 40);
+      item.issues = [...(item.issues ?? []), "کد از گزینه‌های جدول ساخته شده است. پیش از تأیید، ترتیب و سازگاری گزینه‌ها را بررسی کنید."];
+    } else {
       item.issues = [...(item.issues ?? []), "کد " + item.orderCode + " در متن مرجع به‌صورت کامل یافت نشد. جدول ترکیب گزینه‌ها را پیش از درج بررسی کنید."];
       delete item.orderCode;
     }
@@ -297,6 +304,11 @@ const SUGGEST_TOOL: ChatToolDefinition = {
             productId: { type: "string", description: "شناسه کالای انبار، فقط اگر از search_catalogue آمده" },
             variantId: { type: "string", description: "شناسه SKU، فقط اگر از search_catalogue آمده" },
             sku: { type: "string", description: "فقط SKU موجود در انبار" },
+            orderParts: { type: "array", description: "فقط برای کد ترکیبی، به ترتیب جدول سفارش از همان فایل مرجع orderCode، به همراه عبارت عین جدول شامل کد و شرح گزینه و جداکننده پیش از هر جزء", items: {
+              type: "object", properties: { code: { type: "string" }, separator: { type: "string", enum: ["", "-", "/", "."] },
+                quote: { type: "string" }, location: { type: "string" } },
+              required: ["code", "separator", "quote", "location"], additionalProperties: false,
+            } },
             orderCode: { type: "string", description: "کد سفارش سازنده با مرجع کاتالوگ. برای حالت مبهم خالی بگذار." },
             tagNumber: { type: "string", description: "تگ ثبت‌شده در درخواست مشتری" },
             quantity: { type: "number", description: "تعداد معلوم در درخواست یا مقدار صریح کارشناس" },

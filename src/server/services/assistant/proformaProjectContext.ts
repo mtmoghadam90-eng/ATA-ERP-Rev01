@@ -20,7 +20,7 @@ export async function readProjectRequest(projectId: string, user: AuthUser) {
     where: visibility ? { AND: [{ id: projectId }, visibility] } : { id: projectId },
     select: {
       code: true, description: true, customerInquiryNumber: true, attachments: true,
-      items: { take: 40, orderBy: [{ lineNo: "asc" }, { id: "asc" }], select: {
+      items: { take: 60, orderBy: [{ lineNo: "asc" }, { id: "asc" }], select: {
         requestKey: true, requirement: true, lineNo: true, name: true, quantity: true, equipmentType: true, size: true, tagNumber: true,
       } },
       _count: { select: { items: true } },
@@ -31,7 +31,7 @@ export async function readProjectRequest(projectId: string, user: AuthUser) {
   const links = [...new Set((Array.isArray(parsed) ? parsed : []).flatMap(row =>
     typeof row?.url === "string" && row.url.startsWith("/uploads/") ? [row.url] : []))];
   // Only read files in the customer's request, not purchasing, finance or unrelated project folders.
-  const uploads = await loadAssistantUploads(links.slice(0, 4), user);
+  const uploads = await loadAssistantUploads(links.slice(0, 10), user);
   const files = uploads.files.map(file => ({ ...file, name: `مدرک درخواست پروژه: ${file.name}` }));
   const checksum = createHash("sha256");
   for (const file of files) {
@@ -49,10 +49,11 @@ export async function readProjectRequest(projectId: string, user: AuthUser) {
           ...row, requirement: lineEvidence(row.requirement), name: name.slice(0, 400), tagNumber: tagNumber?.slice(0, 160), quantity: String(quantity),
         })),
         omittedRows: project._count.items - project.items.length,
-        omittedFiles: Math.max(0, links.length - 4),
+        omittedFiles: Math.max(0, links.length - 10),
       }),
       problem: (project.description?.length ?? 0) > 4000 ? "شرح پروژه کوتاه شده است." : undefined,
     },
+    ...(links.length > 10 ? [{ name: "مدارک پروژه", problem: "فقط ده پیوست نخست بررسی شد. مدارک تکمیلی را در گفتگو بارگذاری کنید." }] : []),
     ...uploads.problems.map(file => ({ ...file, name: `مدرک درخواست پروژه: ${file.name}` })),
   ];
   return { documents, files, fingerprint: checksum.digest("hex") } as const;

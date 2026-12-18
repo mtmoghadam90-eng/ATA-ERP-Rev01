@@ -114,7 +114,7 @@ import NumberField from "./NumberField";
 import type { SuggestedItem } from "../api/assistant";
 import { suggestionSpecText } from "../utils/advisorSuggestion";
 import ProformaDeviationFields from './ProformaDeviationFields';
-import { deviationRefusal, hasDeviations } from '../utils/deviations';
+import { deviationRefusal, hasDeviations, filledDeviationEntries, MAX_DEVIATIONS_PER_LINE } from '../utils/deviations';
 import RichTextField from "./RichTextField";
 import {
   DELIVERY_READY_UNIT, getDeliverySummary, setNoDeviationStatement, updateNotesForItems,
@@ -1750,28 +1750,20 @@ export default function ProformasView({
   const [showAdvisor, setShowAdvisor] = useState(false);
   useEffect(() => { if (!showCreateModal) setShowAdvisor(false); }, [showCreateModal]);
 
-  /**
-   * One suggestion from the adviser, as a line on this proforma.
-   *
-   * Nothing is saved here — it goes into the form's own `items`, the same place
-   * «افزودن ردیف کالا» writes to, so a suggestion that turns out to be wrong is
-   * removed by deleting the row.
-   *
-   * The specification is written in the format the printed document uses and
-   * the configurator produces — «Label: Value», one per line — so the card, the
-   * line and the printed page all read the same. Price and quantity are left
-   * alone on purpose: those are the two figures a machine has no business
-   * deciding.
-   */
-  const handleAddSuggestion = (item: SuggestedItem, target?: string) => {
+  const latestItems = React.useRef(items);
+  latestItems.current = items;
+  const resolveAdvisorProduct = async (item: SuggestedItem) => {
+    if (!item.productId || item.match !== "exact") return {};
+    const product = detailToProduct(await productsApi.get(item.productId));
+    const variant = product.variants?.find(v => v.id === item.variantId);
+    if (item.variantId && (!variant || variant.sku !== item.sku)) throw new Error("مدل کالا تغییر کرده است. دوباره بررسی کنید.");
+    rememberProduct(product);
+    return { product, variant };
+  };
+  const handleAddSuggestion = async (item: SuggestedItem, target?: string) => {
     const source = items.find(row => advisorRowKey(row) === target);
-    const product = item.productId
-      ? products.find((p) => p.id === item.productId)
-      : undefined;
-    const variant = item.variantId
-      ? product?.variants?.find((v) => v.id === item.variantId)
-      : undefined;
-
+    const { product, variant } = await resolveAdvisorProduct(item);
+    if (items !== latestItems.current) throw new Error("فرم تغییر کرده است. دوباره تلاش کنید.");
     const specText = [
       product && item.orderCode ? `Order code: ${item.orderCode}` : "",
       suggestionSpecText(item),
@@ -2362,6 +2354,7 @@ export default function ProformasView({
     newItems[index] = {
       ...item,
       variantId: variant.id,
+      decision: variant.id === item.variantId ? item.decision : undefined,
       productCode: variant.sku,
       quantity: currentQty,
       supplyMethod: effectiveSupplyType === "ORDER" ? "ORDER" : "INVENTORY",
@@ -2369,7 +2362,7 @@ export default function ProformasView({
       // cost comes from the catalogue, and so does the calculator's seed.
       ...(() => {
         const pricing = catalogueLinePricing(prod, variant);
-        return pricing.unitPriceRIYAL ? pricing : { ...pricing, unitPriceRIYAL: item.unitPriceRIYAL };
+        return pricing.unitPriceRIYAL || (item.decision && variant.id !== item.variantId) ? pricing : { ...pricing, unitPriceRIYAL: item.unitPriceRIYAL };
       })(),
       techSpecs: newTechSpecs,
     };
@@ -2469,6 +2462,8 @@ export default function ProformasView({
     }
     newItems[index] = {
       ...newItems[index],
+      ...(field === "productCode" && newItems[index].decision && sanitizedVal !== newItems[index].productCode
+        ? { decision: undefined, unitPriceRIYAL: 0, unitCost: null, costCurrency: null, costSource: null, priceCalc: null } : {}),
       [field]: sanitizedVal,
     };
     setItems(newItems);
@@ -6895,14 +6890,24 @@ export default function ProformasView({
             totalAmount: subTotal, taxAmount, taxPercent, finalAmount, historicalExchangeRate: documentExchangeRate,
             items: items.map(row => ({ ...row, id: advisorRowKey(row), totalPriceRIYAL: row.unitPriceRIYAL * row.quantity })),
           })}
+          discountPercent={discountPercent}
           offerCost={applyOfferCost}
           canPrice={showCosts && proformaType !== "TECHNICAL"}
           undoRow={undoAdvisorEdit}
           rows={items.map(row => ({ key: advisorRowKey(row), requestKey: row.requestKey, decision: row.decision,
-            deviations: row.deviations, label: row.productName, tag: row.tagNumber, code: row.decision?.orderCode || row.productCode, quantity: Number(row.quantity), specs: row.techSpecs,
+            deviations: row.deviation ? filledDeviationEntries(row) : [], label: row.productName, tag: row.tagNumber, code: row.decision?.orderCode || row.productCode, quantity: Number(row.quantity), specs: row.techSpecs,
             hasQuantity: Number(row.quantity) > 0, hasSpecs: !!row.techSpecs?.trim(),
             hasPrice: proformaType === "TECHNICAL" || Number(row.unitPriceRIYAL) > 0,
             hasDelivery: !!row.deliveryRange?.trim(), hasPayment: proformaType === "TECHNICAL" || !!row.paymentTerm?.trim() || row.supplyMethod === "INVENTORY", verifiedUnitCost: advisorRowCost(row) }))}
+          onRecordDifference={(key, difference) => {
+            const row = items.find(item => advisorRowKey(item) === key);
+            if (!row) return;
+            const entries = row.deviation ? filledDeviationEntries(row) : [];
+            if (entries.length >= MAX_DEVIATIONS_PER_LINE) { alert("ظرفیت مغایرت‌های این ردیف تکمیل است."); return; }
+            if (window.confirm("این تفاوت به فهرست مغایرت‌های سند اضافه شود؟")) {
+              applyAdvisorEdit(row, { deviation: true, deviations: [...entries, difference] });
+            }
+          }}
           onApplySpecs={(key, suggestion) => {
             const row = items.find(item => advisorRowKey(item) === key);
             if (!row) return;
@@ -6914,7 +6919,7 @@ export default function ProformasView({
           onApplyPrice={(key, margin) => {
             const row = items.find(item => advisorRowKey(item) === key);
             if (!row) return;
-            const price = advisorPriceBeforeTax(advisorRowCost(row), margin, currency === "ریال");
+            const price = advisorPriceBeforeTax(advisorRowCost(row), margin, currency === "ریال", discountPercent);
             if (price === null || !window.confirm(`قیمت واحد ${formatMoney(price)} ${currency} پیش از مالیات در ردیف اعمال شود؟`)) return;
             applyAdvisorEdit(row, { unitPriceRIYAL: price });
           }}

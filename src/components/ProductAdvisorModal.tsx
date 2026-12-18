@@ -1,3 +1,5 @@
+import { unrecordedDifferences } from "../utils/proformaAdvisorPatch";
+import type { DeviationEntry } from "../utils/deviations";
 import { offerMatches, referencedLine, comparableCode, type ProjectHandoff, type LineEvidence, type SupplierOffer } from "../utils/agentHandoff";
 import { getTodayShamsi } from "../dateUtils";
 import { DocumentPreview } from "./DocumentPreview";
@@ -44,17 +46,19 @@ interface Props {
   open: boolean;
   onClose: () => void;
   /** Adds one suggestion to the proforma as a new line. */
-  onAdd: (item: SuggestedItem, target?: string) => void;
+  onAdd: (item: SuggestedItem, target?: string) => Promise<void>;
+  onRecordDifference: (key: string, difference: DeviationEntry) => void;
   preview: () => Promise<string | null>;
   offerCost: (key: string, offer: SupplierOffer, extra: number, apply: boolean) => number | null;
   canPrice: boolean;
   undoRow: (key?: string) => boolean;
   /** What the document is priced in, so the card can say so. */
   currency: string;
+  discountPercent: number;
   projectId?: string;
   quoteId?: string;
   draftId?: string;
-  rows: readonly { key: string; requestKey?: string; decision?: LineEvidence; deviations?: unknown; label: string; tag?: string; quantity?: number; specs?: string; hasQuantity: boolean; hasSpecs: boolean; hasPrice: boolean; hasDelivery: boolean; hasPayment: boolean; code?: string; verifiedUnitCost?: number }[];
+  rows: readonly { key: string; requestKey?: string; decision?: LineEvidence; deviations: DeviationEntry[]; label: string; tag?: string; quantity?: number; specs?: string; hasQuantity: boolean; hasSpecs: boolean; hasPrice: boolean; hasDelivery: boolean; hasPayment: boolean; code?: string; verifiedUnitCost?: number }[];
   onApplySpecs: (key: string, item: SuggestedItem) => void;
   onApplyPrice: (key: string, margin: number) => void;
   onUndo?: () => void;
@@ -66,7 +70,7 @@ const MATCH_LABEL: Record<SuggestedItem['match'], { text: string; className: str
   new: { text: 'در انبار تعریف نشده', className: 'bg-slate-100 text-slate-600 border-slate-200' },
 };
 
-export default function ProductAdvisorModal({ open, onClose, onAdd, currency, projectId, quoteId, draftId, rows, onApplySpecs, onApplyPrice, onUndo, preview, undoRow, offerCost, canPrice }: Props) {
+export default function ProductAdvisorModal({ open, onClose, onAdd, currency, discountPercent, projectId, quoteId, draftId, rows, onRecordDifference, onApplySpecs, onApplyPrice, onUndo, preview, undoRow, offerCost, canPrice }: Props) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState('');
   const [targetRow, setTargetRow] = useState("");
@@ -162,7 +166,7 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, pr
         request: project?.needs.find(n => n.key === selected.requestKey),
         supplierOffers: canPrice ? project?.offers.filter(o => offerMatches(selected, o, quoteId)).slice(0, 8) : undefined,
       } : undefined,
-      currency,
+      currency, discountPercent,
       rows: rows.map((r,i) => ({ line: i + 1, name: r.label.slice(0,120), tag: r.tag?.slice(0,100), code: r.code, quantity: r.quantity,
         specs: r.specs?.slice(0, 280), requestKey: r.requestKey, hasDelivery: r.hasDelivery, hasPrice: r.hasPrice, hasPayment: r.hasPayment })),
     });
@@ -206,7 +210,7 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, pr
       pending.current = false;
       setBusy(false);
     }
-  }, [busy, files, turns, documentMemory, projectId, quoteId, draftId, loading, sessionError, rows, targetRow, project, currency, canPrice, undoRow, preview]);
+  }, [busy, files, turns, documentMemory, projectId, quoteId, draftId, loading, sessionError, rows, targetRow, project, currency, discountPercent, canPrice, undoRow, preview]);
 
   const newConversation = async () => {
     if (projectId) {
@@ -230,6 +234,8 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, pr
   const selectedRow = rows.find(row => row.key === targetRow);
   const today = getTodayShamsi();
   const offers = selectedRow && canPrice ? project?.offers.filter(o => offerMatches(selectedRow, o, quoteId)) ?? [] : [];
+  const differences = (row: Props["rows"][number]) => unrecordedDifferences(
+    project?.needs.find(n => n.key === row.requestKey)?.requirement?.specs ?? "", row.specs ?? "", row.deviations);
   const missingFor = (row: Props["rows"][number]) => {
     const need = project?.needs.find(item => item.key === row.requestKey);
     const matching = project?.offers.filter(o => offerMatches(row, o, quoteId)) ?? [];
@@ -237,6 +243,7 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, pr
     return [
       need && need.quantity !== row.quantity && "تعداد متفاوت با درخواست",
       ...(need?.requirement?.issues ?? []), ...(row.decision?.issues ?? []),
+      differences(row).length > 0 && "تفاوت مشخصات ثبت‌نشده",
       expired && "آفر منقضی",
       row.decision?.orderCode && !row.decision.sources.some(s => s.field === "orderCode") && "مرجع کد سفارش",
     ];
@@ -298,7 +305,7 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, pr
 
           {turns.map((turn, turnIndex) => {
             const priceRow = turn.margin !== undefined ? rows.find(row => row.key === turn.targetKey) : undefined;
-            const price = turn.margin !== undefined ? advisorPriceBeforeTax(priceRow?.verifiedUnitCost, turn.margin, currency === "ریال") : null;
+            const price = turn.margin !== undefined ? advisorPriceBeforeTax(priceRow?.verifiedUnitCost, turn.margin, currency === "ریال", discountPercent) : null;
             return (
             <div key={turnIndex} className="space-y-2">
               <div className={turn.role === 'user' ? 'flex justify-start' : 'flex justify-end'}>
@@ -413,7 +420,18 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, pr
                       )}
                       <button
                         type="button"
-                        onClick={() => { onAdd(item, turn.targetKey); setAdded((s) => new Set(s).add(cardKey)); }}
+                        disabled={busy}
+                        onClick={async () => {
+                          if (pending.current) return;
+                          pending.current = true;
+                          setBusy(true);
+                          try {
+                            await onAdd(item, turn.targetKey);
+                            setAdded(s => new Set(s).add(cardKey));
+                          } catch (err) {
+                            window.alert(err instanceof Error ? err.message : "دریافت اطلاعات کالا ممکن نشد.");
+                          } finally { pending.current = false; setBusy(false); }
+                        }}
                         className={`mr-auto px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 ${
                           isAdded
                             ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
@@ -471,6 +489,11 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, pr
                 <li key={rows[index].key}>ردیف {index + 1} · {missing}</li>)}</ul>
             </details>
           )}
+          {selectedRow && differences(selectedRow).map(entry =>
+            <div key={entry.requested} className="flex flex-wrap items-center gap-2 text-xs text-amber-800">
+              <span>درخواست <bdi>{entry.requested}</bdi> · پیشنهاد <bdi>{entry.offered}</bdi></span>
+              <button type="button" disabled={busy} className="underline" onClick={() => onRecordDifference(selectedRow.key, entry)}>ثبت مغایرت</button>
+            </div>)}
           {selectedRow && offers.length > 0 && <details open className="space-y-2 rounded-lg bg-slate-50 p-2 text-xs">
             <summary>قیمت‌های استعلام همین ردیف پس از تخفیف</summary>
             <label>هزینهٔ اضافی هر واحد ({currency}) <input className="w-28 rounded border p-1" inputMode="decimal" value={extra} onChange={e => setExtra(e.target.value)} placeholder="۰"/></label>
@@ -486,15 +509,16 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, pr
               </div>;
             })}
           </details>}
+          {canPrice && discountPercent > 0 && <p className="text-xs">مبنای حاشیه سود، فروش پس از {formatMoney(discountPercent)}٪ تخفیف و پیش از مالیات است.</p>}
           {!!selectedRow?.verifiedUnitCost && (
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
               <label>حاشیه سود هدف (%) <input inputMode="decimal" value={margin} onChange={event => setMargin(event.target.value)}
                 className="w-20 rounded border p-1" /></label>
               {margin.trim() && (() => {
                 const value = advisorPriceBeforeTax(selectedRow.verifiedUnitCost,
-                  Number(toLatinDigits(margin).replace("٫", ".")), currency === "ریال");
+                  Number(toLatinDigits(margin).replace("٫", ".")), currency === "ریال", discountPercent);
                 return value === null
-                  ? <span className="text-rose-700">حاشیه باید از صفر تا کمتر از ۱۰۰ باشد.</span>
+                  ? <span className="text-rose-700">حاشیه و تخفیف باید از صفر تا کمتر از ۱۰۰ باشند.</span>
                   : <span>قیمت واحد پیش از تخفیف و مالیات {formatMoney(value)} {currency} <button type="button" disabled={busy} className="underline" onClick={() =>
                     onApplyPrice(selectedRow.key, Number(toLatinDigits(margin).replace("٫", ".")))}>اعمال به ردیف</button></span>;
               })()}
