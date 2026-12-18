@@ -46,6 +46,7 @@ import PurchaseOrderDocuments from "../src/components/PurchaseOrderDocuments";
 import type { PurchaseOrderDocument } from "../src/utils/purchaseOrderDocuments";
 import ProjectItemOptionSelect from "../src/components/ProjectItemOptionSelect";
 import ProjectIntake from "../src/components/ProjectIntake";
+import ProductAdvisorModal from "../src/components/ProductAdvisorModal";
 import AssistantPanel from "../src/components/AssistantPanel";
 import NumberField from "../src/components/NumberField";
 import InquiryPriceHistoryTab from "../src/components/InquiryPriceHistoryTab";
@@ -912,6 +913,41 @@ head("Project intake: review in the form, no automatic save");
       !('name' in (applied[0][0] as object)) && !applied[0][2] && (applied[0][1] as {quantity:number}[])[0].quantity === 3);
     ok('intake transfer carries files and history', applied[0]?.[4]?.[0]?.url === '/uploads/projects/test.txt' && (applied[0]?.[3] as {messages: unknown[]})?.messages.length === 2);
     ok('transferring a draft does not issue another request', posts.length === 2 && !button('انتقال به فرم پروژه'));
+  } finally { act(() => root.unmount()); host.remove(); g.fetch = realFetch; }
+}
+
+head("Quotation advisor: optional fields and tags requested by the customer");
+{
+  const realFetch = g.fetch;
+  const tagReminder = "تگِ ثبت‌شده در درخواست پروژه وارد نشده است";
+  g.fetch = async (path: string) => {
+    const data = path.startsWith("/api/assistant/handoff/")
+      ? { lines: [], offers: [], needs: [{ key: "need-1", quantity: 1, tagNumber: "PT-12" }] }
+      : { turns: [], documents: [] };
+    return { ok: true, status: 200, json: async () => ({ success: true, ...data }) };
+  };
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const row = { key: "row-1", label: "Pressure gauge", quantity: 1, deviations: [],
+    hasQuantity: true, hasSpecs: true, hasPrice: true, hasDelivery: true, hasPayment: true };
+  const render = async (changes: { requestKey?: string; tag?: string; hasPrice?: boolean } = {}) => {
+    await act(async () => root.render(React.createElement(ProductAdvisorModal, {
+      open: true, currency: "دلار", discountPercent: 0, projectId: "project-1", quoteId: "quote-1",
+      rows: [{ ...row, ...changes }], canPrice: true,
+      onClose: () => {}, onAdd: async () => {}, onRecordDifference: () => {}, onApplySpecs: () => {},
+      onApplyPrice: () => {}, preview: async () => null, offerCost: () => null, undoRow: () => false,
+    })));
+  };
+  try {
+    await render();
+    ok("an older line with blank optional code and tag has no warning", !host.querySelector("summary")?.textContent?.includes("ردیف نیاز به بررسی"));
+    await render({ requestKey: "need-1" });
+    ok("a missing tag from a linked project request shows a specific warning", !!host.textContent?.includes(tagReminder));
+    await render({ requestKey: "need-1", tag: "PT-12", hasPrice: false });
+    ok("filling the requested tag clears its warning while leaving the price warning",
+      !host.textContent?.includes(tagReminder) && !!host.querySelector("summary")?.textContent?.includes("ردیف نیاز به بررسی") &&
+      !!host.querySelector("details li")?.textContent?.endsWith("قیمت"));
   } finally { act(() => root.unmount()); host.remove(); g.fetch = realFetch; }
 }
 

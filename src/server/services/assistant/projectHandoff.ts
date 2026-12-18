@@ -9,11 +9,12 @@ export async function projectHandoff(projectId: string, user: AuthUser): Promise
   const db = getDb();
   const project = await db.project.findUnique({
     where: { id: projectId },
-    select: { items: { select: { id: true, requestKey: true, requirement: true, quantity: true } } },
+    select: { items: { select: { id: true, requestKey: true, requirement: true, quantity: true, tagNumber: true } } },
   });
   if (!project) return null;
   const needs = project.items.map(row => ({
     key: row.requestKey ?? row.id, requirement: lineEvidence(row.requirement), quantity: Number(row.quantity),
+    tagNumber: row.tagNumber ?? undefined,
   }));
   const quotes = await db.proforma.findMany({
     where: { projectId, isCancelled: false },

@@ -242,6 +242,7 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, di
     const expired = matching.some(o => o.validUntil && o.validUntil < today);
     return [
       need && need.quantity !== row.quantity && "تعداد متفاوت با درخواست",
+      need?.tagNumber?.trim() && !row.tag?.trim() && "تگِ ثبت‌شده در درخواست پروژه وارد نشده است",
       ...(need?.requirement?.issues ?? []), ...(row.decision?.issues ?? []),
       differences(row).length > 0 && "تفاوت مشخصات ثبت‌نشده",
       expired && "آفر منقضی",
@@ -251,7 +252,7 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, di
   const checklist = rows.map((row, index) => ({
     index, missing: [
       ...missingFor(row),
-      !row.code && "کد", !row.tag && "تگ", !row.hasQuantity && "تعداد",
+      !row.hasQuantity && "تعداد",
       !row.hasSpecs && "مشخصات فنی", !row.hasPrice && "قیمت", !row.hasDelivery && "زمان تحویل",
       !row.hasPayment && "شرایط پرداخت",
     ].filter(Boolean).join("، "),
