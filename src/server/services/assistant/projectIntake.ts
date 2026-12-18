@@ -1,3 +1,5 @@
+import { lineEvidence } from "../../../utils/agentHandoff";
+import { readProjectRequest } from "./proformaProjectContext";
 import type { AuthUser } from "../../auth";
 import { loadSettings } from "../../settings";
 import { assistantUnavailableReason } from "../../../utils/assistant";
@@ -22,6 +24,8 @@ const draftTool: ChatToolDefinition = {
         type: "object", additionalProperties: false,
         required: ["category", "equipmentType", "size", "tagNumber", "quantity"],
         properties: { category: text, equipmentType: text, size: text, tagNumber: text,
+          specs: text, issues: { type: "array", items: text },
+          sources: { type: "array", items: { type: "object", properties: { field: text, file: text, location: text }, required: ["field", "file", "location"] } },
           quantity: { type: ["integer", "null"], minimum: 1 } },
       } },
     },
@@ -49,6 +53,7 @@ export function parseProjectDraft(raw: string, categories: string[], equipment: 
         const category = matchKnownCategory(categoryName, categories) ?? "";
         const equipmentType = matchKnownCategory(equipmentName, equipment) ?? "";
         return {
+          requirement: lineEvidence({ specs: row.specs, issues: row.issues, sources: row.sources }),
           category,
           equipmentType,
           proposedCategory: category ? undefined : projectItemOptionName("category", categoryName) || undefined,
@@ -67,10 +72,12 @@ export function parseProjectDraft(raw: string, categories: string[], equipment: 
 export async function reviewProjectRequest(user: AuthUser, context: unknown, files: AssistantInputFile[]): Promise<IntakeAnswer> {
   let input: string;
   let memoryId: unknown;
+  let savedProject: string | undefined;
   try {
     if (typeof context !== "string" || Buffer.byteLength(context) > 120 * 1024) throw new Error();
-    const { question, recent, previous, documentId } = JSON.parse(context);
+    const { question, recent, previous, documentId, projectId } = JSON.parse(context);
     memoryId = documentId;
+    if (typeof projectId === "string" && projectId) savedProject = projectId;
     const message = field(question, 8000);
     if (!message || !Array.isArray(recent) || recent.length > 6) throw new Error();
     input = JSON.stringify({ recent, previous, question: message });
@@ -85,10 +92,13 @@ export async function reviewProjectRequest(user: AuthUser, context: unknown, fil
     baseUrl: config.baseUrl, apiKey: apiKey!, model: config.model,
     temperature: config.temperature, maxTokens: config.maxTokens, timeoutSeconds: config.timeoutSeconds,
   };
-  const documents = await readAgentDocuments(user, "project-intake", model, memoryId, files);
+  const project = savedProject ? await readProjectRequest(savedProject, user) : undefined;
+  if (project && "error" in project) return { ok: false, error: project.error };
+  const originals = !memoryId && project ? [...project.files, ...files] : files;
+  const documents = await readAgentDocuments(user, "project-intake", model, memoryId, originals, savedProject);
   if ("error" in documents) return { ok: false, error: documents.error };
   const { documentMemory } = documents;
-  const { documentParts } = prepareDocumentParts(input, [], documents.documents);
+  const { documentParts } = prepareDocumentParts(input, [], [...(project?.documents ?? []), ...documents.documents]);
   const options = (await loadSettings())?.dropdownItems;
   const categories = options?.categories ?? [];
   const equipment = options?.equipmentTypes ?? defaultEquipmentTypes;
@@ -104,6 +114,7 @@ export async function reviewProjectRequest(user: AuthUser, context: unknown, fil
         "reply فارسی و کوتاه باشد. ابهام‌های مهم مثل مشتری، تعداد، واحد، مدل و مشخصات متناقض را بپرس. در صورت وجود فایل به صفحه یا سطر مربوط اشاره کن.",
         "name عنوان کوتاه پروژه، customerName نام خریدار، customerInquiryNumber شماره استعلام خود مشتری است. اطلاعات نامعلوم را خالی و تعداد نامعلوم را null بگذار. عدد نساز.",
         "برای مشخصات فنی هر مقدار را با عنوان سطر، واحد و سرستون همان جدول تطبیق بده. اگر چیدمان مبهم است، مشخصه را نامشخص بگذار و از کارشناس بپرس. اگر unreadableSections چیزی را مشخص کرده، دربارهٔ همان قسمت سؤال بپرس یا تصویر واضح بخواه.",
+        "در هر ردیف specs مشخصات همان قلم با واحد (هر خط Label: Value با عنوان انگلیسی مثل Body material یا Connection)، issues فهرست ابهام‌ها و sources مرجع هر مقدار با field، نام فایل file و صفحه یا جدول location باشد. منبع نساز.",
         "description شرح منظم و کامل شامل هر قلم، مشخصات، برند، واحد، شرایط فرایندی، زمان تحویل و موارد باز است. تگ‌ها و واحدها را عیناً حفظ کن.",
         "برای هر قلم یک ردیف بساز. برای category و equipmentType ابتدا گزینهٔ هم‌معنی را از دو فهرست زیر پیدا کن و عین همان نام را بفرست. اگر واقعاً گزینهٔ هم‌معنی نیست و نام از درخواست روشن است، یک نام عمومی برای تأیید کارشناس پیشنهاد بده. دسته حداکثر ۳۰ نویسه و نوع تجهیز حداکثر ۲۰۰ نویسه باشد. برند، مدل و تگ را جزو این دو نام نگذار. اگر معلوم نیست خالی بگذار.",
         JSON.stringify({ categories, equipment }),

@@ -1,3 +1,4 @@
+import { projectHandoff } from "../services/assistant/projectHandoff";
 import express from "express";
 import { isAdvisorRowKey } from "../../utils/proformaAdvisorScope";
 import { RouteDeps, sendError } from "./types";
@@ -152,6 +153,17 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
    * when the user presses the button on its card, in the form, before anything
    * is saved. Nothing here writes to the catalogue.
    */
+  app.get("/api/assistant/handoff/:id", async (req, res) => {
+    try {
+      res.setHeader("Cache-Control", "private, no-store");
+      const user = await authenticateBeforeBody(req, res, requireAssistant);
+      if (!user) return;
+      const result = await projectHandoff(req.params.id, user);
+      if (!result) { res.status(403).json({ error: "پروندهٔ پروژه در دسترس نیست." }); return; }
+      if (await stillAuthorized(user, res)) res.json({ success: true, ...result });
+    } catch (err) { sendError(res, err, "GET project handoff"); }
+  });
+
   const advisorSessionView = (reset: boolean): express.RequestHandler => async (req, res) => {
     try {
       res.setHeader("Cache-Control", "private, no-store");
@@ -181,12 +193,13 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
       const files = await readAssistantFiles(req, res, true);
       if (!files) return;
       release = files.release;
-      const body = (req.body ?? {}) as { messages?: unknown; attachments?: unknown; documentId?: unknown; projectId?: unknown; quoteId?: unknown; draftId?: unknown; targetKey?: unknown };
+      const body = (req.body ?? {}) as { messages?: unknown; attachments?: unknown; documentId?: unknown; projectId?: unknown; quoteId?: unknown; draftId?: unknown; form?: unknown; targetKey?: unknown };
       let raw: unknown = body.messages;
       let documentId: unknown = body.documentId;
       let projectId: unknown = body.projectId;
       let quoteId: unknown = body.quoteId;
       let draftId: unknown = body.draftId;
+      let form = body.form;
       let targetKey: unknown = body.targetKey;
       if (req.is("multipart/form-data")) {
         try {
@@ -196,6 +209,7 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
           projectId = parsed?.projectId;
           quoteId = parsed?.quoteId;
           draftId = parsed?.draftId;
+          form = parsed?.form;
           targetKey = parsed?.targetKey;
         }
         catch { res.status(400).json({ success: false, error: "پیام بررسی درخواست معتبر نیست." }); return; }
@@ -244,6 +258,7 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
       const answer = await askAdvisor(actualHistory, req.is("multipart/form-data") ? [] : attachments,
         user, files.attachments, session ? undefined : documentId,
         session && project && !("error" in project) ? {
+          form: typeof form === "string" ? form.slice(0, 32000) : undefined,
           projectId: String(projectId), project, targetKey: rowKey, documents: session.state.documents,
           cachedProjectFiles: projectFiles, retain: (documents, cached) => { retained = documents; projectFiles = cached; },
         } : undefined);
@@ -251,7 +266,7 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
       let savedNewFiles = false;
       if (session && (answer.ok || retained !== session.state.documents || projectFiles !== session.state.projectFiles)) {
         const state: AdvisorSessionState = {
-          turns: answer.ok ? [...actualHistory, {
+          turns: answer.ok ? [...session.state.turns, last, {
             role: "assistant", content: (answer.reply ?? "پاسخ بدون متن.").slice(0, 8000),
             items: answer.items?.map(({ unitCost: _cost, priceRial: _price, ...item }) => item),
             margin: answer.margin, targetKey: rowKey,

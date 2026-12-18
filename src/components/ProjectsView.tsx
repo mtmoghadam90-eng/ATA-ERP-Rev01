@@ -676,6 +676,7 @@ export default function ProjectsView({
   const [winningDate, setWinningDate] = useState("");
   const [agreedDeliveryDate, setAgreedDeliveryDate] = useState("");
   const [endUser, setEndUser] = useState("");
+  const [intakeHistory, setIntakeHistory] = useState<import("../utils/projectIntake").IntakeHistory>();
   const [attachments, setAttachments] = useState<any[]>([]);
   const [isUploading, setIsUploading] = useState(false);
 
@@ -1049,6 +1050,7 @@ export default function ProjectsView({
     }
   };
   const handleOpenAdd = () => {
+    setIntakeHistory(undefined);
     setEditingProject(null);
     setName("");
     setCode("");
@@ -1117,6 +1119,7 @@ export default function ProjectsView({
       return;
     }
 
+    setIntakeHistory(undefined);
     setEditingProject(proj);
     // The three contact pickers are ids. They were never restored here, so
     // every save of an existing project cleared all three links.
@@ -1262,6 +1265,7 @@ export default function ProjectsView({
           technicalContactId: technicalContactId || null,
         });
 
+        if (intakeHistory) Object.assign(payload, { intakeHistory });
         const saved = editingProject
           ? await projectsApi.update(editingProject.id, payload)
           : await projectsApi.create(payload);
@@ -4138,12 +4142,14 @@ export default function ProjectsView({
                 {editingProject ? `ویرایش اطلاعات پروژه: ${editingProject.name}` : 'ثبت پروژه صنعتی / فرصت تجاری جدید'}
               </h3>
               <div className="flex items-center gap-1.5">
-                {!editingProject && screenPermitted(currentUser, 'assistant') && screenPermitted(currentUser, 'projects') && (
+                {screenPermitted(currentUser, 'assistant') && screenPermitted(currentUser, 'projects') && (
                   <AssistantDrawer title="بررسی درخواست با هوش مصنوعی" compact disabled={saving}>
-                    {close => <ProjectIntake
+                    {close => <ProjectIntake key={editingProject?.id ?? "new"} projectId={editingProject?.id} history={intakeHistory}
                       current={{ name, description, customerInquiryNumber, customerId, itemCount: itemsNeeded.length }}
                       categories={itemCategories} equipment={equipmentTypes} onOptionAdded={includeItemOption}
-                      onApply={(values, items, customer) => {
+                      onApply={(values, items, customer, history, uploads) => {
+                        setIntakeHistory(history);
+                        setAttachments(old => [...old, ...uploads.filter(file => !old.some(existing => existing.url === file.url))]);
                         if (values.name) setName(values.name);
                         if (values.description) setDescription(values.description);
                         if (values.customerInquiryNumber) setCustomerInquiryNumber(values.customerInquiryNumber);
@@ -4152,7 +4158,11 @@ export default function ProjectsView({
                           setCustomerId(customer.id);
                         }
                         if (items) setItemsNeeded(items.map(item => ({
-                          ...item, productId: 'generic', supplyMethod: 'ORDER',
+                          ...item,
+                          requestKey: item.tagNumber && items.filter(line => line.tagNumber === item.tagNumber).length === 1
+                            && itemsNeeded.filter(line => line.tagNumber === item.tagNumber).length === 1
+                            ? itemsNeeded.find(line => line.tagNumber === item.tagNumber)?.requestKey : undefined,
+                          productId: 'generic', supplyMethod: 'ORDER',
                           name: buildGenericItemName(item.category, item.equipmentType, item.size),
                         })));
                         close();
@@ -5038,6 +5048,14 @@ export default function ProjectsView({
                                 </>
                               )}
 
+                              {item.requirement && <details className="col-span-full order-last rounded-lg bg-indigo-50 p-2 text-xs">
+                                <summary className="cursor-pointer text-indigo-800">نیاز مشتری، منابع و موارد باز</summary>
+                                <textarea aria-label="مشخصات مورد درخواست" dir="auto" className="mt-2 w-full rounded p-2" value={item.requirement.specs}
+                                  onChange={e => setItemsNeeded(old => old.map(row => row === item ? { ...row, requirement: { ...row.requirement, specs: e.target.value } } : row))}/>
+                                {item.requirement.sources.map((s,i) => <p key={i}>{s.field} · {s.file} · {s.location}</p>)}
+                                <textarea aria-label="موارد باز" className="mt-2 w-full rounded p-2" placeholder="موارد باز، هر مورد در یک خط" value={item.requirement.issues.join("\n")}
+                                  onChange={e => setItemsNeeded(old => old.map(row => row === item ? { ...row, requirement: { ...row.requirement, issues: e.target.value.split("\n") } } : row))}/>
+                              </details>}
                               {/* Quantity */}
                               <div className="col-span-3 lg:col-span-1 space-y-1">
                                 <label className="text-[10px] font-bold text-slate-500 block text-center">تعداد</label>

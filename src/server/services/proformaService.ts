@@ -1,3 +1,4 @@
+import { lineEvidence } from "../../utils/agentHandoff";
 import { isAdvisorDraftId, isAdvisorRowKey } from "../../utils/proformaAdvisorScope";
 import { normalizeTagNumbers } from '../../utils/tagNumbers';
 import { DeviationEntry, deviationRefusal, normalizeDeviation } from "../../utils/deviations";
@@ -339,6 +340,8 @@ export interface ProformaItemInput {
   originCountryCode?: string | null;
   productCode?: string | null;
   brand?: string | null;
+  requestKey?: string | null;
+  decision?: unknown;
   tagNumber?: string | null;
   quantity?: unknown;
   unit?: string | null;
@@ -595,6 +598,8 @@ export function mapItem(row: ProformaItemInput, currency: string, technical = fa
       ? DEFAULT_ORIGIN_COUNTRY : normalizeOriginCountry(row.originCountryCode),
     productCode: toNullableString(row.productCode, 60),
     brand: toNullableString(row.brand, 150),
+    requestKey: isAdvisorRowKey(row.requestKey) ? row.requestKey : null,
+    decision: toJsonColumn(lineEvidence(row.decision)),
     tagNumber: normalizeTagNumbers(row.tagNumber),
     quantity,
     // The unit the line is counted in. Held on the line, not read from the

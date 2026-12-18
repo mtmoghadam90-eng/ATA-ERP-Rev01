@@ -42,7 +42,7 @@ const WRITABLE: (keyof ProjectInput)[] = [
   "attachments", "manualDocuments", "milestoneRules", "customValues",
   "creationDate", "opportunityDate", "expectedCloseDate",
   "winningDate", "agreedDeliveryDate", "closingDate",
-  "items", "milestones",
+  "items", "milestones", "intakeHistory",
   "messagingContactId", "messagingChannel", "suppressAutoMessages",
   /*
    * The manual stage and its lock, but **not** `stage` itself — that is

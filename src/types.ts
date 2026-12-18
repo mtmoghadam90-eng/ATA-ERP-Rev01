@@ -324,6 +324,8 @@ export interface Supplier {
 }
 
 export interface ProformaItem {
+  requestKey?: string;
+  decision?: import("./utils/agentHandoff").LineEvidence;
   id: string;
   advisorRowKey?: string;
   productId: string;
@@ -356,7 +358,7 @@ export interface ProformaItem {
    * and a catalogue product's copy is the standard, not this deal's. A cost,
    * so it is redacted with `unitCost` for an account without `costs`.
    */
-  priceCalc?: Partial<ProductVariant> | null;
+  priceCalc?: (Partial<ProductVariant> & { advisorExtraRial?: number }) | null;
   supplyMethod?: 'INVENTORY' | 'ORDER' | 'NONE';
   status?: 'جاری' | 'برنده' | 'بازنده' | 'لغو شده';
   lossReason?: string;
@@ -586,6 +588,8 @@ export interface Project {
   /** True pins it; false shows it once and hands control back. */
   manualStageLocked?: boolean;
   itemsNeeded?: {
+    requestKey?: string;
+    requirement?: import("./utils/agentHandoff").LineEvidence;
     productId: string;
   variantId?: string; // can be 'generic' if not matching a specific warehouse product
     name: string;
@@ -1785,6 +1789,10 @@ export interface InquiryStep {
 }
 
 export interface SupplierInquiryItem {
+  requestKey?: string;
+  quoteKey?: string;
+  quoteLineKey?: string;
+  validUntilJalali?: string;
   id: string;
   /**
    * The catalogue item this line prices, and its SKU.

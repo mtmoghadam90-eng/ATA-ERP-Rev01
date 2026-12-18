@@ -1,3 +1,8 @@
+import { unrecordedDifferences } from "../utils/proformaAdvisorPatch";
+import type { DeviationEntry } from "../utils/deviations";
+import { offerMatches, referencedLine, comparableCode, type ProjectHandoff, type LineEvidence, type SupplierOffer } from "../utils/agentHandoff";
+import { getTodayShamsi } from "../dateUtils";
+import { DocumentPreview } from "./DocumentPreview";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle, Bot, Loader2, Package, Paperclip, PlusCircle, Send, Sparkles, X,
@@ -41,13 +46,19 @@ interface Props {
   open: boolean;
   onClose: () => void;
   /** Adds one suggestion to the proforma as a new line. */
-  onAdd: (item: SuggestedItem) => void;
+  onAdd: (item: SuggestedItem, target?: string) => Promise<void>;
+  onRecordDifference: (key: string, difference: DeviationEntry) => void;
+  preview: () => Promise<string | null>;
+  offerCost: (key: string, offer: SupplierOffer, extra: number, apply: boolean) => number | null;
+  canPrice: boolean;
+  undoRow: (key?: string) => boolean;
   /** What the document is priced in, so the card can say so. */
   currency: string;
+  discountPercent: number;
   projectId?: string;
   quoteId?: string;
   draftId?: string;
-  rows: readonly { key: string; label: string; tag?: string; quantity?: number; specs?: string; hasQuantity: boolean; hasSpecs: boolean; hasPrice: boolean; hasDelivery: boolean; hasPayment: boolean; code?: string; verifiedUnitCost?: number }[];
+  rows: readonly { key: string; requestKey?: string; decision?: LineEvidence; deviations: DeviationEntry[]; label: string; tag?: string; quantity?: number; specs?: string; hasQuantity: boolean; hasSpecs: boolean; hasPrice: boolean; hasDelivery: boolean; hasPayment: boolean; code?: string; verifiedUnitCost?: number }[];
   onApplySpecs: (key: string, item: SuggestedItem) => void;
   onApplyPrice: (key: string, margin: number) => void;
   onUndo?: () => void;
@@ -59,10 +70,21 @@ const MATCH_LABEL: Record<SuggestedItem['match'], { text: string; className: str
   new: { text: 'در انبار تعریف نشده', className: 'bg-slate-100 text-slate-600 border-slate-200' },
 };
 
-export default function ProductAdvisorModal({ open, onClose, onAdd, currency, projectId, quoteId, draftId, rows, onApplySpecs, onApplyPrice, onUndo }: Props) {
+export default function ProductAdvisorModal({ open, onClose, onAdd, currency, discountPercent, projectId, quoteId, draftId, rows, onRecordDifference, onApplySpecs, onApplyPrice, onUndo, preview, undoRow, offerCost, canPrice }: Props) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState('');
   const [targetRow, setTargetRow] = useState("");
+  const [project, setProject] = useState<ProjectHandoff>();
+  const [sourceError, setSourceError] = useState("");
+  const [extra, setExtra] = useState("");
+  const [html, setHtml] = useState("");
+  const openPreview = async () => {
+    try {
+      const document = await preview();
+      if (document) setHtml(document);
+      else window.alert("پیش‌نمایش در دسترس نیست.");
+    } catch { window.alert("ساخت پیش‌نمایش ناموفق بود."); }
+  };
   const [margin, setMargin] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [documentMemory, setDocumentMemory] = useState<AssistantDocumentMemory>();
@@ -83,10 +105,16 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, pr
     if (!open || !projectId) return;
     let active = true;
     setLoading(true);
+    setSourceError("");
+    setProject(undefined);
+    void assistantApi.handoff(projectId).then(data => { if (active) setProject(data); })
+      .catch(() => { if (active) setSourceError("منابع پروژه و استعلام بارگذاری نشد."); });
     setSessionError("");
     void assistantApi.advisorSession({ projectId, quoteId, draftId }).then(session => {
       if (!active) return;
       setTurns(session.turns);
+      const lastKey = [...session.turns].reverse().find(t => t.targetKey)?.targetKey;
+      if (lastKey) setTargetRow(lastKey);
       setSavedDocuments(session.documents);
     }).catch((err: unknown) => {
       if (active) setSessionError(err instanceof ApiError ? err.message : "گفتگوی ذخیره‌شده باز نشد.");
@@ -112,14 +140,36 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, pr
   const send = useCallback(async (text: string) => {
     const question = text.trim();
     if ((!question && files.length === 0) || pending.current || busy || loading || sessionError) return;
+    const reference = referencedLine(question);
+    const index = reference !== undefined ? reference - 1 : rows.findIndex(row => row.key === targetRow);
+    if (reference !== undefined && !rows[index]) { window.alert("شمارهٔ ردیف در پیش‌فاکتور وجود ندارد."); return; }
+    if (reference !== undefined) { setTargetRow(rows[index].key); setExtra(""); }
+    if (!files.length && /برگردان|برگردون|واگرد|لغو تغییر|\bundo\b/i.test(question) && /تغییر|ردیف|سطر|واگرد|\bundo\b/i.test(question)) {
+      const restored = undoRow(reference !== undefined ? rows[index].key : undefined);
+      setTurns(old => [...old, { role: "user", content: question }, { role: "assistant", content: restored ? "تغییر روی فرم برگشت." : "تغییر قابل برگشتی برای این ردیف پیدا نشد." }]);
+      setDraft("");
+      return;
+    }
+    if (!files.length && /پیش[‌ ]?نمایش/.test(question) && question.length < 55 && !/قیمت|مغایرت|محاسبه|تغییر/.test(question)) {
+      setDraft("");
+      await openPreview();
+      return;
+    }
     pending.current = true;
 
     const asked = question || 'درخواست مشتری در فایل‌های پیوست است.';
-    const targetIndex = rows.findIndex(row => row.key === targetRow);
-    const selected = rows[targetIndex];
-    const formContext = selected
-      ? `\nردیف انتخاب‌شدهٔ فرم: ${targetIndex + 1}؛ ${selected.label.slice(0, 200)} ؛ داده‌های فعلی ردیف ${JSON.stringify({ code: selected.code, tag: selected.tag?.slice(0, 120), quantity: selected.quantity, specs: selected.specs?.slice(0, 1500) })}. ${selected.verifiedUnitCost !== undefined ? "بهای واحد در فرم موجود است. اگر سؤال قیمت است، ابزار حاشیه سود را با مقدار صریح کارشناس فراخوانی کن." : "بهای قابل استفاده برای این ردیف در دسترس نیست."}`
-      : "";
+    const selected = rows[index];
+    const form = JSON.stringify({
+      selected: selected ? { line: index + 1, requestKey: selected.requestKey, code: selected.code, tag: selected.tag,
+        specs: selected.specs?.slice(0, 5000), quantity: selected.quantity, decision: selected.decision,
+        deviations: selected.deviations, costAvailable: !!selected.verifiedUnitCost,
+        request: project?.needs.find(n => n.key === selected.requestKey),
+        supplierOffers: canPrice ? project?.offers.filter(o => offerMatches(selected, o, quoteId)).slice(0, 8) : undefined,
+      } : undefined,
+      currency, discountPercent,
+      rows: rows.map((r,i) => ({ line: i + 1, name: r.label.slice(0,120), tag: r.tag?.slice(0,100), code: r.code, quantity: r.quantity,
+        specs: r.specs?.slice(0, 280), requestKey: r.requestKey, hasDelivery: r.hasDelivery, hasPrice: r.hasPrice, hasPayment: r.hasPayment })),
+    });
     const history: Turn[] = [...turns, { role: 'user', content: asked }];
     setTurns(history);
     setDraft('');
@@ -128,9 +178,10 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, pr
 
     try {
       const answer: AdvisorAnswer = await assistantApi.advise(
-        history.filter(t => !t.failed).map((t, index, arr) => ({ role: t.role, content: index === arr.length - 1 ? t.content + formContext : t.content })),
-        sending, { documentId: documentMemory?.id, projectId, quoteId, draftId, targetKey: selected?.key },
+        history.filter(t => !t.failed).map(t => ({ role: t.role, content: t.content })),
+        sending, { documentId: documentMemory?.id, projectId, quoteId, draftId, form, targetKey: selected?.key },
       );
+      if (answer.margin !== undefined) setMargin(String(answer.margin));
       if (answer.documentMemory) setDocumentMemory(answer.documentMemory);
       if (answer.savedDocuments) setSavedDocuments(answer.savedDocuments);
       if (answer.ok || answer.documentMemory || answer.savedNewFiles) setFiles([]);
@@ -159,7 +210,7 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, pr
       pending.current = false;
       setBusy(false);
     }
-  }, [busy, files, turns, documentMemory, projectId, quoteId, draftId, loading, sessionError, rows, targetRow]);
+  }, [busy, files, turns, documentMemory, projectId, quoteId, draftId, loading, sessionError, rows, targetRow, project, currency, discountPercent, canPrice, undoRow, preview]);
 
   const newConversation = async () => {
     if (projectId) {
@@ -181,8 +232,25 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, pr
   if (!open) return null;
 
   const selectedRow = rows.find(row => row.key === targetRow);
+  const today = getTodayShamsi();
+  const offers = selectedRow && canPrice ? project?.offers.filter(o => offerMatches(selectedRow, o, quoteId)) ?? [] : [];
+  const differences = (row: Props["rows"][number]) => unrecordedDifferences(
+    project?.needs.find(n => n.key === row.requestKey)?.requirement?.specs ?? "", row.specs ?? "", row.deviations);
+  const missingFor = (row: Props["rows"][number]) => {
+    const need = project?.needs.find(item => item.key === row.requestKey);
+    const matching = project?.offers.filter(o => offerMatches(row, o, quoteId)) ?? [];
+    const expired = matching.some(o => o.validUntil && o.validUntil < today);
+    return [
+      need && need.quantity !== row.quantity && "تعداد متفاوت با درخواست",
+      ...(need?.requirement?.issues ?? []), ...(row.decision?.issues ?? []),
+      differences(row).length > 0 && "تفاوت مشخصات ثبت‌نشده",
+      expired && "آفر منقضی",
+      row.decision?.orderCode && !row.decision.sources.some(s => s.field === "orderCode") && "مرجع کد سفارش",
+    ];
+  };
   const checklist = rows.map((row, index) => ({
     index, missing: [
+      ...missingFor(row),
       !row.code && "کد", !row.tag && "تگ", !row.hasQuantity && "تعداد",
       !row.hasSpecs && "مشخصات فنی", !row.hasPrice && "قیمت", !row.hasDelivery && "زمان تحویل",
       !row.hasPayment && "شرایط پرداخت",
@@ -194,6 +262,10 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, pr
     <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4" dir="rtl">
       <div className="bg-white rounded-2xl w-full max-w-4xl h-[88vh] shadow-xl border border-slate-100 flex flex-col overflow-hidden">
 
+        {html && <div className="absolute inset-2 z-50 overflow-auto rounded-xl bg-white p-3">
+          <button type="button" className="mb-2 rounded border p-2 text-sm" onClick={() => setHtml("")}>بازگشت به گفتگو</button>
+          <DocumentPreview html={html}/>
+        </div>}
         <div className="flex justify-between items-center p-4 border-b border-slate-150 bg-gradient-to-l from-indigo-50/60 to-white">
           <div className="flex items-center gap-2">
             <span className="p-1.5 rounded-xl bg-indigo-100 text-indigo-600"><Bot size={16} /></span>
@@ -233,7 +305,7 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, pr
 
           {turns.map((turn, turnIndex) => {
             const priceRow = turn.margin !== undefined ? rows.find(row => row.key === turn.targetKey) : undefined;
-            const price = turn.margin !== undefined ? advisorPriceBeforeTax(priceRow?.verifiedUnitCost, turn.margin, currency === "ریال") : null;
+            const price = turn.margin !== undefined ? advisorPriceBeforeTax(priceRow?.verifiedUnitCost, turn.margin, currency === "ریال", discountPercent) : null;
             return (
             <div key={turnIndex} className="space-y-2">
               <div className={turn.role === 'user' ? 'flex justify-start' : 'flex justify-end'}>
@@ -348,7 +420,18 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, pr
                       )}
                       <button
                         type="button"
-                        onClick={() => { onAdd(item); setAdded((s) => new Set(s).add(cardKey)); }}
+                        disabled={busy}
+                        onClick={async () => {
+                          if (pending.current) return;
+                          pending.current = true;
+                          setBusy(true);
+                          try {
+                            await onAdd(item, turn.targetKey);
+                            setAdded(s => new Set(s).add(cardKey));
+                          } catch (err) {
+                            window.alert(err instanceof Error ? err.message : "دریافت اطلاعات کالا ممکن نشد.");
+                          } finally { pending.current = false; setBusy(false); }
+                        }}
                         className={`mr-auto px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 ${
                           isAdded
                             ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
@@ -387,11 +470,13 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, pr
           <div ref={endRef} />
         </div>
 
-        <div className="border-t border-slate-150 p-3 space-y-2">
+        <div className="max-h-[45dvh] overflow-y-auto border-t border-slate-150 p-3 space-y-2">
+          <button type="button" className="ml-2 rounded-lg border px-2 py-1 text-xs text-indigo-700" onClick={openPreview}>پیش‌نمایش فرم</button>
+          {sourceError && <p className="text-xs text-amber-800">{sourceError}</p>}
           {onUndo && <button type="button" disabled={busy} onClick={onUndo} className="rounded-lg border px-2 py-1 text-xs text-indigo-700">برگرداندن آخرین تغییر فرم</button>}
           {!!rows.length && (
             <label className="flex flex-wrap items-center gap-2 text-xs text-slate-700">ردیف پیش‌فاکتور
-              <select value={targetRow} onChange={event => { setTargetRow(event.target.value); setMargin(""); }} className="max-w-full rounded border p-1">
+              <select value={targetRow} onChange={event => { setTargetRow(event.target.value); setMargin(""); setExtra(""); }} className="max-w-full rounded border p-1">
                 <option value="">بدون انتخاب ردیف</option>
                 {rows.map((row, index) => <option key={row.key} value={row.key}>{index + 1}. {row.label || "بدون عنوان"}</option>)}
               </select>
@@ -404,15 +489,36 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, pr
                 <li key={rows[index].key}>ردیف {index + 1} · {missing}</li>)}</ul>
             </details>
           )}
+          {selectedRow && differences(selectedRow).map(entry =>
+            <div key={entry.requested} className="flex flex-wrap items-center gap-2 text-xs text-amber-800">
+              <span>درخواست <bdi>{entry.requested}</bdi> · پیشنهاد <bdi>{entry.offered}</bdi></span>
+              <button type="button" disabled={busy} className="underline" onClick={() => onRecordDifference(selectedRow.key, entry)}>ثبت مغایرت</button>
+            </div>)}
+          {selectedRow && offers.length > 0 && <details open className="space-y-2 rounded-lg bg-slate-50 p-2 text-xs">
+            <summary>قیمت‌های استعلام همین ردیف پس از تخفیف</summary>
+            <label>هزینهٔ اضافی هر واحد ({currency}) <input className="w-28 rounded border p-1" inputMode="decimal" value={extra} onChange={e => setExtra(e.target.value)} placeholder="۰"/></label>
+            {offers.map(offer => {
+              const amount = Number(toLatinDigits(extra).replace("٫",".").replace(/[,٬]/g,""));
+              const cost = offerCost(selectedRow.key, offer, amount, false);
+              const mismatch = offer.partNumber && selectedRow.code && comparableCode(offer.partNumber) !== comparableCode(selectedRow.code);
+              const expired = offer.validUntil && offer.validUntil < today;
+              return <div key={offer.id} className="space-y-1 rounded-lg border bg-white p-2">
+                <p>{offer.supplier} · {offer.date} · {offer.name} · {offer.partNumber} · {formatMoney(offer.price)} {offer.currency} · تحویل {offer.delivery || "نامشخص"} · اعتبار {offer.validUntil || "نامشخص"}</p>
+                {expired || mismatch || !cost ? <p className="text-amber-800">{expired ? "اعتبار آفر تمام شده" : mismatch ? "کد مدل متفاوت است" : "نرخ و هزینه را بررسی کنید"}</p> :
+                  <button type="button" className="font-bold text-indigo-700" onClick={() => offerCost(selectedRow.key, offer, amount, true)}>اعمال بهای واحد {formatMoney(cost)} {currency}</button>}
+              </div>;
+            })}
+          </details>}
+          {canPrice && discountPercent > 0 && <p className="text-xs">مبنای حاشیه سود، فروش پس از {formatMoney(discountPercent)}٪ تخفیف و پیش از مالیات است.</p>}
           {!!selectedRow?.verifiedUnitCost && (
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
               <label>حاشیه سود هدف (%) <input inputMode="decimal" value={margin} onChange={event => setMargin(event.target.value)}
                 className="w-20 rounded border p-1" /></label>
               {margin.trim() && (() => {
                 const value = advisorPriceBeforeTax(selectedRow.verifiedUnitCost,
-                  Number(toLatinDigits(margin).replace("٫", ".")), currency === "ریال");
+                  Number(toLatinDigits(margin).replace("٫", ".")), currency === "ریال", discountPercent);
                 return value === null
-                  ? <span className="text-rose-700">حاشیه باید از صفر تا کمتر از ۱۰۰ باشد.</span>
+                  ? <span className="text-rose-700">حاشیه و تخفیف باید از صفر تا کمتر از ۱۰۰ باشند.</span>
                   : <span>قیمت واحد پیش از تخفیف و مالیات {formatMoney(value)} {currency} <button type="button" disabled={busy} className="underline" onClick={() =>
                     onApplyPrice(selectedRow.key, Number(toLatinDigits(margin).replace("٫", ".")))}>اعمال به ردیف</button></span>;
               })()}

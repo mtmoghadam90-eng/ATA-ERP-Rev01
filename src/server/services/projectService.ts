@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { isAdvisorRowKey } from "../../utils/proformaAdvisorScope";
+import { lineEvidence } from "../../utils/agentHandoff";
 import { normalizeTagNumbers } from '../../utils/tagNumbers';
 import { Prisma } from "@prisma/client";
 import { getDb } from "../db";
@@ -588,6 +591,8 @@ export interface ProjectItemInput {
   category?: string | null;
   equipmentType?: string | null;
   size?: string | null;
+  requestKey?: string | null;
+  requirement?: unknown;
   tagNumber?: string | null;
 }
 
@@ -651,6 +656,7 @@ export interface ProjectInput extends ProjectScalarInput {
   winningDate?: string | null;
   agreedDeliveryDate?: string | null;
   closingDate?: string | null;
+  intakeHistory?: unknown;
   items?: ProjectItemInput[];
   milestones?: ProjectMilestoneInput[];
   /**
@@ -745,6 +751,8 @@ function mapItem(row: ProjectItemInput): Record<string, unknown> | null {
     category: toNullableString(row.category, 30),
     equipmentType: toNullableString(row.equipmentType, 200),
     size: toNullableString(row.size, 100),
+    requestKey: isAdvisorRowKey(row.requestKey) ? row.requestKey : randomUUID(),
+    requirement: toJsonColumn(lineEvidence(row.requirement)),
     tagNumber: normalizeTagNumbers(row.tagNumber),
   };
 }
@@ -835,6 +843,24 @@ async function syncMilestones(
   return newlyCompleted;
 }
 
+async function saveIntake(tx: Prisma.TransactionClient, projectId: string, user: AuthUser, raw: unknown) {
+  if (!raw || user.sessionEpoch === undefined || !hasPermission(user, "assistant")) return;
+  const data = raw as { revision: number; messages: {question: string; reply: string}[] };
+  if (!Array.isArray(data.messages) || !Number.isInteger(data.revision) || data.revision < 0) throw new Error("سابقهٔ درخواست معتبر نیست.");
+  const messages = JSON.stringify(data.messages.map(item => ({
+    question: String(item.question).slice(0, 8000), reply: String(item.reply).slice(0, 4000),
+  })));
+  const scope = { projectId, userId: user.id, accessEpoch: user.sessionEpoch };
+  if (!data.revision) {
+    await tx.projectIntakeHistory.create({ data: { ...scope, messages, revision: 1 } });
+  } else {
+    const saved = await tx.projectIntakeHistory.updateMany({
+      where: { ...scope, revision: data.revision }, data: { messages, revision: { increment: 1 } },
+    });
+    if (!saved.count) throw new Error("سابقهٔ گفتگو تغییر کرده است. پروژه را دوباره باز کنید.");
+  }
+}
+
 export async function createProject(input: ProjectInput, user: AuthUser, todayJalali: string) {
   const db = getDb();
 
@@ -889,6 +915,7 @@ export async function createProject(input: ProjectInput, user: AuthUser, todayJa
       recalculating: !namesManualStage(input),
     });
     await syncMilestones(tx, project.id, input.milestones ?? []);
+    await saveIntake(tx, project.id, user, input.intakeHistory);
 
     return project;
   });
@@ -1056,6 +1083,7 @@ export async function updateProject(id: string, input: ProjectInput, user: AuthU
         rows: (await scrubProductRefs(tx, input.items)) ?? [], map: mapItem,
       });
     }
+    await saveIntake(tx, id, user, input.intakeHistory);
     if (input.milestones !== undefined) {
       completedNow = await syncMilestones(tx, id, input.milestones);
     }

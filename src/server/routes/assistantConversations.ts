@@ -96,6 +96,21 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
       res.json({ success: true, deleted: true });
     } catch(err) { sendError(res, err, "DELETE assistant conversation"); }
   });
+  app.get("/api/assistant/project-intake/:id", async (req, res) => {
+    try {
+      res.setHeader("Cache-Control", "private, no-store");
+      const user = await owner(req, res);
+      if (!user) return;
+      if (checkKeyAccess(user, "erp_projects", "read")) { missing(res); return; }
+      const db = getDb();
+      const projectId = req.params.id;
+      if (!await db.project.findUnique({ where: { id: projectId }, select: { id: true } })) { missing(res); return; }
+      const row = await db.projectIntakeHistory.findUnique({
+        where: { userId_accessEpoch_projectId: { projectId, ...scope(user) } },
+      });
+      res.json({ messages: row ? JSON.parse(row.messages) : [], revision: row?.revision ?? 0, success: true });
+    } catch (err) { sendError(res, err, "GET project intake"); }
+  });
   // The route determines the capability. A submitted flag cannot enable actions
   // or document access in a report, or give an intake draft ERP tools.
   const handleMessage = (mode: "legacy" | "report" | "intake"): express.RequestHandler => async (req, res) => {

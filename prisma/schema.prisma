@@ -725,7 +725,19 @@ model Project {
   @@map("projects")
 }
 
+model ProjectIntakeHistory {
+  userId String @db.NVarChar(36)
+  accessEpoch Int
+  projectId String @db.NVarChar(36)
+  messages String @db.NVarChar(Max)
+  revision Int @default(0)
+  @@id([userId, accessEpoch, projectId])
+  @@map("project_intake_history")
+}
+
 model ProjectItem {
+  requestKey String? @db.NVarChar(80)
+  requirement String? @db.NVarChar(Max)
   id        String  @id @default(uuid()) @db.NVarChar(36)
   projectId String  @db.NVarChar(36)
   project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -892,6 +904,8 @@ model Proforma {
 }
 
 model ProformaItem {
+  requestKey String? @db.NVarChar(80)
+  decision String? @db.NVarChar(Max)
   id         String   @id @default(uuid()) @db.NVarChar(36)
   proformaId String   @db.NVarChar(36)
   proforma   Proforma @relation(fields: [proformaId], references: [id], onDelete: Cascade)
@@ -1234,6 +1248,10 @@ model SupplierInquiry {
 }
 
 model SupplierInquiryItem {
+  requestKey String? @db.NVarChar(80)
+  quoteKey String? @db.NVarChar(36)
+  quoteLineKey String? @db.NVarChar(80)
+  validUntilJalali String? @db.NVarChar(10)
   id        String          @id @default(uuid()) @db.NVarChar(36)
   inquiryId String          @db.NVarChar(36)
   inquiry   SupplierInquiry @relation(fields: [inquiryId], references: [id], onDelete: Cascade)

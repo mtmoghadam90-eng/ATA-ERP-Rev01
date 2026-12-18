@@ -6,7 +6,8 @@ import { parseListQuery } from "../../listing";
 import {
   redactCustomerValues, redactProduct, redactProformas, redactPurchaseOrders,
 } from "../../costs";
-import { listProjects, getProject } from "../projectService";
+import { projectHistory } from "./projectHistory";
+import { listProjects, getProject, visibilityClause as projectVisibility } from "../projectService";
 import { listCustomers, getCustomer } from "../customerService";
 import { listProformas, getProforma } from "../proformaService";
 import { listProducts, lowStockProducts } from "../productService";
@@ -231,6 +232,7 @@ export function durationAdjustment(args: Record<string, unknown>): Pick<Duration
 
 export function assistantTools(): AssistantTool[] {
   return [
+    projectHistory,
     managementMetricsTool,
     projectLossReasonsTool,
     purchaseCostTool,
@@ -876,7 +878,8 @@ export function assistantTools(): AssistantTool[] {
         const db = getDb();
         const projectId = str(args.projectId);
         const rows = await db.projectActivity.findMany({
-          where: projectId ? { group: { projectId } } : {},
+          where: { group: { projectId: projectId || undefined, project: projectVisibility(ctx.user) } },
+          skip: (Math.max(1, Math.trunc(num(args.page, 1))) - 1) * Math.max(1, Math.min(50, Math.trunc(num(args.pageSize, 20)))),
           orderBy: { createdAt: "desc" },
           take: Math.min(50, num(args.pageSize, 20)),
           select: {
@@ -889,13 +892,7 @@ export function assistantTools(): AssistantTool[] {
             },
           },
         });
-        // Visibility is checked by asking for the projects the user may see.
-        const visible = await listProjects(
-          parseListQuery({ pageSize: 200 }, []), ctx.user, { withSummary: false },
-        );
-        const allowed = new Set(visible.rows.map((r) => String((r as { id: string }).id)));
         return rows
-          .filter((row) => !row.group?.project?.id || allowed.has(row.group.project.id))
           .map((row) => ({
             id: row.id,
             date: dateToJalali(row.createdAt),
