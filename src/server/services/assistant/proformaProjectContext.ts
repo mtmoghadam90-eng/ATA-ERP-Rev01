@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import { checkKeyAccess, type AuthUser } from "../../auth";
 import { fromJsonColumn } from "../../childSync";
 import { getDb } from "../../db";
 import { visibilityClause } from "../projectService";
-import { loadAssistantUploads, readWorkspaceAttachments, type ReadableAttachment } from "./attachments";
+import { loadAssistantUploads, type ReadableAttachment } from "./attachments";
 
 export async function readProformaProjectContext(projectId: string, user: AuthUser) {
   if (checkKeyAccess(user, "erp_proformas", "write") || checkKeyAccess(user, "erp_projects", "read")) {
@@ -25,7 +26,12 @@ export async function readProformaProjectContext(projectId: string, user: AuthUs
     typeof row?.url === "string" && row.url.startsWith("/uploads/") ? [row.url] : []))];
   // Only read files in the customer's request, not purchasing, finance or unrelated project folders.
   const uploads = await loadAssistantUploads(links.slice(0, 4), user);
-  const files = await readWorkspaceAttachments(uploads.files);
+  const files = uploads.files.map(file => ({ ...file, name: `مدرک درخواست پروژه: ${file.name}` }));
+  const checksum = createHash("sha256");
+  for (const file of files) {
+    checksum.update(JSON.stringify([file.name, file.buffer.length]));
+    checksum.update(file.buffer);
+  }
   const documents: ReadableAttachment[] = [
     {
       name: "درخواست ثبت‌شدهٔ پروژه",
@@ -41,8 +47,7 @@ export async function readProformaProjectContext(projectId: string, user: AuthUs
       }),
       problem: (project.description?.length ?? 0) > 4000 ? "شرح پروژه کوتاه شده است." : undefined,
     },
-    ...files.map(file => ({ ...file, name: `مدرک درخواست پروژه: ${file.name}` })),
     ...uploads.problems.map(file => ({ ...file, name: `مدرک درخواست پروژه: ${file.name}` })),
   ];
-  return { documents } as const;
+  return { documents, files, fingerprint: checksum.digest("hex") } as const;
 }

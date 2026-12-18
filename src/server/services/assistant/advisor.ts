@@ -8,7 +8,7 @@ import { loadApiKey, loadAssistantConfig } from "./assistantService";
 import { loadAssistantUploads, prepareDocumentParts, type AssistantInputFile, type ReadableAttachment } from "./attachments";
 import { readAgentDocuments } from "./documentMemory";
 import type { AssistantDocumentState } from "../../../utils/assistantDocumentMemory";
-import { normalizeSuggestion } from "../../../utils/advisorSuggestion";
+import { normalizeSuggestion, type AdvisorTechnicalProposal } from "../../../utils/advisorSuggestion";
 
 /**
  * The product adviser behind the proforma form.
@@ -38,7 +38,7 @@ export interface SuggestedSpec {
   value: string;
 }
 
-export interface SuggestedItem {
+export interface SuggestedItem extends AdvisorTechnicalProposal {
   /** The heading of the card, and the line's product name. */
   productName: string;
   /** «Medium: xylene» and the rest, in the order they should be printed. */
@@ -77,6 +77,7 @@ export interface AdvisorAnswer extends AssistantDocumentState {
   reply?: string;
   error?: string;
   items?: SuggestedItem[];
+  margin?: number;
   /** What was read out of each attachment, or why nothing was. */
   attachments?: { name: string; read: boolean; problem?: string }[];
 }
@@ -159,6 +160,7 @@ async function searchCatalogue(term: string, limit: number): Promise<unknown> {
 async function resolveSuggestion(
   raw: Record<string, unknown>,
   user: AuthUser,
+  sourceNames: Set<string>,
 ): Promise<SuggestedItem> {
   const db = getDb();
   const str = (v: unknown) => String(v ?? "").trim();
@@ -166,9 +168,18 @@ async function resolveSuggestion(
   // The shape is settled by a pure rule; only what follows needs the database.
   const item: SuggestedItem = { ...normalizeSuggestion(raw) };
 
+  item.sources = item.sources?.filter(source => sourceNames.has(source.file));
+  if (!item.sources?.some(source => source.field === "orderCode")) {
+    if (item.orderCode) item.issues = [...(item.issues ?? []), "مرجع کد سفارش پیدا نشد."];
+    delete item.orderCode;
+  }
+
   const productId = item.productId ?? "";
   if (!productId) {
     item.match = "new";
+    delete item.productId;
+    delete item.variantId;
+    delete item.sku;
     return item;
   }
 
@@ -186,6 +197,9 @@ async function resolveSuggestion(
   // A product the model invented is not a link, it is a dangling reference.
   if (!product) {
     item.match = "new";
+    delete item.productId;
+    delete item.variantId;
+    delete item.sku;
     return item;
   }
 
@@ -203,6 +217,8 @@ async function resolveSuggestion(
     // A corrupt image list is not worth failing a suggestion over.
   }
 
+  delete item.variantId;
+  delete item.sku;
   const variantId = str(raw.variantId);
   const variant = variantId
     ? product.variants.find((v) => v.id === variantId)
@@ -271,7 +287,20 @@ const SUGGEST_TOOL: ChatToolDefinition = {
             reason: { type: "string", description: "چرا این قلم پاسخ درخواست است" },
             productId: { type: "string", description: "شناسه کالای انبار، فقط اگر از search_catalogue آمده" },
             variantId: { type: "string", description: "شناسه SKU، فقط اگر از search_catalogue آمده" },
-            sku: { type: "string" },
+            sku: { type: "string", description: "فقط SKU موجود در انبار" },
+            orderCode: { type: "string", description: "کد سفارش سازنده با مرجع کاتالوگ. برای حالت مبهم خالی بگذار." },
+            tagNumber: { type: "string", description: "تگ ثبت‌شده در درخواست مشتری" },
+            quantity: { type: "number", description: "تعداد معلوم در درخواست یا مقدار صریح کارشناس" },
+            sources: { type: "array", items: { type: "object", properties: {
+              field: { type: "string", description: "orderCode یا نام مشخصه فنی" },
+              file: { type: "string", description: "نام دقیق فایل ورودی" },
+              location: { type: "string", description: "صفحه یا جدول مرجع" },
+            }, required: ["field", "file", "location"], additionalProperties: false } },
+            deviations: { type: "array", items: { type: "object", properties: {
+              reference: { type: "string" }, requested: { type: "string" },
+              offered: { type: "string" }, remark: { type: "string" },
+            }, required: ["requested", "offered"], additionalProperties: false } },
+            issues: { type: "array", items: { type: "string" }, description: "مشخصات نامعلوم، ناسازگاری یا تأییدهای لازم" },
             match: {
               type: "string",
               description: "exact: همین SKU موجود است | close: کالا هست ولی با این پیکربندی نه | new: در انبار نیست",
@@ -284,6 +313,15 @@ const SUGGEST_TOOL: ChatToolDefinition = {
     },
     required: ["items"],
     additionalProperties: false,
+  },
+};
+
+const PRICE_TOOL: ChatToolDefinition = {
+  name: "suggest_quote_margin",
+  description: "حاشیه سود صریح کارشناس برای ردیف انتخاب‌شده. ERP قیمت قبل از تخفیف و مالیات را از بهای ثبت‌شده حساب می‌کند.",
+  parameters: {
+    type: "object", properties: { margin: { type: "number", minimum: 0, exclusiveMaximum: 100 } },
+    required: ["margin"], additionalProperties: false,
   },
 };
 
@@ -352,10 +390,14 @@ export async function askAdvisor(
   user: AuthUser,
   originals: AssistantInputFile[] = [],
   memoryId?: unknown,
-  projectDocuments: readonly ReadableAttachment[] = [],
-  projectId?: string,
-  restoredDocuments?: ReadableAttachment[],
-  retainDocuments?: (files: ReadableAttachment[]) => void,
+  session?: {
+    projectId: string;
+    project: { documents: ReadableAttachment[]; files: AssistantInputFile[]; fingerprint: string };
+    documents: ReadableAttachment[];
+    cachedProjectFiles?: { fingerprint: string; documents: ReadableAttachment[] };
+    retain: (documents: ReadableAttachment[], projectFiles: { fingerprint: string; documents: ReadableAttachment[] }) => void;
+    targetKey?: string;
+  },
 ): Promise<AdvisorAnswer> {
   const denied = checkKeyAccess(user, "erp_products", "read");
   if (denied) return { ok: false, error: denied };
@@ -375,10 +417,26 @@ export async function askAdvisor(
     baseUrl: config.baseUrl, apiKey, model: config.model, temperature: config.temperature,
     maxTokens: config.maxTokens, timeoutSeconds: config.timeoutSeconds,
   };
-  const context = await readAgentDocuments(user, "product-advisor", model, memoryId, [...originals, ...stored.files], projectId, restoredDocuments);
+  const context = await readAgentDocuments(user, "product-advisor", model, memoryId, [...originals, ...stored.files], session?.projectId, session?.documents);
   if ("error" in context) return { ok: false, error: context.error };
-  retainDocuments?.(context.documents.map(({ name, text, problem }) => ({ name, text, problem })));
   const { documentMemory } = context;
+  const projectDocuments = [...(session?.project.documents ?? [])];
+  if (session) {
+    const { project } = session;
+    let savedFiles = session.cachedProjectFiles;
+    if (savedFiles?.fingerprint !== project.fingerprint) {
+      // Give the model the originals on the first read, including scanned PDFs.
+      // The cached transcript is reused only while authorized file bytes match.
+      const result = await readAgentDocuments(user, "product-advisor", model, undefined, project.files, session.projectId, []);
+      if ("error" in result) {
+        session.retain(context.documents, { fingerprint: "", documents: [] });
+        return { ok: false, error: `خواندن مدارک درخواست پروژه کامل نشد. ${result.error}` };
+      }
+      savedFiles = { fingerprint: project.fingerprint, documents: result.documents };
+    }
+    projectDocuments.push(...savedFiles.documents);
+    session.retain(context.documents, savedFiles);
+  }
   const documents = prepareDocumentParts(history.at(-1)?.content || "درخواست مشتری در پیوست است.", [], [...projectDocuments, ...context.documents]);
   const readReport = documents.attachmentStatus;
 
@@ -394,7 +452,9 @@ export async function askAdvisor(
   history.forEach((turn, index) => {
     const last = index === history.length - 1;
     if (turn.role === "assistant") {
-      messages.push({ role: "assistant", content: turn.content });
+      const suggestions = "items" in turn && Array.isArray(turn.items) && turn.items.length
+        ? "\nپیشنهادهای همان پیام " + JSON.stringify(turn.items).slice(0, 12000) : "";
+      messages.push({ role: "assistant", content: turn.content + suggestions });
       return;
     }
 
@@ -402,13 +462,16 @@ export async function askAdvisor(
   });
 
   let items: SuggestedItem[] | undefined;
+  let margin: number | undefined;
+  const mayPrice = !!session?.targetKey && canSeeCosts(user);
+  const sourceNames = new Set([...projectDocuments, ...context.documents].filter(file => file.text).map(file => file.name));
 
   for (let round = 0; round < config.maxToolCalls; round++) {
     const result = await chat({
       ...model,
       usageContext: { actor: user, feature: 'product-advisor' },
       messages,
-      tools: [SEARCH_TOOL, SUGGEST_TOOL],
+      tools: [SEARCH_TOOL, SUGGEST_TOOL, ...(mayPrice ? [PRICE_TOOL] : [])],
     });
 
     if (!result.ok) return { ok: false, error: result.error, attachments: readReport, documentMemory };
@@ -419,6 +482,7 @@ export async function askAdvisor(
         ok: true,
         reply: result.content?.trim() || "پاسخی تولید نشد.",
         items,
+        margin,
         attachments: readReport,
         documentMemory,
       };
@@ -452,11 +516,21 @@ export async function askAdvisor(
         continue;
       }
 
+      if (call.name === PRICE_TOOL.name && mayPrice) {
+        const value = args.margin;
+        if (typeof value === "number" && Number.isFinite(value) && value >= 0 && value < 100) margin = value;
+        messages.push({
+          role: "tool", tool_call_id: call.id,
+          content: margin === undefined ? "حاشیه باید از صفر تا کمتر از صد باشد." : "فرم محاسبه را با بهای واقعی ردیف نشان می‌دهد. قیمت یا ثبت شدن آن را ادعا نکن.",
+        });
+        continue;
+      }
+
       if (call.name === SUGGEST_TOOL.name) {
         const rawItems = Array.isArray(args.items) ? args.items : [];
         items = [];
         for (const rawItem of rawItems.slice(0, 12)) {
-          items.push(await resolveSuggestion(rawItem as Record<string, unknown>, user));
+          items.push(await resolveSuggestion(rawItem as Record<string, unknown>, user, sourceNames));
         }
         messages.push({
           role: "tool",
@@ -483,6 +557,7 @@ export async function askAdvisor(
     ok: true,
     reply: "بررسی طولانی شد. اگر پیشنهادها کامل نیست، درخواست را دقیق‌تر بگویید.",
     items,
+    margin,
     attachments: readReport,
     documentMemory,
   };

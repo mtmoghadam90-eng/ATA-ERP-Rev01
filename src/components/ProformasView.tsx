@@ -1,3 +1,6 @@
+import { advisorTechnicalPatch } from "../utils/proformaAdvisorPatch";
+import { advisorPriceBeforeTax } from "../utils/proformaAdvisorPricing";
+import { newAdvisorDraftId } from "../utils/proformaAdvisorScope";
 import { MAX_TAG_NUMBERS_LENGTH } from '../utils/tagNumbers';
 import CustomerEditButton from './CustomerEditButton';
 import React, { useCallback, useEffect, useMemo, useState } from "react";
@@ -360,10 +363,10 @@ export default function ProformasView({
    */
   const addProforma = async (
     data: Partial<Proforma>,
-    { askReopen = true }: { askReopen?: boolean } = {},
+    { askReopen = true, advisorDraftId }: { askReopen?: boolean; advisorDraftId?: string } = {},
   ): Promise<ProformaDetail | null> => {
     try {
-      const created = await proformasApi.create(proformaToWriteInput(data));
+      const created = await proformasApi.create({ ...proformaToWriteInput(data), ...(advisorDraftId ? { advisorDraftId } : {}) });
       list.refresh();
       // A quotation written into a category this project has already closed —
       // the next version after a cancelled one — asks whether to reopen it.
@@ -570,6 +573,9 @@ export default function ProformasView({
   }, [calcModalItemIdx]);
   // Modals state
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [advisorDraftId, setAdvisorDraftId] = useState<string>();
+  const [savingAdvisorDraft, setSavingAdvisorDraft] = useState(false);
+  const [lastAdvisorEdit, setLastAdvisorEdit] = useState<{ before: DraftProformaItem; after: DraftProformaItem }>();
   const [isCreateModalFullscreen, setIsCreateModalFullscreen] = useState(false);
   const [editingProforma, setEditingProforma] = useState<Proforma | null>(null);
   const [showPrintView, setShowPrintView] = useState(false);
@@ -1443,6 +1449,7 @@ export default function ProformasView({
     // with the compliance sentence in the box — where it can be deleted.
     setNotes(setNoDeviationStatement(updateNotesForItems(initialNotes, defaultItems, true), true));
     setDeliveryDate(getDeliverySummary(defaultItems));
+    setAdvisorDraftId(newAdvisorDraftId());
     setShowCreateModal(true);
   };
   // Open Edit Modal
@@ -1760,7 +1767,10 @@ export default function ProformasView({
     // The same rule the card renders and the document prints — see
     // `suggestionSpecText`. Three copies of this format is how the card stops
     // being a preview of the line.
-    const specText = suggestionSpecText(item);
+    const specText = [
+      product && item.orderCode ? `Order code: ${item.orderCode}` : "",
+      suggestionSpecText(item),
+    ].filter(Boolean).join("\n");
 
     const firstItem = items[0];
     const range = isEqualDelivery && firstItem ? firstItem.deliveryRange : "۳-۴";
@@ -1781,9 +1791,12 @@ export default function ProformasView({
         variantId: variant?.id,
         productName: item.productName,
         originCountryCode: DEFAULT_ORIGIN_COUNTRY,
-        productCode: item.sku || item.productCode || "",
+        productCode: product ? variant?.sku || product.code : item.orderCode || item.sku || item.productCode || "",
         brand: item.brand || product?.brand || "",
-        quantity: 1,
+        quantity: item.quantity ?? 1,
+        tagNumber: item.tagNumber,
+        deviation: !!item.deviations?.length,
+        deviations: item.deviations,
         unit: defaultUnitFor(item.unit || product?.unit),
         unitPriceRIYAL: 0,
         ...costPatchFor(product, variant),
@@ -2472,6 +2485,24 @@ export default function ProformasView({
   const taxAmount = formTotals.taxAmount;
   const finalAmount = formTotals.finalAmount;
   // Handle Save (Add / Update)
+  const advisorRowKey = (row: DraftProformaItem) => row.id || `${advisorDraftId || "row"}-${row.editorKey}`;
+  const advisorRowCost = (row: DraftProformaItem) =>
+    showCosts && proformaType !== "TECHNICAL" && row.costSource
+      && row.costCurrency === (currency || "ریال") && Number(row.unitCost) > 0
+      ? Number(row.unitCost) : undefined;
+
+  const applyAdvisorEdit = (before: DraftProformaItem, patch: Partial<DraftProformaItem>) => {
+    const after = { ...before, ...patch };
+    setItems(current => current.map(row => row === before ? after : row));
+    setLastAdvisorEdit({ before, after });
+  };
+  const undoAdvisorEdit = () => {
+    if (!lastAdvisorEdit) return;
+    const { before, after } = lastAdvisorEdit;
+    setItems(current => current.map(row => row === after ? before : row));
+    setLastAdvisorEdit(undefined);
+  };
+
   const handleSaveProforma = (e: React.FormEvent) => {
     e.preventDefault();
     if (specImageUploads > 0) return;
@@ -2640,7 +2671,9 @@ export default function ProformasView({
       });
       setEditingProforma(null);
     } else {
-      addProforma({
+      if (savingAdvisorDraft) return;
+      setSavingAdvisorDraft(true);
+      void addProforma({
         proformaNumber: cleanCode(proformaNumber),
         proformaType,
         customerId,
@@ -2669,7 +2702,10 @@ export default function ProformasView({
         notes,
         sentMethod: finalSentMethod,
         sentRecipients: finalSentRecipients,
-      });
+      }, { advisorDraftId }).then(created => {
+        if (created) setShowCreateModal(false);
+      }).finally(() => setSavingAdvisorDraft(false));
+      return;
     }
     setShowCreateModal(false);
   };
@@ -6329,7 +6365,7 @@ export default function ProformasView({
                 </button>
                 <button
                   type="submit"
-                  disabled={specImageUploads > 0}
+                  disabled={specImageUploads > 0 || savingAdvisorDraft}
                   className="px-5 py-2 bg-sky-500 hover:bg-sky-600 text-white rounded-xl text-sm font-medium transition shadow-lg shadow-sky-500/15 disabled:opacity-50"
                 >
                   {specImageUploads > 0 ? "در حال بارگذاری تصاویر…" : editingProforma
@@ -6797,29 +6833,35 @@ export default function ProformasView({
           );
         })()}
 
-      {modalOpen && (
+      {showCreateModal && (
         <ProductAdvisorModal
-          key={JSON.stringify([editingProforma?.id, projectId])}
+          key={JSON.stringify([editingProforma?.id, projectId, advisorDraftId])}
           projectId={projectId || undefined}
           quoteId={projectId ? editingProforma?.id : undefined}
+          draftId={projectId && !editingProforma ? advisorDraftId : undefined}
           open={showAdvisor}
           onClose={() => setShowAdvisor(false)}
           onAdd={handleAddSuggestion}
-          rows={items.map(row => ({ label: row.productName, tag: row.tagNumber,
+          rows={items.map(row => ({ key: advisorRowKey(row), label: row.productName, tag: row.tagNumber, code: row.productCode, quantity: Number(row.quantity), specs: row.techSpecs,
             hasQuantity: Number(row.quantity) > 0, hasSpecs: !!row.techSpecs?.trim(),
-            hasPrice: proformaType === "TECHNICAL" || Number(row.unitPriceRIYAL) > 0, hasDelivery: !!row.deliveryRange?.trim(), verifiedUnitCost: showCosts && proformaType !== "TECHNICAL"
-              && row.costSource && row.costCurrency === (currency || "ریال") && Number(row.unitCost) > 0
-              ? Number(row.unitCost) : undefined }))}
-          onApplySpecs={(index, suggestion) => {
-            const row = items[index];
-            if (!row || !window.confirm("مشخصات فنی این ردیف در فرم جایگزین شود؟ ثبت نهایی انجام نمی‌شود.")) return;
-            const spec = suggestionSpecText(suggestion);
-            const code = suggestion.sku || suggestion.productCode;
-            setItems(previous => previous.map((line, i) =>
-              i === index && line.editorKey === row.editorKey
-                ? { ...line, techSpecs: spec, ...(!line.productId && code ? { productCode: code } : {}) }
-                : line));
+            hasPrice: proformaType === "TECHNICAL" || Number(row.unitPriceRIYAL) > 0,
+            hasDelivery: !!row.deliveryRange?.trim(), hasPayment: proformaType === "TECHNICAL" || !!row.paymentTerm?.trim() || row.supplyMethod === "INVENTORY", verifiedUnitCost: advisorRowCost(row) }))}
+          onApplySpecs={(key, suggestion) => {
+            const row = items.find(item => advisorRowKey(item) === key);
+            if (!row) return;
+            const result = advisorTechnicalPatch(row, suggestion);
+            if ("error" in result) { alert(result.error); return; }
+            if (!window.confirm("اطلاعات پیشنهادی در همین ردیف اعمال شود؟")) return;
+            applyAdvisorEdit(row, result.patch);
           }}
+          onApplyPrice={(key, margin) => {
+            const row = items.find(item => advisorRowKey(item) === key);
+            if (!row) return;
+            const price = advisorPriceBeforeTax(advisorRowCost(row), margin, currency === "ریال");
+            if (price === null || !window.confirm(`قیمت واحد ${formatMoney(price)} ${currency} پیش از مالیات در ردیف اعمال شود؟`)) return;
+            applyAdvisorEdit(row, { unitPriceRIYAL: price });
+          }}
+          onUndo={lastAdvisorEdit && items.includes(lastAdvisorEdit.after) ? undoAdvisorEdit : undefined}
           currency={currency}
         />
       )}

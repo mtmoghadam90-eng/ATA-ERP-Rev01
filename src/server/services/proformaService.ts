@@ -1,3 +1,4 @@
+import { isAdvisorDraftId } from "../../utils/proformaAdvisorScope";
 import { normalizeTagNumbers } from '../../utils/tagNumbers';
 import { DeviationEntry, deviationRefusal, normalizeDeviation } from "../../utils/deviations";
 import { Prisma } from "@prisma/client";
@@ -862,7 +863,7 @@ async function reconcileProformaStock(
   }
 }
 
-export async function createProforma(input: ProformaInput, user: AuthUser, todayJalali: string) {
+export async function createProforma(input: ProformaInput, user: AuthUser, todayJalali: string, advisorDraftId?: unknown) {
   const db = getDb();
 
   const proforma = await db.$transaction(async (tx) => {
@@ -912,6 +913,12 @@ export async function createProforma(input: ProformaInput, user: AuthUser, today
       await reconcileProformaStock(tx, null, fullProforma, todayJalali);
     }
 
+    if (isAdvisorDraftId(advisorDraftId) && proforma.projectId && user.sessionEpoch !== undefined) {
+      await tx.proformaAdvisorSession.updateMany({
+        where: { userId: user.id, accessEpoch: user.sessionEpoch, projectId: proforma.projectId, quoteKey: advisorDraftId },
+        data: { quoteKey: proforma.id, revision: { increment: 1 } },
+      });
+    }
     await syncProjectStatus(tx, proforma.projectId, todayJalali, user);
     return proforma;
   });

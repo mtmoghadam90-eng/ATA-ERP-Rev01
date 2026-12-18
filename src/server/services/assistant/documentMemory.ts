@@ -115,6 +115,7 @@ export async function readAgentDocuments(
   if (documents.reduce((total, file) => total + (file.text?.length ?? 0) + (file.problem?.length ?? 0), 0) > maxTextLength) {
     return { error: "متن فایل‌ها برای یک گفتگو طولانی است. بخش‌های مرتبط را در گفتگوی جدید بفرستید." };
   }
+  if (restoredDocuments !== undefined) return { documents };
   if (documentMemory.size >= maxMemories) {
     const oldest = [...documentMemory.entries()].reduce((a, b) => a[1].expires <= b[1].expires ? a : b);
     documentMemory.delete(oldest[0]);

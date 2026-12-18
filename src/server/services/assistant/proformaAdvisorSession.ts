@@ -1,16 +1,24 @@
+import { isAdvisorDraftId } from "../../../utils/proformaAdvisorScope";
+import type { SuggestedItem } from "./advisor";
 import { getDb } from "../../db";
 import { checkKeyAccess, type AuthUser } from "../../auth";
 import { visibilityClause as projectVisibility } from "../projectService";
 import { visibilityClause as quoteVisibility } from "../proformaService";
 import type { ReadableAttachment } from "./attachments";
 
-export type AdvisorHistoryTurn = { role: "user" | "assistant"; content: string };
-type State = { turns: AdvisorHistoryTurn[]; documents: ReadableAttachment[] };
-export const emptyAdvisorSession: State = { turns: [], documents: [] };
+export type AdvisorHistoryTurn = { role: "user" | "assistant"; content: string; items?: SuggestedItem[]; margin?: number; targetKey?: string };
+export type AdvisorSessionState = {
+  turns: AdvisorHistoryTurn[];
+  documents: ReadableAttachment[];
+  projectFiles?: { fingerprint: string; documents: ReadableAttachment[] };
+};
+export const emptyAdvisorSession: AdvisorSessionState = { turns: [], documents: [] };
 export const advisorId = (value: unknown): value is string => typeof value === "string" && /^[\w-]{1,36}$/.test(value);
 
-export async function openAdvisorSession(projectId: unknown, quoteId: unknown, user: AuthUser) {
-  if (!advisorId(projectId) || (quoteId !== undefined && (!advisorId(quoteId) || quoteId === "draft"))) return null;
+export async function openAdvisorSession(projectId: unknown, quoteId: unknown, draftId: unknown, user: AuthUser) {
+  if (!advisorId(projectId) || user.sessionEpoch === undefined) return null;
+  if (quoteId !== undefined ? !advisorId(quoteId) || draftId !== undefined : !isAdvisorDraftId(draftId)) return null;
+  const quoteKey = (quoteId ?? draftId) as string;
   if (checkKeyAccess(user, "erp_products", "read") || checkKeyAccess(user, "erp_proformas", "write") || checkKeyAccess(user, "erp_projects", "read")) return null;
   const db = getDb();
   const [project, quote] = await Promise.all([
@@ -20,12 +28,12 @@ export async function openAdvisorSession(projectId: unknown, quoteId: unknown, u
     }),
   ]);
   if (!project || !quote) return null;
-  const scope = { userId: user.id, accessEpoch: user.sessionEpoch, projectId, quoteKey: typeof quoteId === "string" ? quoteId : "draft" };
+  const scope = { userId: user.id, accessEpoch: user.sessionEpoch, projectId, quoteKey };
   const key = { userId_accessEpoch_projectId_quoteKey: scope };
   const snapshot = await db.proformaAdvisorSession.findUnique({ where: key });
   return {
-    state: snapshot ? JSON.parse(snapshot.state) as State : emptyAdvisorSession,
-    async write(state: State) {
+    state: snapshot ? JSON.parse(snapshot.state) as AdvisorSessionState : emptyAdvisorSession,
+    async write(state: AdvisorSessionState) {
       const payload = { state: JSON.stringify(state) };
       if (!snapshot) {
         try { await db.proformaAdvisorSession.create({ data: { ...scope, ...payload } }); return true; }

@@ -139,6 +139,7 @@ export interface ProformaReferences {
 }
 
 export interface ProformaWriteInput {
+  advisorDraftId?: string;
   proformaNumber?: string;
   proformaType?: string;
   showOriginFlags?: boolean;

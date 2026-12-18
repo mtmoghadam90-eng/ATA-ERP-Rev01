@@ -117,7 +117,7 @@ export function registerProformaRoutes(app: express.Express, deps: RouteDeps): v
       // "Today" is resolved here, where a request exists, rather than inside the
       // service — so the stamped winning/closing dates use the same clock the
       // rest of the request does.
-      const proforma = await createProforma(input, user, getTodayShamsi());
+      const proforma = await createProforma(input, user, getTodayShamsi(), req.body?.advisorDraftId);
       res.status(201).json({ success: true, proforma: redactProforma(proforma, user) });
     } catch (err) {
       sendError(res, err, "POST /api/proformas");
