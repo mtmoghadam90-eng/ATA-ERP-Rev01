@@ -29,6 +29,7 @@ jobs:
       - run: npm run lint
       - run: npm run test:rules
       - run: npm run test:ui
+      - run: node --import tsx scripts/proformaAdvisorScenario.ts
       - run: npm run build
 
   windows-rule-checks:

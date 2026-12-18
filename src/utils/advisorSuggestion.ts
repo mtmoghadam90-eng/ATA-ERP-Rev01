@@ -1,3 +1,5 @@
+import { filledDeviationEntries, type DeviationEntry } from "./deviations";
+
 /**
  * What the adviser proposed, as data — with nothing that talks to a model or a
  * database.
@@ -22,7 +24,22 @@ export interface SuggestedSpec {
 /** How much of the enquiry the catalogue can actually answer. */
 export type SuggestionMatch = "exact" | "close" | "new";
 
-export interface NormalizedSuggestion {
+export interface AdvisorSource {
+  field: string;
+  file: string;
+  location: string;
+}
+
+export interface AdvisorTechnicalProposal {
+  orderCode?: string;
+  sources?: AdvisorSource[];
+  deviations?: DeviationEntry[];
+  issues?: string[];
+  quantity?: number;
+  tagNumber?: string;
+}
+
+export interface NormalizedSuggestion extends AdvisorTechnicalProposal {
   productName: string;
   specs: SuggestedSpec[];
   notes: string[];
@@ -84,6 +101,24 @@ export function normalizeSuggestion(raw: unknown): NormalizedSuggestion {
   const sku = str(row.sku);
   if (sku) out.sku = sku;
 
+  const text = (v: unknown, max: number) => typeof v === "string" ? v.trim().slice(0, max) : "";
+  const sources = Array.isArray(row.sources) ? row.sources.slice(0, 36).flatMap(source => {
+    const field = text(source?.field, 100);
+    const file = text(source?.file, 255);
+    const location = text(source?.location, 120);
+    return field && file && location ? [{ field, file, location }] : [];
+  }) : [];
+  const orderCode = text(row.orderCode, 61);
+  if (sources.length) out.sources = sources;
+  if (orderCode && orderCode.length <= 60 && sources.some(source => source.field === "orderCode")) out.orderCode = orderCode;
+  const deviations = Array.isArray(row.deviations) ? filledDeviationEntries({ deviations: row.deviations })
+    .filter(entry => entry.requested && entry.offered && entry.requested !== entry.offered) : [];
+  if (deviations.length) out.deviations = deviations;
+  const issues = Array.isArray(row.issues) ? row.issues.slice(0, 20).map(issue => text(issue, 300)).filter(Boolean) : [];
+  if (issues.length) out.issues = issues;
+  if (typeof row.quantity === "number" && Number.isFinite(row.quantity) && row.quantity > 0 && row.quantity <= 1e12) out.quantity = row.quantity;
+  const tag = text(row.tagNumber, 500);
+  if (tag) out.tagNumber = tag;
   return out;
 }
 

@@ -8,6 +8,8 @@ import type { AssistantDocumentMemory } from '../utils/assistantDocumentMemory';
 import AssistantMarkdown from './AssistantMarkdown';
 import { assistantAttachmentProblem, MAX_ADVISOR_ATTACHMENTS, MAX_ASSISTANT_ATTACHMENT_BATCH_BYTES } from '../utils/assistantAttachments';
 import { formatMoney } from '../numUtils';
+import { toLatinDigits } from '../utils/numberInput';
+import { advisorPriceBeforeTax } from '../utils/proformaAdvisorPricing';
 
 /**
  * The product adviser, over the proforma form.
@@ -31,6 +33,8 @@ interface Turn {
   items?: SuggestedItem[];
   attachments?: { name: string; read: boolean; problem?: string }[];
   failed?: boolean;
+  margin?: number;
+  targetKey?: string;
 }
 
 interface Props {
@@ -40,6 +44,13 @@ interface Props {
   onAdd: (item: SuggestedItem) => void;
   /** What the document is priced in, so the card can say so. */
   currency: string;
+  projectId?: string;
+  quoteId?: string;
+  draftId?: string;
+  rows: readonly { key: string; label: string; tag?: string; quantity?: number; specs?: string; hasQuantity: boolean; hasSpecs: boolean; hasPrice: boolean; hasDelivery: boolean; hasPayment: boolean; code?: string; verifiedUnitCost?: number }[];
+  onApplySpecs: (key: string, item: SuggestedItem) => void;
+  onApplyPrice: (key: string, margin: number) => void;
+  onUndo?: () => void;
 }
 
 const MATCH_LABEL: Record<SuggestedItem['match'], { text: string; className: string }> = {
@@ -48,11 +59,17 @@ const MATCH_LABEL: Record<SuggestedItem['match'], { text: string; className: str
   new: { text: 'در انبار تعریف نشده', className: 'bg-slate-100 text-slate-600 border-slate-200' },
 };
 
-export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: Props) {
+export default function ProductAdvisorModal({ open, onClose, onAdd, currency, projectId, quoteId, draftId, rows, onApplySpecs, onApplyPrice, onUndo }: Props) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState('');
+  const [targetRow, setTargetRow] = useState("");
+  const [margin, setMargin] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [documentMemory, setDocumentMemory] = useState<AssistantDocumentMemory>();
+  const [savedDocuments, setSavedDocuments] = useState<string[]>([]);
+  const [loading, setLoading] = useState(!!projectId);
+  const [sessionError, setSessionError] = useState("");
+  const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState(false);
   const [added, setAdded] = useState<Set<string>>(new Set());
   const pending = useRef(false);
@@ -61,6 +78,21 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' });
   }, [turns, busy]);
+
+  useEffect(() => {
+    if (!open || !projectId) return;
+    let active = true;
+    setLoading(true);
+    setSessionError("");
+    void assistantApi.advisorSession({ projectId, quoteId, draftId }).then(session => {
+      if (!active) return;
+      setTurns(session.turns);
+      setSavedDocuments(session.documents);
+    }).catch((err: unknown) => {
+      if (active) setSessionError(err instanceof ApiError ? err.message : "گفتگوی ذخیره‌شده باز نشد.");
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [open, projectId, quoteId, draftId, reload]);
 
   const attach = (list: FileList | null) => {
     const selected = Array.from(list ?? []);
@@ -79,10 +111,15 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
 
   const send = useCallback(async (text: string) => {
     const question = text.trim();
-    if ((!question && files.length === 0) || pending.current || busy) return;
+    if ((!question && files.length === 0) || pending.current || busy || loading || sessionError) return;
     pending.current = true;
 
     const asked = question || 'درخواست مشتری در فایل‌های پیوست است.';
+    const targetIndex = rows.findIndex(row => row.key === targetRow);
+    const selected = rows[targetIndex];
+    const formContext = selected
+      ? `\nردیف انتخاب‌شدهٔ فرم: ${targetIndex + 1}؛ ${selected.label.slice(0, 200)} ؛ داده‌های فعلی ردیف ${JSON.stringify({ code: selected.code, tag: selected.tag?.slice(0, 120), quantity: selected.quantity, specs: selected.specs?.slice(0, 1500) })}. ${selected.verifiedUnitCost !== undefined ? "بهای واحد در فرم موجود است. اگر سؤال قیمت است، ابزار حاشیه سود را با مقدار صریح کارشناس فراخوانی کن." : "بهای قابل استفاده برای این ردیف در دسترس نیست."}`
+      : "";
     const history: Turn[] = [...turns, { role: 'user', content: asked }];
     setTurns(history);
     setDraft('');
@@ -91,16 +128,19 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
 
     try {
       const answer: AdvisorAnswer = await assistantApi.advise(
-        history.filter(t => !t.failed).map((t) => ({ role: t.role, content: t.content })),
-        sending, documentMemory?.id,
+        history.filter(t => !t.failed).map((t, index, arr) => ({ role: t.role, content: index === arr.length - 1 ? t.content + formContext : t.content })),
+        sending, { documentId: documentMemory?.id, projectId, quoteId, draftId, targetKey: selected?.key },
       );
       if (answer.documentMemory) setDocumentMemory(answer.documentMemory);
-      if (answer.ok || answer.documentMemory) setFiles([]);
+      if (answer.savedDocuments) setSavedDocuments(answer.savedDocuments);
+      if (answer.ok || answer.documentMemory || answer.savedNewFiles) setFiles([]);
       setTurns((prev) => [...prev, answer.ok
         ? {
             role: 'assistant',
             content: answer.reply ?? '',
             items: answer.items,
+            margin: answer.margin,
+            targetKey: answer.targetKey ?? selected?.key,
             attachments: answer.attachments,
           }
         : {
@@ -119,9 +159,18 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
       pending.current = false;
       setBusy(false);
     }
-  }, [busy, files, turns, documentMemory]);
+  }, [busy, files, turns, documentMemory, projectId, quoteId, draftId, loading, sessionError, rows, targetRow]);
 
-  const newConversation = () => {
+  const newConversation = async () => {
+    if (projectId) {
+      if (!window.confirm("گفتگوی قبلی و متن استخراج‌شدهٔ پیوست‌های آن جایگزین می‌شود. ادامه می‌دهید؟")) return;
+      setBusy(true);
+      try { await assistantApi.advisorSession({ projectId, quoteId, draftId }, true); }
+      catch (err) { setSessionError(err instanceof ApiError ? err.message : "شروع گفتگوی تازه انجام نشد."); return; }
+      finally { setBusy(false); }
+      setSavedDocuments([]);
+      setSessionError("");
+    }
     setTurns([]);
     setDraft('');
     setFiles([]);
@@ -131,6 +180,14 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
 
   if (!open) return null;
 
+  const selectedRow = rows.find(row => row.key === targetRow);
+  const checklist = rows.map((row, index) => ({
+    index, missing: [
+      !row.code && "کد", !row.tag && "تگ", !row.hasQuantity && "تعداد",
+      !row.hasSpecs && "مشخصات فنی", !row.hasPrice && "قیمت", !row.hasDelivery && "زمان تحویل",
+      !row.hasPayment && "شرایط پرداخت",
+    ].filter(Boolean).join("، "),
+  })).filter(row => row.missing);
   const keyOf = (turnIndex: number, itemIndex: number) => `${turnIndex}:${itemIndex}`;
 
   return (
@@ -149,7 +206,7 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
           </div>
           <div className="flex items-center gap-2">
             {turns.length > 0 && <button type="button" disabled={busy} onClick={newConversation} className="rounded-lg border border-slate-200 px-2 py-1 text-xs text-indigo-700 disabled:opacity-50">گفتگوی جدید</button>}
-            <button type="button" onClick={onClose} aria-label="بستن" className="text-slate-400 hover:text-slate-600">
+            <button type="button" disabled={busy} onClick={onClose} aria-label="بستن" className="text-slate-400 hover:text-slate-600">
               <X size={18} />
             </button>
           </div>
@@ -174,7 +231,10 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
             </div>
           )}
 
-          {turns.map((turn, turnIndex) => (
+          {turns.map((turn, turnIndex) => {
+            const priceRow = turn.margin !== undefined ? rows.find(row => row.key === turn.targetKey) : undefined;
+            const price = turn.margin !== undefined ? advisorPriceBeforeTax(priceRow?.verifiedUnitCost, turn.margin, currency === "ریال") : null;
+            return (
             <div key={turnIndex} className="space-y-2">
               <div className={turn.role === 'user' ? 'flex justify-start' : 'flex justify-end'}>
                 <div className={`min-w-0 max-w-full sm:max-w-[85%] rounded-2xl px-3 py-2 text-xs leading-6 ${
@@ -199,6 +259,14 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
                 </p>
               ))}
 
+              {turn.margin !== undefined && (price === null ? (
+                <p className="text-xs text-amber-800">برای محاسبه، ردیف و بهای واحد آن را بررسی کنید.</p>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2 rounded-lg bg-sky-50 p-2 text-xs">
+                  <span>حاشیه {formatMoney(turn.margin)}٪ · قیمت واحد پیش از تخفیف و مالیات {formatMoney(price)} {currency}</span>
+                  <button type="button" disabled={busy} className="rounded-lg border px-2 py-1" onClick={() => onApplyPrice(priceRow!.key, turn.margin!)}>اعمال قیمت به ردیف</button>
+                </div>
+              ))}
               {turn.items?.map((item, itemIndex) => {
                 const cardKey = keyOf(turnIndex, itemIndex);
                 const badge = MATCH_LABEL[item.match];
@@ -266,6 +334,18 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
                         </span>
                       )}
 
+                      {(item.orderCode || !!item.sources?.length || !!item.deviations?.length || !!item.issues?.length) && (
+                        <div className="w-full space-y-1 text-xs">
+                          {item.orderCode && <p>کد سفارش <bdi>{item.orderCode}</bdi></p>}
+                          {item.sources?.map((source, index) => <p key={index}><bdi>{source.field}</bdi> · {source.file} · {source.location}</p>)}
+                          {item.deviations?.map((entry, index) => <p key={index} className="text-amber-800">درخواست {entry.requested} · پیشنهاد {entry.offered}</p>)}
+                          {item.issues?.map((issue, index) => <p key={index} className="text-amber-800">{issue}</p>)}
+                        </div>
+                      )}
+                      {turn.targetKey && rows.some(row => row.key === turn.targetKey) && (
+                        <button type="button" disabled={busy} className="rounded-lg border border-indigo-200 px-2 py-1 text-xs text-indigo-700"
+                          onClick={() => onApplySpecs(turn.targetKey!, item)}>انتقال به ردیف {rows.findIndex(row => row.key === turn.targetKey) + 1}</button>
+                      )}
                       <button
                         type="button"
                         onClick={() => { onAdd(item); setAdded((s) => new Set(s).add(cardKey)); }}
@@ -293,7 +373,8 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
                 );
               })}
             </div>
-          ))}
+            );
+          })}
 
           {busy && (
             <div className="flex justify-end">
@@ -307,6 +388,39 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency }: 
         </div>
 
         <div className="border-t border-slate-150 p-3 space-y-2">
+          {onUndo && <button type="button" disabled={busy} onClick={onUndo} className="rounded-lg border px-2 py-1 text-xs text-indigo-700">برگرداندن آخرین تغییر فرم</button>}
+          {!!rows.length && (
+            <label className="flex flex-wrap items-center gap-2 text-xs text-slate-700">ردیف پیش‌فاکتور
+              <select value={targetRow} onChange={event => { setTargetRow(event.target.value); setMargin(""); }} className="max-w-full rounded border p-1">
+                <option value="">بدون انتخاب ردیف</option>
+                {rows.map((row, index) => <option key={row.key} value={row.key}>{index + 1}. {row.label || "بدون عنوان"}</option>)}
+              </select>
+            </label>
+          )}
+          {!!checklist.length && (
+            <details className="max-h-28 overflow-y-auto text-xs text-amber-800">
+              <summary>{checklist.length} ردیف نیاز به بررسی دارد</summary>
+              <ul className="space-y-0.5 px-2 pt-1">{checklist.map(({ index, missing }) =>
+                <li key={rows[index].key}>ردیف {index + 1} · {missing}</li>)}</ul>
+            </details>
+          )}
+          {!!selectedRow?.verifiedUnitCost && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
+              <label>حاشیه سود هدف (%) <input inputMode="decimal" value={margin} onChange={event => setMargin(event.target.value)}
+                className="w-20 rounded border p-1" /></label>
+              {margin.trim() && (() => {
+                const value = advisorPriceBeforeTax(selectedRow.verifiedUnitCost,
+                  Number(toLatinDigits(margin).replace("٫", ".")), currency === "ریال");
+                return value === null
+                  ? <span className="text-rose-700">حاشیه باید از صفر تا کمتر از ۱۰۰ باشد.</span>
+                  : <span>قیمت واحد پیش از تخفیف و مالیات {formatMoney(value)} {currency} <button type="button" disabled={busy} className="underline" onClick={() =>
+                    onApplyPrice(selectedRow.key, Number(toLatinDigits(margin).replace("٫", ".")))}>اعمال به ردیف</button></span>;
+              })()}
+            </div>
+          )}
+          {loading && <p className="text-xs text-slate-500">در حال باز کردن گفتگوی پروژه…</p>}
+          {sessionError && <p role="alert" className="text-xs text-rose-700">{sessionError} <button type="button" onClick={() => setReload(value => value + 1)} className="underline">بازخوانی</button></p>}
+          {!!savedDocuments.length && <p className="break-words text-[11px] text-indigo-700">منابع ثبت‌شدهٔ گفتگو: <bdi>{savedDocuments.join('، ')}</bdi></p>}
           {documentMemory && <p className="break-words text-[11px] text-indigo-700">فایل‌های همین گفتگو <bdi>{documentMemory.files.join('، ')}</bdi></p>}
           {files.length > 0 && (
             <div className="flex flex-wrap gap-1.5">

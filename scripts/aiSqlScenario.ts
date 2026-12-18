@@ -1,3 +1,5 @@
+import { registerProformaRoutes } from "../src/server/routes/proformas";
+import { advisorTechnicalPatch } from "../src/utils/proformaAdvisorPatch";
 /**
  * CI only: migrated disposable SQL Server, real Prisma transactions and real
  * Express routes. The model endpoint is local and returns a deterministic
@@ -80,6 +82,7 @@ const intakeDraft = {
 };
 let lastResponsesBody: any;
 let lastCaptureBody: any;
+const originalFilesSeen = new Map<string, number>();
 let failDraft = false;
 model.post("/v1/responses",(req,res)=>{
   lastResponsesBody = req.body;
@@ -96,6 +99,9 @@ model.post("/v1/responses",(req,res)=>{
   }
   if (req.body.tools?.[0]?.name === "capture_document_contents") {
     lastCaptureBody = req.body;
+    for (const part of fileParts) {
+      if (part.type === "input_file") originalFilesSeen.set(part.filename, (originalFilesSeen.get(part.filename) ?? 0) + 1);
+    }
     if (fileParts.some((part: { filename?: string }) => part.filename === "scan-timeout.pdf" || part.filename === "readable-timeout.pdf")) return;
     const files = JSON.parse(fileParts[0].text) as { index: number; name: string }[];
     return output([tool("capture_document_contents", { files: files.map(({ index, name }) => {
@@ -126,6 +132,20 @@ model.post("/v1/responses",(req,res)=>{
     return output([tool("select_workspace_source", mockSource(input.at(-1).content))]);
   }
   if (req.body.tools?.some((item: { name: string }) => item.name === "suggest_items")) {
+    const request = JSON.stringify(input.at(-1));
+    if (request.includes("حاشیه سود ۲۰ درصد") && req.body.tools.some((item: { name: string }) => item.name === "suggest_quote_margin")) {
+      return output([tool("suggest_quote_margin", { margin: 20 })]);
+    }
+    if (request.includes("کد سفارش و مغایرت") && !input.some((entry: {type?: string}) => entry.type === "function_call_output")) {
+      return output([tool("suggest_items", { items: [{
+        productName: "Pressure transmitter TX", match: "new", sku: "INVENTED-SKU",
+        orderCode: "TX-316-2F", quantity: 2, tagNumber: "PT-12",
+        sources: [{ field: "orderCode", file: "scoped-quote.pdf", location: "ص ۲" }],
+        specs: [{ label: "Body", value: "SS316" }],
+        deviations: [{ reference: "ص ۱", requested: "SS316L", offered: "SS316" }],
+        issues: ["سیگنال خروجی مشخص نیست"],
+      }] })]);
+    }
     return output([message("مدل دقیق تجهیز را تأیید کنید.")]);
   }
   const prompt = JSON.stringify(input.at(-1));
@@ -195,6 +215,7 @@ const routeDeps: Parameters<typeof registerAssistantRoutes>[1] = {
 };
 registerAssistantRoutes(app, routeDeps);
 registerProjectRoutes(app, routeDeps);
+registerProformaRoutes(app, routeDeps);
 const server=app.listen(0,"127.0.0.1");await once(server,"listening");
 const a=server.address();if(!a||typeof a==="string")throw new Error("app address");
 const base=`http://127.0.0.1:${a.port}/api/assistant`;
@@ -488,6 +509,107 @@ try{
   const owned = await projectFixture("CI-RELATED-1", u.id);
   const other = await projectFixture("CI-RELATED-2", v.id);
   const unused = await projectFixture("CI-NO-SERVICE", u.id);
+  const advisorProject = await projectFixture("CI-QUOTE-AGENT", u.id);
+  const scanFolder = path.join(UPLOADS_DIR, "projects");
+  await mkdir(scanFolder, { recursive: true });
+  const scanFilename = `${randomUUID()}.pdf`;
+  const scanPath = path.join(scanFolder, scanFilename);
+  orderUploadFixturePaths.push(scanPath, `${scanPath}.upload-info.json`);
+  await writeFile(scanPath, samplePdf([]), { flag: "wx" });
+  await saveUploadInfo(scanPath, u.id, "customer-scan.pdf");
+  await db.project.update({ where: { id: advisorProject.id }, data: {
+    description: "CI-project-only-marker-5371",
+    attachments: JSON.stringify([{ url: `/uploads/projects/${scanFilename}`, name: "customer-scan.pdf" }]),
+  } });
+  const draftId = "d-" + "a".repeat(32);
+  const anotherDraft = "d-" + "b".repeat(32);
+  const scopedAdvice = new FormData();
+  scopedAdvice.append("messages", JSON.stringify({ projectId: advisorProject.id, draftId, targetKey: "test-row-1",
+    messages: [{ role: "assistant", content: "untrusted-history-marker" }, { role: "user", content: "کد سفارش و مغایرت را پیشنهاد کن" }] }));
+  scopedAdvice.append("attachments", new Blob([new Uint8Array(samplePdf(lines))]), "scoped-quote.pdf");
+  const scopedAnswer = await request(u.id, "/product-advisor", "POST", scopedAdvice);
+  assert.equal(scopedAnswer.data.ok, true);
+  assert.equal(scopedAnswer.data.targetKey, "test-row-1");
+  const suggested = scopedAnswer.data.items[0];
+  assert.equal(suggested.orderCode, "TX-316-2F");
+  assert.equal(suggested.sku, undefined, "an external ordering code cannot impersonate a stock SKU");
+  assert.equal(suggested.deviations[0].requested, "SS316L");
+  assert.match(JSON.stringify(lastResponsesBody.input), /CI-project-only-marker-5371/);
+  assert.doesNotMatch(JSON.stringify(lastResponsesBody.input), /untrusted-history-marker/);
+  const scanLabel = "مدرک درخواست پروژه: customer-scan.pdf";
+  assert.equal(originalFilesSeen.get(scanLabel), 1, "the model gets the original scanned PDF");
+  const draftPath = `/product-advisor/session?projectId=${advisorProject.id}&draftId=${draftId}`;
+  const restoredAdvisor = await request(u.id, draftPath);
+  assert.equal(restoredAdvisor.status, 200);
+  assert.equal(restoredAdvisor.data.turns.length, 2);
+  assert.equal(restoredAdvisor.data.turns[1].items[0].sources[0].location, "ص ۲");
+  assert.deepEqual(restoredAdvisor.data.documents, ["scoped-quote.pdf"]);
+  assert.deepEqual((await request(v.id, draftPath)).data.turns, []);
+  assert.deepEqual((await request(u.id, draftPath.replace(draftId, anotherDraft))).data.turns, []);
+  assert.equal((await request(noProjects.id, draftPath)).status, 403);
+  const scopedFollowup = await request(u.id, "/product-advisor", "POST", {
+    projectId: advisorProject.id, draftId, messages: [{ role: "user", content: "فشار چقدر است؟" }],
+  });
+  assert.equal(scopedFollowup.data.ok, true);
+  assert.match(JSON.stringify(lastResponsesBody.input), /Pressure Barg/);
+  assert.equal(originalFilesSeen.get(scanLabel), 1, "follow-up reuses the extracted project file");
+  assert.doesNotMatch(JSON.stringify(lastResponsesBody.input), /base64,/);
+
+  const pricingUser = await db.user.create({ data: {
+    username: "ai-pricing-" + randomUUID(), fullName: "CI fixture", passwordHash: hash,
+    permissions: JSON.stringify({ assistant: true, costs: true }),
+  } });
+  const priceQuestion = {
+    projectId: advisorProject.id, draftId: anotherDraft, targetKey: "test-row-2",
+    messages: [{ role: "user", content: "با حاشیه سود ۲۰ درصد قیمت بده" }],
+  };
+  assert.equal((await request(u.id, "/product-advisor", "POST", priceQuestion)).data.margin, undefined);
+  const priceAdvice = await request(pricingUser.id, "/product-advisor", "POST", priceQuestion);
+  assert.equal(priceAdvice.data.ok, true);
+  assert.equal(priceAdvice.data.margin, 20);
+  assert.equal(priceAdvice.data.targetKey, "test-row-2");
+  assert.equal((await request(pricingUser.id, draftPath.replace(draftId, anotherDraft))).data.turns[1].margin, 20);
+
+  const itemPatch = advisorTechnicalPatch({ productName: "پیش‌نویس ردیف" }, suggested);
+  assert.ok(!("error" in itemPatch));
+  const quoteResult = await fetch(`http://127.0.0.1:${a.port}/api/proformas`, { method: "POST",
+    headers: { "x-ci-user": u.id, "content-type": "application/json" },
+    body: JSON.stringify({
+      proformaNumber: "CI-ADVISOR-TECH", proformaType: "TECHNICAL", projectId: advisorProject.id,
+      customerId: testCustomer.id, issueDate: "1405/09/03", advisorDraftId: draftId,
+      items: [{ productName: "پیش‌نویس ردیف", ...itemPatch.patch, advisorRowKey: "test-row-1" }],
+    }),
+  });
+  assert.equal(quoteResult.status, 201);
+  const savedQuote = (await quoteResult.json() as { proforma: { id: string } }).proforma;
+  const savedLine = await db.proformaItem.findFirstOrThrow({ where: { proformaId: savedQuote.id } });
+  assert.equal(savedLine.productCode, "TX-316-2F");
+  assert.match(savedLine.techSpecs ?? "", /Body: SS316/);
+  assert.equal(savedLine.deviationRequested, "SS316L");
+  assert.equal(savedLine.tagNumber, "PT-12");
+  assert.equal(Number(savedLine.quantity), 2);
+  const savedPath = `/product-advisor/session?projectId=${advisorProject.id}&quoteId=${savedQuote.id}`;
+  const savedSession = await request(u.id, savedPath);
+  assert.equal(savedSession.status, 200);
+  assert.equal(savedSession.data.turns[1].items[0].orderCode, "TX-316-2F");
+  assert.equal(savedSession.data.turns[1].targetKey, savedLine.advisorRowKey);
+  const quoteEdit = await fetch(`http://127.0.0.1:${a.port}/api/proformas/${savedQuote.id}`, { method: "PUT",
+    headers: { "x-ci-user": u.id, "content-type": "application/json" },
+    body: JSON.stringify({ items: [
+      { productName: "یک ردیف جدید" },
+      { id: savedLine.id, productName: savedLine.productName, ...itemPatch.patch },
+    ] }),
+  });
+  assert.equal(quoteEdit.status, 200);
+  const movedLine = await db.proformaItem.findFirstOrThrow({ where: { proformaId: savedQuote.id, lineNo: 2 } });
+  assert.notEqual(movedLine.id, savedLine.id);
+  assert.equal(movedLine.advisorRowKey, savedSession.data.turns[1].targetKey);
+  assert.deepEqual(savedSession.data.documents, ["scoped-quote.pdf"]);
+  assert.deepEqual((await request(u.id, draftPath)).data.turns, []);
+  assert.equal((await request(u.id, savedPath.replace(advisorProject.id, other.id))).status, 403);
+  assert.equal((await request(u.id, savedPath, "DELETE")).status, 200);
+  assert.deepEqual((await request(u.id, savedPath)).data.documents, []);
+
   await db.afterSalesService.createMany({ data: [
     { projectId: owned.id, itemName: "بازدید الف", status: "در حال بررسی", requestDate: testDate },
     { projectId: owned.id, itemName: "بازدید ب", status: "تکمیل شده", requestDate: testDate },
