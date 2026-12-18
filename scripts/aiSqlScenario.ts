@@ -86,6 +86,7 @@ const intakeDraft = {
   items: [{ category: "موقعیت", equipmentType: "گیج فشار", quantity: 2, size: "DN50", tagNumber: "PT-8", productId: "untrusted" }],
 };
 let lastResponsesBody: any;
+const quoteAttempts: { cap: number; effort?: string }[] = [];
 let lastCaptureBody: any;
 const originalFilesSeen = new Map<string, number>();
 let failDraft = false;
@@ -142,6 +143,20 @@ model.post("/v1/responses",(req,res)=>{
   }
   if (req.body.tools?.some((item: { name: string }) => item.name === "suggest_items")) {
     const request = JSON.stringify(input.at(-1));
+    if (/CI-answer-recovery|CI-answer-stays-incomplete|CI-answer-provider-failed/.test(request)) {
+      quoteAttempts.push({ cap: req.body.max_output_tokens, effort: req.body.reasoning?.effort });
+      assert.match(request, /CI-project-only-marker-5371/);
+      assert.match(JSON.stringify(input), /Body: SS304/);
+      if (request.includes("CI-answer-provider-failed")) {
+        return res.json({ status: "failed", error: { code: "server_error" }, output: [],
+          usage: { input_tokens: 100, output_tokens: 0 } });
+      }
+      if (request.includes("CI-answer-recovery") && req.body.reasoning?.effort === "low") {
+        return output([message("جنس بدنه با درخواست یکسان نیست.")]);
+      }
+      return res.json({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" },
+        output: [message("CI-incomplete-output-discarded")], usage: { input_tokens: 100, output_tokens: 20 } });
+    }
     if (input.some((entry: {role?: string; content?: unknown}) =>
       entry.role === "user" && JSON.stringify(entry.content ?? "").includes("CI-request-review-all"))) {
       const inputs = JSON.stringify(input);
@@ -604,6 +619,29 @@ try{
   assert.match(JSON.stringify(lastResponsesBody.input), /Pressure Barg/);
   assert.equal(originalFilesSeen.get(scanLabel), 1, "follow-up reuses the extracted project file");
   assert.doesNotMatch(JSON.stringify(lastResponsesBody.input), /base64,/);
+
+  const reviewDraft = "d-" + "c".repeat(32);
+  const compareRequest = (marker: string) => request(u.id, "/product-advisor", "POST", {
+    projectId: advisorProject.id, draftId: reviewDraft,
+    form: JSON.stringify({ rows: [{ requestKey: originalNeed.requestKey, quantity: 3, specs: "Body: SS304" }] }),
+    messages: [{ role: "user", content: `آیا پیش‌فاکتور با درخواست مشتری تطابق دارد؟ ${marker}` }],
+  });
+  const captureCount = originalFilesSeen.get(scanLabel) ?? 0;
+  const recoveredAnswer = await compareRequest("CI-answer-recovery");
+  assert.equal(recoveredAnswer.data.ok, true);
+  assert.match(recoveredAnswer.data.reply, /جنس بدنه/);
+  const recordedReview = await compareRequest("CI-answer-stays-incomplete");
+  assert.equal(recordedReview.data.ok, true);
+  assert.match(recordedReview.data.reply, /بررسی اولیه از داده‌های ثبت‌شده/);
+  assert.match(recordedReview.data.reply, /تعداد درخواست 2 و تعداد پیش‌فاکتور 3/);
+  assert.match(recordedReview.data.reply, /SS316L.*SS304/);
+  assert.doesNotMatch(recordedReview.data.reply, /CI-incomplete-output-discarded/);
+  const providerFailed = await compareRequest("CI-answer-provider-failed");
+  assert.equal(providerFailed.data.ok, true);
+  assert.match(providerFailed.data.reply, /بررسی اولیه از داده‌های ثبت‌شده/);
+  assert.deepEqual(quoteAttempts.map(attempt => attempt.effort), [undefined, "low", undefined, "low", undefined]);
+  assert.equal(new Set(quoteAttempts.map(attempt => attempt.cap)).size, 1, "the configured output cap stays in force");
+  assert.equal(originalFilesSeen.get(scanLabel), captureCount + 1, "the retry and follow-up do not resend the original PDF");
 
   const legacyProject = await projectFixture("CI-LEGACY-QUOTE", u.id);
   const legacyAttachments = [];
