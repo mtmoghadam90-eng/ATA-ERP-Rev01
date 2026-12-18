@@ -521,10 +521,10 @@ export async function askAdvisor(
   const sources = [...projectDocuments.slice(1), ...context.documents];
   const additionalFiles = new Map<number, ReadableAttachment[]>();
   const reportOf = () => {
-    const remaining = session ? session.project.totalFiles - session.project.initialFileCount -
+    const remainingFileCount = session ? session.project.totalFiles - session.project.initialFileCount -
       [...additionalFiles.keys()].filter(index => index > session.project.initialFileCount).length : 0;
-    return remaining > 0 ? [...readReport, { name: "مدارک درخواست پروژه", read: false,
-      problem: `${remaining.toLocaleString("fa-IR")} فایل دیگر در این نوبت بررسی نشد.` }] : readReport;
+    return remainingFileCount > 0 ? [...readReport, { name: "مدارک درخواست پروژه", read: false,
+      problem: `${remainingFileCount.toLocaleString("fa-IR")} فایل دیگر در این نوبت بررسی نشد.` }] : readReport;
   };
 
   for (let round = 0; round < config.maxToolCalls; round++) {
