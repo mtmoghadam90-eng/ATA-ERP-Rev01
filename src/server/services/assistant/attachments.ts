@@ -34,7 +34,7 @@ export interface ReadableAttachment {
   text?: string;
   /** A data URI, when the file is a picture the model may look at. */
   imageDataUrl?: string;
-  /** Why nothing could be read, in Persian, for the user to act on. */
+  /** Limit on what could be read, in Persian, for the user to act on. */
   problem?: string;
 }
 
@@ -209,14 +209,14 @@ async function readBufferedAttachment(
   };
 }
 
-async function readWithTextBudget<T>(
+async function readWithTextBudget<T extends { name: string }>(
   files: readonly T[], readFile: (file: T, budget: number) => Promise<ReadableAttachment>,
 ): Promise<ReadableAttachment[]> {
   const out: ReadableAttachment[] = [];
   let budget = MAX_CHARS_TOTAL;
 
   for (const file of files) {
-    if (budget <= 0) { out.push({ name: 'فایل پیوست', problem: 'سقف متن قابل پردازش تکمیل شد.' }); continue; }
+    if (budget <= 0) { out.push({ name: file.name, problem: 'سقف متن قابل پردازش تکمیل شد.' }); continue; }
     const read = await readFile(file, budget);
     if (read.text) budget -= read.text.length;
     out.push(read);
@@ -224,10 +224,11 @@ async function readWithTextBudget<T>(
   return out;
 }
 
-export function readWorkspaceAttachments(files: readonly AssistantInputFile[]): Promise<ReadableAttachment[]> {
+export function readWorkspaceAttachments(files: readonly AssistantInputFile[], textOnly = false): Promise<ReadableAttachment[]> {
   return readWithTextBudget(files, async (file, budget) => {
     const ext = path.extname(file.name).toLowerCase();
     if (!IMAGE_TYPES[ext]) return readBufferedAttachment(file, ext, budget, true);
+    if (textOnly) return { name: file.name, problem: "متن تصویر قابل استخراج نبود. تصویر واضحِ بخش مرتبط را جداگانه بفرستید." };
     try {
       // Match the existing ERP upload's resolution limit before encoding for vision.
       const pipeline = sharp(file.buffer, { limitInputPixels: 50_000_000 })
@@ -253,7 +254,7 @@ const documentMime: Record<string, string> = {
 function extractedParts(question: string, files: readonly ReadableAttachment[]): ChatContentPart[] {
   const parts: ChatContentPart[] = [{ type: "text", text: question }];
   for (const file of files) {
-    if (file.text) parts.push({
+    if (file.text || file.problem) parts.push({
       type: "text",
       text: JSON.stringify({ filename: file.name, extractedText: file.text, ...(file.problem ? { unreadableSections: file.problem } : {}) }),
     });

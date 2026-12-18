@@ -159,6 +159,7 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, di
 
     const asked = question || 'درخواست مشتری در فایل‌های پیوست است.';
     const selected = rows[index];
+    const specLimit = Math.max(280, Math.min(4000, Math.floor(12000 / Math.max(1, rows.length))));
     const form = JSON.stringify({
       selected: selected ? { line: index + 1, requestKey: selected.requestKey, code: selected.code, tag: selected.tag,
         specs: selected.specs?.slice(0, 5000), quantity: selected.quantity, decision: selected.decision,
@@ -168,7 +169,8 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, di
       } : undefined,
       currency, discountPercent,
       rows: rows.map((r,i) => ({ line: i + 1, name: r.label.slice(0,120), tag: r.tag?.slice(0,100), code: r.code, quantity: r.quantity,
-        specs: r.specs?.slice(0, 280), requestKey: r.requestKey, hasDelivery: r.hasDelivery, hasPrice: r.hasPrice, hasPayment: r.hasPayment })),
+        specs: r.specs?.slice(0, specLimit), specsShortened: (r.specs?.length ?? 0) > specLimit,
+        requestKey: r.requestKey, hasDelivery: r.hasDelivery, hasPrice: r.hasPrice, hasPayment: r.hasPayment })),
     });
     const history: Turn[] = [...turns, { role: 'user', content: asked }];
     setTurns(history);
@@ -325,8 +327,8 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, di
 
               {/* What was actually read out of each file — a file silently
                   ignored is worse than one that was never attached. */}
-              {turn.attachments?.filter((a) => !a.read).map((a) => (
-                <p key={a.name} className="text-[10px] text-amber-800 bg-amber-50 border border-amber-100 rounded-lg px-2.5 py-1.5 leading-5">
+              {turn.attachments?.filter((a) => !a.read || a.problem).map((a, index) => (
+                <p key={`${a.name}:${index}`} className="text-[10px] text-amber-800 bg-amber-50 border border-amber-100 rounded-lg px-2.5 py-1.5 leading-5">
                   <AlertTriangle size={11} className="inline ml-1" />
                   <span className="font-bold">{a.name}</span>: {a.problem}
                 </p>

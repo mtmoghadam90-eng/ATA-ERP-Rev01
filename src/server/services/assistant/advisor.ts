@@ -6,7 +6,7 @@ import { getTodayShamsi } from "../../../dateUtils";
 import { landedUnitCostOf } from "../../../utils/costOfGoods";
 import { ChatMessage, ChatToolDefinition, chat } from "./provider";
 import { loadApiKey, loadAssistantConfig } from "./assistantService";
-import { loadAssistantUploads, prepareDocumentParts, type AssistantInputFile, type ReadableAttachment } from "./attachments";
+import { loadAssistantUploads, prepareDocumentParts, readWorkspaceAttachments, type AssistantInputFile, type ReadableAttachment } from "./attachments";
 import { readAgentDocuments } from "./documentMemory";
 import type { AssistantDocumentState } from "../../../utils/assistantDocumentMemory";
 import { normalizeSuggestion, type AdvisorTechnicalProposal } from "../../../utils/advisorSuggestion";
@@ -372,6 +372,7 @@ function systemPrompt(companyName: string, today: string, extra: string): string
     "کار تو: درخواست مشتری را بخوان و اقلام مناسب را برای درج در پیش‌فاکتور پیشنهاد بده.",
     "",
     "ملاک ادامه، مقادیر فعلی و تأییدشدهٔ فرم است. پیشنهاد قبلی تا وقتی در فرم نیست تأیید نشده است. در مقایسهٔ چند مدل مزایا و محدودیت‌ها را با مرجع توضیح بده.",
+    "برای سؤال تطبیق پیش‌فاکتور با درخواست، مشخصات فعلی ردیف‌ها را با شرح، اقلام و مدارک خوانده‌شدهٔ درخواست مقایسه کن. برای هر ردیف موارد منطبق، مغایر و نامشخص را با مرجع روشن کن. جست‌وجوی کالا و کارت پیشنهاد فقط وقتی لازم است که کارشناس کالای جایگزین یا تغییر بخواهد. اگر منبعی ناخوانا، ناقص یا خلاصه‌شده است، مطابقت کامل را تأیید نکن و مشخص کن کدام اطلاعات باید تکمیل شود.",
     "جدول سفارش کاتالوگ، کد کامل، سازگاری گزینه‌ها و محدودیت هر گزینه را کنترل کن. برای هر مشخصه و کد سفارش منبع و محل دقیق بیاور. اگر گزینه‌ای مبهم است سؤال بپرس و کد نساز.",
     "نیاز هر ردیف را با پیشنهاد مقایسه کن. اختلاف‌ها را در deviations و موارد باز را در issues ثبت کن. برای قیمت‌گذاری، حاشیه صریح کارشناس را با suggest_quote_margin همراه با پیشنهاد فنی فراخوانی کن. قیمت نهایی را فرم حساب می‌کند.",
     "روش کار:",
@@ -453,11 +454,17 @@ export async function askAdvisor(
       // Give the model the originals on the first read, including scanned PDFs.
       // The cached transcript is reused only while authorized file bytes match.
       const result = await readAgentDocuments(user, "product-advisor", model, undefined, project.files, session.projectId, []);
-      if ("error" in result) {
-        session.retain(context.documents, { fingerprint: "", documents: [] });
-        return { ok: false, error: `خواندن مدارک درخواست پروژه کامل نشد. ${result.error}` };
-      }
-      savedFiles = { fingerprint: project.fingerprint, documents: result.documents };
+      // The project and quote are still usable when capture hits the model's
+      // output limit. Keep the text fallback bounded and persist its limitations.
+      const readFiles = "error" in result
+        ? (await readWorkspaceAttachments(project.files, true)).map(file => ({
+          ...file,
+          problem: file.problem ?? (file.text?.trim()
+            ? "فقط متن قابل استخراج بررسی شد. شکل‌ها و بخش‌های تصویری بررسی نشده‌اند."
+            : "متن قابل بررسی پیدا نشد. صفحه یا مشخصات مرتبط را در گفتگو بفرستید."),
+        }))
+        : result.documents;
+      savedFiles = { fingerprint: project.fingerprint, documents: readFiles };
     }
     projectDocuments.push(...savedFiles.documents);
     session.retain(context.documents, savedFiles);
