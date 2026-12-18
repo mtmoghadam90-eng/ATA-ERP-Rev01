@@ -86,7 +86,7 @@ export interface SupplierOffer {
 export interface ProjectHandoff {
   lines: ApprovedLine[];
   offers: SupplierOffer[];
-  needs: { key: string; requirement?: LineEvidence; quantity: number }[];
+  needs: { key: string; requirement?: LineEvidence; quantity: number; tagNumber?: string }[];
 }
 
 export interface LineEvidence {

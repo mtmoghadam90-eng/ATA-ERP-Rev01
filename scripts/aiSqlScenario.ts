@@ -645,6 +645,7 @@ try{
   const dataPath = "/handoff/" + advisorProject.id;
   const projectInfo = await request(pricingUser.id, dataPath);
   assert.equal(projectInfo.data.needs[0].requirement.specs, "Body: SS316L");
+  assert.equal(projectInfo.data.needs[0].tagNumber, "PT-12");
   const chosenLine = projectInfo.data.lines.find((line: {requestKey: string}) => line.requestKey === originalNeed.requestKey);
   assert.equal(chosenLine.decision.orderCode, "TX-316-2F");
   assert.equal(chosenLine.decision.sources[0].location, "ص ۲");
