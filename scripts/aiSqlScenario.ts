@@ -11,7 +11,7 @@ import { advisorTechnicalPatch } from "../src/utils/proformaAdvisorPatch";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import express from "express";
 import bcrypt from "bcryptjs";
@@ -143,6 +143,15 @@ model.post("/v1/responses",(req,res)=>{
   }
   if (req.body.tools?.some((item: { name: string }) => item.name === "suggest_items")) {
     const request = JSON.stringify(input.at(-1));
+    if (input.some((entry: {role?: string; content?: unknown}) =>
+      entry.role === "user" && JSON.stringify(entry.content ?? "").includes("CI-library-follow-up"))) {
+      const results = input.filter((entry: { type?: string }) => entry.type === "function_call_output");
+      if (!results.length) return output([tool("read_advisor_conversation", { section: "history", query: "CI-library-old-context" })]);
+      assert.match(results[0].output, /CI-library-old-context/);
+      if (results.length === 1) return output([tool("read_advisor_conversation", { section: "original", index: 1, query: "مقدار فشار" })]);
+      assert.match(results[1].output, /CI-library-original-pressure-16/);
+      return output([message("فشار از فایل اولیه ۱۶ بار است و پیام قبلی هم پیدا شد.")]);
+    }
     if (/CI-answer-recovery|CI-answer-stays-incomplete|CI-answer-provider-failed/.test(request)) {
       quoteAttempts.push({ cap: req.body.max_output_tokens, effort: req.body.reasoning?.effort });
       assert.match(request, /CI-project-only-marker-5371/);
@@ -723,6 +732,42 @@ try{
   assert.match(completeReview.data.reply, /مدرک تکمیلی/);
   assert.ok(completeReview.data.attachments.some((file: {name: string}) => file.name.endsWith("request-activity.txt")));
   assert.equal(originalFilesSeen.get("مدرک درخواست پروژه: supplier-order.txt"), undefined);
+
+  const libraryDraft = "d-" + "e".repeat(32);
+  const libraryQuery = "draftId=" + libraryDraft;
+  const libraryPath = "/product-advisor/session?" + libraryQuery;
+  const libraryUpload = async (n: number) => {
+    const form = new FormData();
+    form.append("attachments", new Blob([n === 1 ? "CI-library-original-pressure-16" : "CI-library-document " + n]), `library-file-${n}.txt`);
+    return request(u.id, "/product-advisor/files?" + libraryQuery, "POST", form);
+  };
+  for (let n = 1; n <= 21; n++) {
+    const uploaded = await libraryUpload(n);
+    assert.equal(uploaded.status, 200);
+    assert.equal(uploaded.data.documents.length, n);
+  }
+  assert.equal((await libraryUpload(1)).data.documents.length, 21, "retrying a completed upload does not duplicate it");
+  assert.equal(originalFilesSeen.get("library-file-1.txt"), 1);
+  const scope = { userId: u.id, accessEpoch: actorQuote.sessionEpoch!, projectId: "", quoteKey: libraryDraft };
+  const librarySession = await db.proformaAdvisorSession.findFirstOrThrow({ where: scope });
+  const libraryState = JSON.parse(librarySession.state);
+  const storedPaths = libraryState.documents.map((doc: { originalId: string }) => path.join(UPLOADS_DIR, ".advisor-library", doc.originalId));
+  orderUploadFixturePaths.push(...storedPaths);
+  libraryState.turns = [
+    { role: "user", content: "CI-library-old-context مشخصات یکی از اقلام" },
+    ...Array.from({ length: 28 }, (_, index) => ({ role: index % 2 ? "user" : "assistant", content: "پیام واسط " + index })),
+  ];
+  await db.proformaAdvisorSession.updateMany({ where: scope, data: { state: JSON.stringify(libraryState) } });
+  assert.deepEqual((await request(v.id, libraryPath)).data.documents, [], "the other account cannot see the private archive");
+  assert.equal((await request(u.id, libraryPath)).data.documents.length, 21);
+  const archived = await request(u.id, "/product-advisor", "POST", {
+    draftId: libraryDraft, messages: [{ role: "user", content: "فشار فایل اول و پیام قدیمی را بخوان CI-library-follow-up" }],
+  });
+  assert.equal(archived.data.ok, true);
+  assert.match(archived.data.reply, /۱۶ بار/);
+  assert.equal(originalFilesSeen.get("library-file-1.txt"), 2, "server rereads the original without a client re-upload");
+  assert.equal((await request(u.id, libraryPath, "DELETE")).status, 200);
+  await assert.rejects(() => readFile(storedPaths[0]), { code: "ENOENT" });
 
   const pricingUser = await db.user.create({ data: {
     username: "ai-pricing-" + randomUUID(), fullName: "CI fixture", passwordHash: hash,

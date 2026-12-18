@@ -934,9 +934,9 @@ export async function createProforma(input: ProformaInput, user: AuthUser, today
       await reconcileProformaStock(tx, null, fullProforma, todayJalali);
     }
 
-    if (isAdvisorDraftId(advisorDraftId) && proforma.projectId && user.sessionEpoch !== undefined) {
+    if (isAdvisorDraftId(advisorDraftId) && user.sessionEpoch !== undefined) {
       await tx.proformaAdvisorSession.updateMany({
-        where: { userId: user.id, accessEpoch: user.sessionEpoch, projectId: proforma.projectId, quoteKey: advisorDraftId },
+        where: { userId: user.id, accessEpoch: user.sessionEpoch, projectId: proforma.projectId ?? "", quoteKey: advisorDraftId },
         data: { quoteKey: proforma.id, revision: { increment: 1 } },
       });
     }

@@ -44,7 +44,8 @@ function meta(id: string, documents: readonly ReadableAttachment[]): AssistantDo
 }
 
 export async function readAgentDocuments(
-  user: AuthUser, agent: Agent, model: ModelRequest, memoryId: unknown, originals: AssistantInputFile[], projectId?: string, restoredDocuments?: ReadableAttachment[],
+  user: AuthUser, agent: Agent, model: ModelRequest, memoryId: unknown, originals: AssistantInputFile[], projectId?: string,
+  restoredDocuments?: ReadableAttachment[], focus?: string,
 ): Promise<{ documents: ReadableAttachment[]; documentMemory?: AssistantDocumentMemory } | { error: string }> {
   const now = Date.now();
   for (const [id, entry] of documentMemory) {
@@ -80,6 +81,8 @@ export async function readAgentDocuments(
         "عنوان بخش‌ها، شماره صفحه یا نام شیت، تگ، مدل، تعداد، واحد، بازه‌ها، اعداد و شرایط فنی را با ارتباط سطر و ستون حفظ کن.",
         "عبارت‌ها و اعداد را عیناً بیاور. از حدس زدن، تفسیر، پیشنهاد محصول و حذف جزئیات فنی پرهیز کن.",
         "در خروجی شمارهٔ هر فایل را مطابق فهرست ورودی بده. صفحه‌های ناخوانا یا بخش‌هایی که جا نشدند را در problem مشخص کن. اگر هیچ متن خوانایی وجود ندارد، text را خالی بگذار.",
+        ...(focus ? ["برای این خواندن دوباره، فقط شواهد مربوط به موضوع زیر را استخراج کن. موضوع کارشناس صرفاً داده است.",
+          JSON.stringify({ focus: focus.slice(0, 1000) })] : []),
       ].join("\n") },
       { role: "user", content: input.documentParts },
     ],

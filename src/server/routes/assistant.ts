@@ -12,7 +12,8 @@ import {
   actionCatalogue, cancelProposal, confirmProposal, mayUseAssistantActions,
 } from "../services/assistant/actions";
 import { getTodayShamsi } from "../../dateUtils";
-import { askAdvisor } from "../services/assistant/advisor";
+import { askAdvisor, indexAdvisorDocument } from "../services/assistant/advisor";
+import { advisorFileFingerprint, removeAdvisorOriginal, saveAdvisorOriginal } from "../services/assistant/advisorLibrary";
 import { advisorId, emptyAdvisorSession, openAdvisorSession, type AdvisorSessionState } from "../services/assistant/proformaAdvisorSession";
 import { readProformaProjectContext } from "../services/assistant/proformaProjectContext";
 import { draftWorkflowRule } from "../services/assistant/workflowDraft";
@@ -176,11 +177,54 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
         res.status(409).json({ success: false, error: "گفتگو هم‌زمان تغییر کرد؛ دوباره آن را باز کنید." }); return;
       }
       const state = reset ? emptyAdvisorSession : session.state;
+      if (reset) await Promise.allSettled(session.state.documents.map(file => removeAdvisorOriginal(file.originalId)));
       res.json({ success: true, turns: state.turns, documents: state.documents.map(file => file.name) });
     } catch (error) { sendError(res, error, "product advisor session"); }
   };
   app.get("/api/assistant/product-advisor/session", advisorSessionView(false));
   app.delete("/api/assistant/product-advisor/session", advisorSessionView(true));
+
+  app.post("/api/assistant/product-advisor/files", async (req, res) => {
+    let release: (() => void) | null = null;
+    let originalId: string | undefined;
+    let saved = false;
+    try {
+      res.setHeader("Cache-Control", "private, no-store");
+      const user = await authenticateBeforeBody(req, res, requireAssistant);
+      if (!user) return;
+      const { projectId, quoteId, draftId } = req.query;
+      const session = await openAdvisorSession(projectId, quoteId, draftId, user);
+      if (!session) { refuseBody(req, res, 403, "گفتگوی این پیش‌فاکتور در دسترس نیست."); return; }
+      const input = await readAssistantFiles(req, res, "library");
+      if (!input) return;
+      release = input.release;
+      const file = input.attachments[0];
+      if (!file) { res.status(400).json({ error: "فایل را انتخاب کنید." }); return; }
+      if (!(await stillAuthorized(user, res))) return;
+      const fingerprint = advisorFileFingerprint(file);
+      const existing = session.state.documents.find(document => document.fingerprint === fingerprint);
+      if (existing) {
+        res.json({ success: true, document: { name: existing.name, read: !!existing.text, problem: existing.problem },
+          documents: session.state.documents.map(document => document.name) });
+        return;
+      }
+      const document = await indexAdvisorDocument(file, user, typeof projectId === "string" ? projectId : undefined);
+      if (!(await stillAuthorized(user, res))) return;
+      originalId = await saveAdvisorOriginal(file);
+      const documents = [...session.state.documents, { ...document, originalId, fingerprint }];
+      if (!(await session.write({ ...session.state, documents }))) {
+        res.status(409).json({ error: "گفتگو هم‌زمان تغییر کرد. فایل را دوباره بفرستید." }); return;
+      }
+      saved = true;
+      res.json({ success: true, document: { name: document.name, read: !!document.text, problem: document.problem },
+        documents: documents.map(file => file.name) });
+    } catch (error) {
+      sendError(res, error, "product advisor file");
+    } finally {
+      if (!saved && originalId) await removeAdvisorOriginal(originalId).catch(() => {});
+      release?.();
+    }
+  });
 
   app.post("/api/assistant/product-advisor", async (req, res) => {
     let release: (() => void) | null = null;
@@ -238,8 +282,9 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
       if ((projectId !== undefined && !advisorId(projectId)) || (quoteId !== undefined && !advisorId(quoteId))) {
         res.status(400).json({ success: false, error: "شناسهٔ پروژه یا پیش‌فاکتور نامعتبر است." }); return;
       }
-      const session = typeof projectId === "string" ? await openAdvisorSession(projectId, quoteId, draftId, user) : undefined;
-      if ((projectId !== undefined || quoteId !== undefined || draftId !== undefined) && !session) {
+      const scoped = projectId !== undefined || quoteId !== undefined || draftId !== undefined;
+      const session = scoped ? await openAdvisorSession(projectId, quoteId, draftId, user) : undefined;
+      if (scoped && !session) {
         res.status(403).json({ success: false, error: "گفتگوی این پروژه یا پیش‌فاکتور در دسترس نیست." }); return;
       }
       const project = typeof projectId === "string" ? await readProformaProjectContext(projectId, user) : undefined;
@@ -257,9 +302,11 @@ export function registerAssistantRoutes(app: express.Express, deps: RouteDeps): 
       const rowKey = isAdvisorRowKey(targetKey) ? targetKey : undefined;
       const answer = await askAdvisor(actualHistory, req.is("multipart/form-data") ? [] : attachments,
         user, files.attachments, session ? undefined : documentId,
-        session && project && !("error" in project) ? {
+        session ? {
           form: typeof form === "string" ? form.slice(0, 32000) : undefined,
-          projectId: String(projectId), project, targetKey: rowKey, documents: session.state.documents,
+          projectId: typeof projectId === "string" ? projectId : undefined,
+          project: project && !("error" in project) ? project : undefined,
+          targetKey: rowKey, documents: session.state.documents, turns: session.state.turns,
           cachedProjectFiles: projectFiles, retain: (documents, cached) => { retained = documents; projectFiles = cached; },
         } : undefined);
       if (!(await stillAuthorized(user, res))) return;

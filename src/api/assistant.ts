@@ -177,18 +177,28 @@ export const assistantApi = {
   cancelAction: (id: string) =>
     api.post<{ proposal: AssistantProposal }>(`/api/assistant/actions/${id}/cancel`, {}),
 
-  advisorSession: (scope: { projectId: string; quoteId?: string; draftId?: string }, reset = false) => {
+  advisorSession: (scope: { projectId?: string; quoteId?: string; draftId?: string }, reset = false) => {
     type Session = { turns: { role: "user" | "assistant"; content: string; items?: SuggestedItem[]; margin?: number; targetKey?: string }[]; documents: string[] };
     const path = "/api/assistant/product-advisor/session";
     return reset ? api.delete<Session>(path, scope) : api.get<Session>(path, scope);
   },
 
+  addAdvisorFile: (file: File, scope: { projectId?: string; quoteId?: string; draftId?: string }) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(scope)) if (value) query.set(key, value);
+    const body = new FormData();
+    body.append("attachments", file);
+    return api.postQuietly<{ document: { name: string; read: boolean; problem?: string }; documents: string[] }>(
+      "/api/assistant/product-advisor/files?" + query, body);
+  },
+
   advise: (messages: { role: "user" | "assistant"; content: string }[], attachments: File[],
     context: { documentId?: string; projectId?: string; quoteId?: string; draftId?: string; form?: string; targetKey?: string } = {},
   ) => {
-    if (!attachments.length) return api.post<AdvisorAnswer>("/api/assistant/product-advisor", { messages: messages.slice(context.projectId ? -1 : -20), ...context });
+    const scoped = !!(context.projectId || context.quoteId || context.draftId);
+    if (!attachments.length) return api.post<AdvisorAnswer>("/api/assistant/product-advisor", { messages: messages.slice(scoped ? -1 : -20), ...context });
     const body = new FormData();
-    body.append("messages", JSON.stringify({ ...context, messages: messages.slice(context.projectId ? -1 : -12).map(turn => ({ ...turn, content: turn.content.slice(0, 3000) })) }));
+    body.append("messages", JSON.stringify({ ...context, messages: messages.slice(scoped ? -1 : -12).map(turn => ({ ...turn, content: turn.content.slice(0, 3000) })) }));
     for (const file of attachments) body.append("attachments", file);
     return api.postQuietly<AdvisorAnswer>("/api/assistant/product-advisor", body);
   },
