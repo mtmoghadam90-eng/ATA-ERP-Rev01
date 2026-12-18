@@ -11,7 +11,7 @@ import { ApiError } from '../api/client';
 import { AdvisorAnswer, SuggestedItem, assistantApi } from '../api/assistant';
 import type { AssistantDocumentMemory } from '../utils/assistantDocumentMemory';
 import AssistantMarkdown from './AssistantMarkdown';
-import { assistantAttachmentProblem, MAX_ADVISOR_ATTACHMENTS, MAX_ASSISTANT_ATTACHMENT_BATCH_BYTES } from '../utils/assistantAttachments';
+import { advisorLibraryAttachmentProblem, assistantAttachmentProblem, MAX_ADVISOR_ATTACHMENTS, MAX_ASSISTANT_ATTACHMENT_BATCH_BYTES } from '../utils/assistantAttachments';
 import { formatMoney } from '../numUtils';
 import { toLatinDigits } from '../utils/numberInput';
 import { advisorPriceBeforeTax } from '../utils/proformaAdvisorPricing';
@@ -89,10 +89,12 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, di
   const [files, setFiles] = useState<File[]>([]);
   const [documentMemory, setDocumentMemory] = useState<AssistantDocumentMemory>();
   const [savedDocuments, setSavedDocuments] = useState<string[]>([]);
-  const [loading, setLoading] = useState(!!projectId);
+  const scoped = !!(projectId || quoteId || draftId);
+  const [loading, setLoading] = useState(scoped);
   const [sessionError, setSessionError] = useState("");
   const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState<{ index: number; total: number }>();
   const [added, setAdded] = useState<Set<string>>(new Set());
   const pending = useRef(false);
   const endRef = useRef<HTMLDivElement | null>(null);
@@ -102,12 +104,12 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, di
   }, [turns, busy]);
 
   useEffect(() => {
-    if (!open || !projectId) return;
+    if (!open || !scoped) return;
     let active = true;
     setLoading(true);
     setSourceError("");
     setProject(undefined);
-    void assistantApi.handoff(projectId).then(data => { if (active) setProject(data); })
+    if (projectId) void assistantApi.handoff(projectId).then(data => { if (active) setProject(data); })
       .catch(() => { if (active) setSourceError("منابع پروژه و استعلام بارگذاری نشد."); });
     setSessionError("");
     void assistantApi.advisorSession({ projectId, quoteId, draftId }).then(session => {
@@ -120,17 +122,17 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, di
       if (active) setSessionError(err instanceof ApiError ? err.message : "گفتگوی ذخیره‌شده باز نشد.");
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [open, projectId, quoteId, draftId, reload]);
+  }, [open, scoped, projectId, quoteId, draftId, reload]);
 
   const attach = (list: FileList | null) => {
     const selected = Array.from(list ?? []);
-    const problem = selected.map(assistantAttachmentProblem).find(Boolean);
+    const problem = selected.map(scoped ? advisorLibraryAttachmentProblem : assistantAttachmentProblem).find(Boolean);
     const batch = [...files, ...selected];
-    if (problem || batch.length > MAX_ADVISOR_ATTACHMENTS) {
+    if (problem || (!scoped && batch.length > MAX_ADVISOR_ATTACHMENTS)) {
       window.alert(problem || 'در هر پیام حداکثر ۱۰ فایل پیوست کنید.');
       return;
     }
-    if (batch.reduce((total, file) => total + file.size, 0) > MAX_ASSISTANT_ATTACHMENT_BATCH_BYTES) {
+    if (!scoped && batch.reduce((total, file) => total + file.size, 0) > MAX_ASSISTANT_ATTACHMENT_BATCH_BYTES) {
       window.alert('حجم مجموع فایل‌ها نباید بیشتر از ۳۶ مگابایت باشد.');
       return;
     }
@@ -178,15 +180,38 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, di
     const sending = files;
     setBusy(true);
 
+    const fileNotices: NonNullable<AdvisorAnswer["attachments"]> = [];
     try {
+      if (scoped) {
+        let savedUploadCount = 0;
+        for (const [index, file] of sending.entries()) {
+          setUploading({ index: index + 1, total: sending.length });
+          try {
+            const saved = await assistantApi.addAdvisorFile(file, { projectId, quoteId, draftId });
+            savedUploadCount++;
+            fileNotices.push(saved.document);
+            setSavedDocuments(saved.documents);
+            setFiles(current => current.filter(entry => entry !== file));
+          } catch (error) {
+            fileNotices.push({ name: file.name, read: false,
+              problem: error instanceof ApiError ? error.message : "فایل ذخیره نشد. برای بارگذاری دوباره در فهرست پیوست‌ها باقی مانده است." });
+          }
+        }
+        setUploading(undefined);
+        if (!question && sending.length && savedUploadCount === 0) {
+          setTurns(prev => [...prev, { role: "assistant", content: "بارگذاری پیوست‌ها انجام نشد.", attachments: fileNotices, failed: true }]);
+          return;
+        }
+      }
       const answer: AdvisorAnswer = await assistantApi.advise(
         history.filter(t => !t.failed).map(t => ({ role: t.role, content: t.content })),
-        sending, { documentId: documentMemory?.id, projectId, quoteId, draftId, form, targetKey: selected?.key },
+        scoped ? [] : sending, { documentId: documentMemory?.id, projectId, quoteId, draftId, form, targetKey: selected?.key },
       );
       if (answer.margin !== undefined) setMargin(String(answer.margin));
       if (answer.documentMemory) setDocumentMemory(answer.documentMemory);
       if (answer.savedDocuments) setSavedDocuments(answer.savedDocuments);
-      if (answer.ok || answer.documentMemory || answer.savedNewFiles) setFiles([]);
+      if (!scoped && (answer.ok || answer.documentMemory || answer.savedNewFiles)) setFiles([]);
+      const attachmentStatus = [...fileNotices, ...(answer.attachments ?? []).filter(file => !fileNotices.some(saved => saved.name === file.name && saved.problem === file.problem))];
       setTurns((prev) => [...prev, answer.ok
         ? {
             role: 'assistant',
@@ -194,12 +219,12 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, di
             items: answer.items,
             margin: answer.margin,
             targetKey: answer.targetKey ?? selected?.key,
-            attachments: answer.attachments,
+            attachments: attachmentStatus,
           }
         : {
             role: 'assistant',
             content: answer.error ?? 'پاسخی دریافت نشد.',
-            attachments: answer.attachments,
+            attachments: attachmentStatus,
             failed: true,
           }]);
     } catch (err) {
@@ -207,16 +232,18 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, di
         role: 'assistant',
         content: err instanceof ApiError ? err.message : 'ارتباط با دستیار برقرار نشد.',
         failed: true,
+        attachments: fileNotices,
       }]);
     } finally {
       pending.current = false;
+      setUploading(undefined);
       setBusy(false);
     }
-  }, [busy, files, turns, documentMemory, projectId, quoteId, draftId, loading, sessionError, rows, targetRow, project, currency, discountPercent, canPrice, undoRow, preview]);
+  }, [busy, files, turns, documentMemory, scoped, projectId, quoteId, draftId, loading, sessionError, rows, targetRow, project, currency, discountPercent, canPrice, undoRow, preview]);
 
   const newConversation = async () => {
-    if (projectId) {
-      if (!window.confirm("گفتگوی قبلی و متن استخراج‌شدهٔ پیوست‌های آن جایگزین می‌شود. ادامه می‌دهید؟")) return;
+    if (scoped) {
+      if (!window.confirm("با شروع گفتگوی جدید، پیام‌ها و فایل‌های این گفتگو پاک می‌شوند. ادامه می‌دهید؟")) return;
       setBusy(true);
       try { await assistantApi.advisorSession({ projectId, quoteId, draftId }, true); }
       catch (err) { setSessionError(err instanceof ApiError ? err.message : "شروع گفتگوی تازه انجام نشد."); return; }
@@ -529,7 +556,12 @@ export default function ProductAdvisorModal({ open, onClose, onAdd, currency, di
           )}
           {loading && <p className="text-xs text-slate-500">در حال باز کردن گفتگوی پروژه…</p>}
           {sessionError && <p role="alert" className="text-xs text-rose-700">{sessionError} <button type="button" onClick={() => setReload(value => value + 1)} className="underline">بازخوانی</button></p>}
-          {!!savedDocuments.length && <p className="break-words text-[11px] text-indigo-700">منابع ثبت‌شدهٔ گفتگو: <bdi>{savedDocuments.join('، ')}</bdi></p>}
+          {uploading && <p role="status" className="text-xs text-indigo-700">در حال افزودن فایل {uploading.index} از {uploading.total}</p>}
+          {!!savedDocuments.length && <details className="text-xs text-indigo-700">
+            <summary>{savedDocuments.length} فایل در این گفتگو</summary>
+            <ul className="max-h-24 overflow-y-auto break-words">{savedDocuments.map((name, index) =>
+              <li key={index}><bdi>{name}</bdi></li>)}</ul>
+          </details>}
           {documentMemory && <p className="break-words text-[11px] text-indigo-700">فایل‌های همین گفتگو <bdi>{documentMemory.files.join('، ')}</bdi></p>}
           {files.length > 0 && (
             <div className="flex flex-wrap gap-1.5">

@@ -6877,8 +6877,8 @@ export default function ProformasView({
         <ProductAdvisorModal
           key={JSON.stringify([editingProforma?.id, projectId, advisorDraftId])}
           projectId={projectId || undefined}
-          quoteId={projectId ? editingProforma?.id : undefined}
-          draftId={projectId && !editingProforma ? advisorDraftId : undefined}
+          quoteId={editingProforma?.id}
+          draftId={!editingProforma ? advisorDraftId : undefined}
           open={showAdvisor}
           onClose={() => setShowAdvisor(false)}
           onAdd={handleAddSuggestion}

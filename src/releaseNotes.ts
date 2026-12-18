@@ -7,6 +7,9 @@ interface ReleaseNote {
 // Add new releases at the top with a higher ID, even for releases on the same day.
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { id: 33, date: '2026-12-18', changes: [
+    { title: 'فایل‌ها و پیام‌های قبلی در راهنمای پیش‌فاکتور', description: 'چند فایل را با هم انتخاب کنید. فایل‌ها پشت سر هم بارگذاری می‌شوند و اصل آن‌ها همراه گفتگو می‌ماند. برای سؤال بعدی کافی است به فایل یا پیام قبلی اشاره کنید. اندازهٔ هر فایل تا ۴۰ مگابایت است.' },
+  ] },
   { id: 32, date: '2026-12-18', changes: [
     { title: 'ادامهٔ بررسی پس از پاسخ ناتمام مدل', description: 'راهنمای پیش‌فاکتور در صورت ناتمام ماندن پاسخ، یک بار برای پاسخ کوتاه‌تر تلاش می‌کند. در بررسی تطابق، اگر مدل باز هم کامل پاسخ ندهد، نتیجهٔ اولیهٔ مقایسهٔ اطلاعات ثبت‌شده و موارد نیازمند بررسی را نشان می‌دهد.' },
   ] },
