@@ -51,6 +51,9 @@ function mockSource(input: string) {
   };
   if (question.includes("CI-READY-DATE")) return { source: "erp", reads: [read("project_history", { project: "CI-RELATED-1", section: "orders" })] };
   if (question.includes("CI-QUOTE-AGENT")) return { source: "erp", reads: [read("project_history", { project: "CI-QUOTE-AGENT", quoteIndex: 1 })] };
+  if (question.includes("CI-report-dimension")) return { source: "erp", reads: [read("management_metrics", {
+    metric: "project_registrations", groupBy: "channel", fromDate: "1405/09/01", toDate: "1405/09/30",
+  })] };
   if (question.includes("general-history-marker")) return { source: "general", reads: [] };
   if (question.includes("هزینه ترخیص کالا")) return {
     source: "erp", reads: review?.reason === "unsupported"
@@ -206,6 +209,9 @@ model.post("/v1/responses",(req,res)=>{
   const prompt = JSON.stringify(input.at(-1));
   const continuation = input.filter((item: {type: string}) => item.type === "function_call_output");
   const lastQuestion = JSON.stringify(input.filter((item: {role?: string}) => item.role === "user").at(-1));
+  if (lastQuestion.includes("CI-report-dimension")) {
+    return output([tool("management_metrics", { metric: "project_registrations", groupBy: "owner" })]);
+  }
   if (lastQuestion.includes("CI-READY-DATE")) {
     if (!continuation.length) return output([tool("project_history", { project: "CI-RELATED-1", section: "orders" })]);
     const result = JSON.parse(continuation.at(-1).output);
@@ -614,6 +620,29 @@ try{
   const owned = await projectFixture("CI-RELATED-1", u.id);
   const other = await projectFixture("CI-RELATED-2", v.id);
   const unused = await projectFixture("CI-NO-SERVICE", u.id);
+  await db.project.updateMany({ where: { id: { in: [owned.id, other.id] } }, data: {
+    communicationMethod: "تلفن آزمون", marketingChannel: "وب‌سایت آزمون",
+  } });
+  await db.project.update({ where: { id: unused.id }, data: {
+    communicationMethod: "ایمیل آزمون", marketingChannel: "معرفی آزمون",
+  } });
+  const callsBeforeDirect = calls;
+  const contactRanking = await request(writer.id, reportPath, "POST", { question: "پرتکرارترین مسیر ارتباطی چی بوده؟" });
+  assert.equal(calls, callsBeforeDirect, "a complete frequency question runs without a second interpretation");
+  assert.match(contactRanking.data.reply, /روش ارتباط اصلی/);
+  assert.match(contactRanking.data.reply, /تلفن آزمون با ۲/);
+  assert.doesNotMatch(contactRanking.data.reply, /وب‌سایت آزمون/);
+  const combinedRanking = await request(writer.id, reportPath, "POST", {
+    question: "در آذر پروژه‌ها را به تفکیک روش ارتباط اصلی و کانال بازاریابی بده CI-report-dimension",
+  });
+  assert.match(combinedRanking.data.reply, /روش ارتباط اصلی/);
+  assert.match(combinedRanking.data.reply, /کانال بازاریابی/);
+  assert.match(combinedRanking.data.reply, /ایمیل آزمون/);
+  assert.match(combinedRanking.data.reply, /وب‌سایت آزمون/);
+  assert.deepEqual(JSON.parse(combinedRanking.data.steps[0].arguments), {
+    metric: "project_registrations", groupBy: "communication_method", fromDate: "1405/09/01", toDate: "1405/09/30",
+    additionalGroups: ["channel"],
+  });
   const advisorProject = await projectFixture("CI-QUOTE-AGENT", u.id);
   const actorQuote = (await findAuthUser(u.id))!;
   await updateProject(advisorProject.id, {

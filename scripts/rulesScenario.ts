@@ -24369,6 +24369,7 @@ head("Assistant management reports: exact metrics, scope, comparison, and verifi
 {
   const { managementMetrics, MANAGEMENT_METRICS } = await import("../src/server/services/assistant/managementMetrics");
   const { formatMetricReport, formatDemand } = await import("../src/server/services/assistant/managementAnswers");
+  const { projectBreakdown } = await import("../src/server/services/assistant/reportDimensions");
   const { runAssistantTurn } = await import("../src/server/services/assistant/assistantService");
   const { assistantTools } = await import("../src/server/services/assistant/tools");
   const { jalaliToDate } = await import("../src/server/dates");
@@ -24377,6 +24378,14 @@ head("Assistant management reports: exact metrics, scope, comparison, and verifi
     project: {
       groupBy: async (args: any) => {
         queryArgs.push({ table: "project", args });
+        if (args.by.includes("communicationMethod")) return [
+          { status: "جدید", communicationMethod: "تلفن آزمایش", _count: { _all: 3 } },
+          { status: "جدید", communicationMethod: "ایمیل آزمایش", _count: { _all: 2 } },
+          { status: "جدید", communicationMethod: null, _count: { _all: 9 } },
+        ];
+        if (args.by.includes("marketingChannel")) return [
+          { status: "جدید", marketingChannel: "وب‌سایت آزمایش", _count: { _all: 14 } },
+        ];
         const prior = args.where.creationDate?.gte?.getTime() === jalaliToDate("1405/08/01")!.getTime();
         return [
           { status: "برنده (موفق)", _count: { _all: prior ? 2 : 30 } },
@@ -24438,6 +24447,25 @@ head("Assistant management reports: exact metrics, scope, comparison, and verifi
   const makeCall = (name: string, args: Record<string, unknown>) => ({
     id: name + JSON.stringify(args), name, arguments: JSON.stringify(args),
   });
+  ok("communication and acquisition phrases bind to different registered columns",
+    projectBreakdown("پر تکرارترین مسیر ارتباطی چی بوده؟")?.groups[0] === "communication_method" &&
+    projectBreakdown("پرتکرارترین کانال بازاریابی چی بوده؟")?.groups[0] === "channel");
+  ok("adjacent project fields are independently recognized and a status filter is not treated as a grouping",
+    projectBreakdown("پروژه‌ها به تفکیک مرحله پروژه و وضعیت پروژه")?.groups.join() === "stage,status" &&
+    projectBreakdown("پروژه‌های با وضعیت باخته به تفکیک کارشناس فروش")?.groups.join() === "sales_expert");
+  ok("per-customer ranking is recognized as a cross-tab and never replaced by global frequency",
+    projectBreakdown("پرتکرارترین روش ارتباط هر مشتری")?.crossed &&
+    !projectBreakdown("پرتکرارترین روش ارتباط هر مشتری")?.simpleCount);
+  const rebound = await runAssistantTurn({
+    history: [{ role: "user", content: "پرتکرارترین مسیر ارتباطی و کانال بازاریابی پروژه‌های آذر چه بوده؟" }],
+    user, config, apiKey: "fixture-only", plannedReads: [{ tool: "management_metrics",
+      arguments: { metric: "project_registrations", groupBy: "channel", fromDate: "1405/09/01", toDate: "1405/09/30" } }],
+  }, reportTool, async () => ({ ok: true, toolCalls: [makeCall("management_metrics", { metric: "project_registrations", groupBy: "owner" })] }));
+  ok("the execution binds both named fields, preserves the period, and ranks only classified values",
+    rebound.steps?.[0]?.arguments.includes('\"groupBy\":\"communication_method\"') &&
+    rebound.steps?.[0]?.arguments.includes("1405/09/01") &&
+    !!rebound.reply?.includes("به تفکیک روش ارتباط اصلی") && rebound.reply.includes("به تفکیک کانال بازاریابی") &&
+    rebound.reply.includes("تلفن آزمایش با ۳") && !rebound.reply.includes("ثبت‌نشده با ۹"));
   const question = { history: [{ role: "user" as const, content: "نرخ تبدیل و سود ناخالص چقدر بوده؟" }], user, config, apiKey: "fixture-only" };
   let providerCalls = 0;
   const verified = await runAssistantTurn(question, reportTool, async () => {

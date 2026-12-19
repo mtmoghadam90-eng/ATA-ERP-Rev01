@@ -29,6 +29,7 @@ import { summarizeProjectFinance } from "../projectFinance";
 import { businessHealthCheck, customerOpportunities, processBottlenecks } from "../advisorService";
 import { projectLossReport } from "../projectLossReport";
 import { MANAGEMENT_METRICS, managementMetrics } from "./managementMetrics";
+import { metricDimensionGuide, metricGroups } from "./reportDimensions";
 import { DURATION_MEASURES, processDurations, type DurationMeasure, type DurationQuery } from "./processDurations";
 import { readRelatedRecords, relatedRecordsDefinition } from "./relatedRecords";
 import { purchaseCostReport, PURCHASE_COST_BASES, PURCHASE_COST_COMPONENTS, PURCHASE_COST_DATES } from "./purchaseReports";
@@ -203,10 +204,12 @@ export const managementMetricsTool = {
   definition: {
     name: "management_metrics",
     description: "گزارش مدیریتی محاسبه‌شده در ERP. فیلتر و تفکیک کاربر را حفظ کن و شاخص‌ها را با هم عوض نکن. "
-      + Object.entries(MANAGEMENT_METRICS).map(([key, def]) => `${key}: ${def.label} (${def.basis}). تفکیک: ${def.groups.join(", ")}`).join("؛ "),
+      + Object.entries(MANAGEMENT_METRICS).map(([key, def]) => `${key}: ${def.label} (${def.basis}). تفکیک: ${def.groups.join(", ")}`).join("؛ ")
+      + " معانی فیلدها در groupBy توضیح داده شده‌اند. ارتباط، جذب، مسئول، کارشناس فروش، مرحله و وضعیت شناسه‌های جدا دارند.",
     parameters: object({
       metric: { type: "string", enum: Object.keys(MANAGEMENT_METRICS) },
-      groupBy: { type: "string", enum: ["total", "month", "status", "customer", "owner", "channel", "campaign"], description: "تفکیک سازگار با شاخص. پیش‌فرض total." },
+      groupBy: { type: "string", enum: metricGroups, description: "تفکیک سازگار با شاخص. پیش‌فرض total. " + metricDimensionGuide },
+      additionalGroups: { type: "array", maxItems: 3, items: { type: "string", enum: metricGroups }, description: "فقط اگر کاربر چند تفکیک جداگانه خواسته باشد. جدول مستقل برای هر فیلد." },
       fromDate: { type: "string", description: "آغاز بازهٔ اصلی شمسی، YYYY/MM/DD، در صورت درخواست" },
       toDate: { type: "string", description: "پایان بازهٔ اصلی شمسی، YYYY/MM/DD، در صورت درخواست" },
       compareFromDate: { type: "string", description: "آغاز بازهٔ مقایسه، صرفاً در صورت درخواست مقایسه" },
@@ -294,7 +297,7 @@ export function assistantTools(): AssistantTool[] {
         name: "get_project",
         description:
           "همه‌ی جزئیات یک پروژه با شناسه: مشتری، وضعیت، تاریخ‌ها، مایلستون‌ها،"
-          + " اقلام مورد نیاز و خلاصه‌ی تحویل و فروش.",
+          + " اقلام مورد نیاز و خلاصه‌ی تحویل و فروش. برای یک پروژه روش ارتباط اصلی از communicationMethod، کانال بازاریابی از marketingChannel، و مرحله از stage خوانده می‌شود.",
         parameters: object({ projectId: { type: "string" } }, ["projectId"]),
       },
       run: async (args, ctx) => {
