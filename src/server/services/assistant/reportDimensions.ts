@@ -12,8 +12,10 @@ type Definition = {
 /** One catalogue for SQL, tool descriptions, semantic binding and report labels. */
 export const REPORT_DIMENSIONS = {
   total: { label: "کل", description: "بدون تفکیک" },
-  month: { label: "ماه", description: "ماه شمسیِ تاریخ مبنای گزارش" },
-  customer: { label: "مشتری", description: "مشتری مرتبط با سند", projectField: "customerId" },
+  month: { label: "ماه", description: "ماه شمسیِ تاریخ مبنای گزارش",
+    aliases: ["ماه", "ماهانه"], projectContext: true },
+  customer: { label: "مشتری", description: "مشتری مرتبط با سند", projectField: "customerId",
+    aliases: ["مشتری", "مشتریان"], projectContext: true },
   owner: { label: "مسئول پروژه", description: "مالک یا مسئول ثبت‌شدهٔ پروژه", projectField: "ownerUserId",
     aliases: ["مسئول پروژه", "مالک پروژه"] },
   channel: { label: "کانال بازاریابی", description: "منبع جذب یا نحوهٔ آشنایی مشتری با شرکت",
@@ -57,11 +59,14 @@ export type ProjectBreakdown = { groups: MetricGroup[]; order?: "highest" | "low
 export function projectBreakdown(question: string): ProjectBreakdown | undefined {
   const phrase = normalized(question);
   if ((!ranking.test(phrase) && !aggregation.test(phrase)) || otherScope.test(phrase)) return;
-  const projectContext = /پروژه|فرصت/.test(phrase);
+  const padded = ` ${phrase} `;
+  const projectContext = /پروژه|فرصت/.test(phrase) || metricGroups.some(key => {
+    const field = reportDimension(key);
+    return !field.projectContext && field.aliases?.some(alias => padded.includes(` ${normalized(alias)} `));
+  });
   const groups = metricGroups.flatMap(key => {
     const { aliases, projectContext: needsProject } = reportDimension(key);
     if (needsProject && !projectContext) return [];
-    const padded = ` ${phrase} `;
     const positions = aliases?.flatMap(alias => {
       const index = padded.indexOf(` ${normalized(alias)} `);
       if (index < 0) return [];
@@ -69,7 +74,7 @@ export function projectBreakdown(question: string): ProjectBreakdown | undefined
       // "با وضعیتِ باخته" and "در کانالِ وب‌سایت" name constraints.
       // "به تفکیک وضعیت" names a column of the result.
       if (/(?:^| )(?:با|در|از|برای)(?: مقدار| فیلتر)?$/.test(before)) return [];
-      const nearGrouping = /(?:پرتکرارترین|بیشترین|کمترین|به تفکیک|بر اساس|به ازای|توزیع|کدام|کدوم)$/.test(before);
+      const nearGrouping = /(?:پرتکرارترین|بیشترین|کمترین|به تفکیک|بر اساس|به ازای|توزیع|کدام|کدوم|هر)$/.test(before);
       if (needsProject && !nearGrouping && !(before.endsWith(" و") && (aggregation.test(before) || ranking.test(before)))) return [];
       return [index];
     }) ?? [];
@@ -84,8 +89,8 @@ export function projectBreakdown(question: string): ProjectBreakdown | undefined
       remainder = remainder.replaceAll(normalized(term), " ");
     }
   }
-  const fillers = new Set("و بر اساس به تفکیک تعداد پروژه پروژه ها های پروژههای چه کدام کدوم چیست چی چیه چطور بود بوده است هست چند چقدر اند بودهاند بیشترین کمترین پرتکرارترین رایجترین پر تکرار تکرارترین ترین رایج متداولترین اصلی مشتری مشتریان ثبت شده ثبتشده همه هر کل گزارش آمار توزیع از بین ما کدامیک ببین بگو رو را".split(" "));
-  const crossed = groups.length > 1 && /(?:در|به ازای|برای) هر /.test(phrase);
+  const fillers = new Set("و بر اساس به تفکیک تعداد پروژه پروژه ها های پروژههای چه کدام کدوم چیست چی چیه چطور بود بوده است هست چند چقدر اند بودهاند بیشترین کمترین پرتکرارترین رایجترین پر تکرار تکرارترین ترین رایج متداولترین اصلی مشتری مشتریان ثبت شده ثبتشده همه کل گزارش آمار توزیع از بین ما کدامیک ببین بگو رو را".split(" "));
+  const crossed = groups.length > 1 && / هر /.test(padded);
   const simpleCount = !crossed && !nonCount.test(phrase) && remainder.split(/\s+/).every(word => !word || fillers.has(word));
   return { groups, simpleCount, crossed, order: /کمترین|کم تکرار|کمتر از همه/.test(phrase) ? "lowest" : ranking.test(phrase) ? "highest" : undefined };
 }

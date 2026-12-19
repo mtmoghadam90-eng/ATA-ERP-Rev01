@@ -24453,6 +24453,9 @@ head("Assistant management reports: exact metrics, scope, comparison, and verifi
   ok("adjacent project fields are independently recognized and a status filter is not treated as a grouping",
     projectBreakdown("پروژه‌ها به تفکیک مرحله پروژه و وضعیت پروژه")?.groups.join() === "stage,status" &&
     projectBreakdown("پروژه‌های با وضعیت باخته به تفکیک کارشناس فروش")?.groups.join() === "sales_expert");
+  ok("per-customer ranking is recognized as a cross-tab and never replaced by global frequency",
+    projectBreakdown("پرتکرارترین روش ارتباط هر مشتری")?.crossed &&
+    !projectBreakdown("پرتکرارترین روش ارتباط هر مشتری")?.simpleCount);
   const rebound = await runAssistantTurn({
     history: [{ role: "user", content: "پرتکرارترین مسیر ارتباطی و کانال بازاریابی پروژه‌های آذر چه بوده؟" }],
     user, config, apiKey: "fixture-only", plannedReads: [{ tool: "management_metrics",
