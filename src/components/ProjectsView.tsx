@@ -4154,7 +4154,7 @@ export default function ProjectsView({
                         currentBuyer: customerId ? customerPicker.matches.find(customer => customer.id === customerId) ?? undefined : undefined,
                         onSaved: (customer, related) => {
                           customerPicker.include(customer);
-                          if (!customerId) setCustomerId(customer.id);
+                          setCustomerId(current => current || customer.id);
                           if (related?.customerType === "حقیقی") linkedContactsPicker.include(related);
                         },
                         onManual: (type) => {
