@@ -6,6 +6,7 @@ import { MANAGEMENT_METRICS, type MetricReport, type MetricRow } from "./managem
 import type { readRelatedRecords } from "./relatedRecords";
 import type { purchaseCostReport } from "./purchaseReports";
 import type { ChatToolDefinition } from "./provider";
+import { reportDimension, type MetricGroup } from "./reportDimensions";
 
 const number = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 2 });
 const n = (value: number) => number.format(value);
@@ -59,28 +60,47 @@ export function formatMetricReport(report: MetricReport, args: Record<string, un
   const show = (row: MetricRow) => [row.label, value(row.value), row.sample, row.gap ?? "—"];
   const scope = `مبنای محاسبه، ${def.basis} است. بازهٔ گزارش ${period(report.period.from, report.period.to)} است.`
     + (report.customer ? ` گزارش به مشتری «${text(report.customer)}» محدود است.` : "");
-  const ranked = [...report.rows].sort((a, b) => {
-    if (report.groupBy === "month" || report.groupBy === "status") return a.label.localeCompare(b.label, "fa");
+  const sortRows = (rows: MetricRow[], key: MetricGroup) => [...rows].sort((a, b) => {
+    if (a.unclassified !== b.unclassified) return Number(!!a.unclassified) - Number(!!b.unclassified);
+    if (!args.order && (key === "month" || key === "status")) return a.label.localeCompare(b.label, "fa");
     if (a.value === null) return b.value === null ? a.label.localeCompare(b.label, "fa") : 1;
     if (b.value === null) return -1;
     return (args.order === "lowest" ? a.value - b.value : b.value - a.value) || a.label.localeCompare(b.label, "fa");
   });
   const limit = typeof args.limit === "number" ? args.limit : 10;
-  const displayed = ranked.slice(0, limit);
-  const rows = report.comparison ? [
+  const comparisonRows = report.comparison ? [
     { ...report.total, label: period(report.period.from, report.period.to) },
     { ...report.comparison.total, label: period(report.comparison.period.from, report.comparison.period.to) },
-  ] : [report.total, ...displayed];
+  ] : null;
+  const columns = ["بازه یا گروه", "مقدار", "تعداد در مبنا", "دادهٔ ناقص"];
+  const breakdown = (key: MetricGroup, rows: MetricRow[]) => {
+    const label = reportDimension(key).label;
+    const ranked = sortRows(rows, key);
+    const displayed = ranked.slice(0, limit);
+    const first = ranked.find(row => !row.unclassified && row.value !== null);
+    const winners = first ? ranked.filter(row => row.value === first.value && !row.unclassified) : [];
+    const rankNote = first && args.order
+      ? `**${args.order === "lowest" ? "کمترین" : "بیشترین"} ${def.label} در این تفکیک** · ${winners.slice(0, 5).map(row => text(row.label)).join("، ")}${winners.length > 5 ? ` و ${n(winners.length - 5)} گروه هم‌رتبهٔ دیگر` : ""} با ${value(first.value)}.`
+      : "";
+    return [
+      key !== "total" ? `**به تفکیک ${label}**` : "",
+      rankNote,
+      table([key === "total" ? columns[0] : label, ...columns.slice(1)], [report.total, ...displayed].map(show)),
+      ranked.length > displayed.length ? `${n(displayed.length)} گروه از ${n(ranked.length)} گروه نمایش داده شد. ردیف کل شامل همهٔ گروه‌هاست.` : "",
+      ranked.some(row => row.unclassified) ? "مقادیر ثبت‌نشده در کل آمده‌اند و در رتبه‌بندی لحاظ نشده‌اند." : "",
+      key === "channel" || key === "communication_method"
+        ? "مقدار ثبت‌شده در پروندهٔ پروژه ملاک است. مقادیر پیش‌فرض ثبت‌شده هم شمرده می‌شوند." : "",
+    ].filter(Boolean).join("\n\n");
+  };
   return [
     `**${def.label}**`,
     scope,
-    table(["بازه یا گروه", "مقدار", "تعداد در مبنا", "دادهٔ ناقص"], rows.map(show)),
+    comparisonRows ? table(columns, comparisonRows.map(show)) : breakdown(report.groupBy, report.rows),
+    ...(report.breakdowns ?? []).map(section => breakdown(section.groupBy, section.rows)),
     report.comparison ? (report.comparison.difference === null ? "تفاوت دو دوره از داده‌های موجود قابل محاسبه نیست."
       : `تفاوت دورهٔ اول با دورهٔ دوم **${value(report.comparison.difference, true)}** است.`) : "",
     report.comparison?.relativePercent != null ? `درصد تغییر نسبت به دورهٔ دوم **${n(report.comparison.relativePercent)}٪** است.` : "",
-    ranked.length > displayed.length ? `${n(displayed.length)} گروه از ${n(ranked.length)} گروه نمایش داده شد. ردیف کل شامل همهٔ گروه‌هاست.` : "",
     report.total.gap ? "مقادیر مالی بر اساس بخش قابل محاسبهٔ داده‌ها هستند." : "",
-    report.groupBy === "channel" ? "کانال از مقدار ثبت‌شده در پروندهٔ پروژه خوانده شده است. مقادیر پیش‌فرض ثبت‌شده هم شمرده می‌شوند." : "",
   ].filter(Boolean).join("\n\n");
 }
 
@@ -209,7 +229,7 @@ export function formatFollowUpSummary(report: Awaited<ReturnType<typeof followUp
 
 /** Validate the report schema before a badly interpreted filter reaches ERP. */
 export function reportArgsError(def: ChatToolDefinition, args: Record<string, unknown>): string | null {
-  type Field = { type?: string; enum?: unknown[]; minimum?: number; maximum?: number };
+  type Field = { type?: string; enum?: unknown[]; minimum?: number; maximum?: number; minItems?: number; maxItems?: number; items?: Field };
   const fields = def.parameters.properties as Record<string, Field>;
   const required = def.parameters.required as string[];
   for (const key of required) {
@@ -217,11 +237,14 @@ export function reportArgsError(def: ChatToolDefinition, args: Record<string, un
   }
   for (const [key, value] of Object.entries(args)) {
     if (!Object.hasOwn(fields, key)) return "یکی از فیلترهای درخواست‌شده در این گزارش پشتیبانی نمی‌شود.";
-    const { type, enum: allowed, minimum, maximum } = fields[key];
+    const { type, enum: allowed, minimum, maximum, minItems, maxItems, items } = fields[key];
     const valid = type === "integer" || type === "number"
       ? typeof value === "number" && Number.isFinite(value) && (type !== "integer" || Number.isSafeInteger(value)) &&
         (minimum === undefined || value >= minimum) && (maximum === undefined || value <= maximum)
-      : typeof value === type && (typeof value !== "string" || !!value.trim());
+      : type === "array"
+        ? Array.isArray(value) && value.length >= (minItems ?? 0) && value.length <= (maxItems ?? Infinity)
+          && (!items || value.every(entry => (!items.type || typeof entry === items.type) && (!items.enum || items.enum.includes(entry))))
+        : typeof value === type && (typeof value !== "string" || !!value.trim());
     if (!valid || (allowed && !allowed.includes(value))) return `مقدار پارامتر ${key} برای این گزارش معتبر نیست.`;
   }
   return null;

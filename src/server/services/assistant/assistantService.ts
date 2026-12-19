@@ -22,6 +22,7 @@ import {
 } from "./managementAnswers";
 import type { DemandReport } from "../demandService";
 import type { MetricReport } from "./managementMetrics";
+import { bindProjectBreakdown, projectBreakdown, reportDimension } from "./reportDimensions";
 
 /**
  * The assistant: configuration, credentials, and the loop that turns a question
@@ -211,6 +212,19 @@ export async function answerWorkspaceQuestion({
     temperature: config.temperature, maxTokens: config.maxTokens, timeoutSeconds: config.timeoutSeconds,
   };
   const last = history.at(-1);
+  const breakdown = workspace && !attachmentsInput.length && (reportsOnly || !activeDocuments.length)
+    ? projectBreakdown(last?.content ?? "") : undefined;
+  if (breakdown?.simpleCount && breakdown.groups.length <= 4) {
+    // A plain question names the columns and requests their frequency. ERP
+    // already has the full query, including the default all-dates cohort.
+    const args = bindProjectBreakdown({ metric: "project_registrations" }, breakdown);
+    const result = await managementMetricsTool.run(args, { user, todayJalali: getTodayShamsi() });
+    const ok = !("error" in result);
+    return { source: "erp", answer: {
+      ok: true, reply: ok ? formatMetricReport(result, args) : result.error,
+      steps: [{ tool: "management_metrics", arguments: JSON.stringify(args), ok }],
+    } };
+  }
   const names = attachmentsInput.length ? attachmentsInput.map(f => f.name) : activeDocuments.map(f => f.name);
   const availableTools = assistantTools();
   const routing = workspace ? await routeWorkspaceQuestion(
@@ -342,7 +356,17 @@ export async function runAssistantTurn(input: {
   mixed?: boolean;
 }, tools = assistantTools(), callModel = chat): Promise<AssistantAnswer> {
   const { history, user, priorReportId, config, apiKey, companyName, documentParts, mixed } = input;
+  const breakdown = !mixed ? projectBreakdown(history.at(-1)?.content ?? "") : undefined;
+  if (breakdown?.crossed || (breakdown && breakdown.groups.length > 4)) {
+    const fields = breakdown.groups.map(key => reportDimension(key).label).join("، ");
+    return { ok: true, reply: breakdown.crossed
+      ? `برای «${fields}» می‌توانم جدول‌های جداگانه بدهم. گزارش تقاطعی این فیلدها در حال حاضر پشتیبانی نمی‌شود.`
+      : "لطفاً حداکثر چهار فیلد را برای تفکیک این گزارش انتخاب کنید." };
+  }
   const planned = new Map((input.plannedReads ?? []).map(read => [read.tool, read.arguments]));
+  if (breakdown && !planned.has("management_metrics")) {
+    planned.set("management_metrics", bindProjectBreakdown({}, breakdown));
+  }
   const plan = planned.size > 0;
   const completedReads = new Set<string>();
   const hasPendingReads = () => [...planned.keys()].some(name => !completedReads.has(name));
@@ -546,6 +570,7 @@ export async function runAssistantTurn(input: {
           // Keep the project and anchor fixed while allowing subsequent pages.
           if (call.name === "project_history" && typeof page === "number" && page > 1 && Number.isSafeInteger(page)) parsed.page = page;
         }
+        if (call.name === "management_metrics") parsed = bindProjectBreakdown(parsed, breakdown);
         const invalid = management || clarify
           ? reportArgsError(clarify ? clarifyQuestionTool : reopen ? previousDurationTool : tool!.definition, parsed) : null;
         if (invalid) value = { error: invalid };
@@ -602,7 +627,7 @@ export async function runAssistantTurn(input: {
           else hasRecordEvidence = true;
           hasAdviceEvidence ||= adviceReads.has(call.name);
         }
-        steps.push({ tool: call.name, arguments: criteria ? JSON.stringify(parsed) : call.arguments, ok });
+        steps.push({ tool: call.name, arguments: criteria || (breakdown && call.name === "management_metrics") ? JSON.stringify(parsed) : call.arguments, ok });
         messages.push({
           role: "tool",
           tool_call_id: call.id,

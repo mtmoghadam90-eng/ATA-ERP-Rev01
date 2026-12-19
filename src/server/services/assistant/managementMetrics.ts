@@ -6,16 +6,18 @@ import { ITEM_WON, isWonStatus, notTechnical } from "../../proformaStatus";
 import { SALE_SELECT, buildCostLookup, grossProfitOf, saleDateOf, saleRevenueRial, type SaleRow } from "../customerValueService";
 import { visibilityClause as projectVisibility } from "../projectService";
 import { visibilityClause as proformaVisibility } from "../proformaService";
+import { projectGroups, reportDimension, type MetricGroup } from "./reportDimensions";
 
-const PROJECT_GROUPS = ["total", "month", "customer", "owner", "channel", "campaign", "status"] as const;
+const PROJECT_GROUPS = projectGroups;
+const rateGroups = PROJECT_GROUPS.filter(group => group !== "status");
 const SALES_GROUPS = ["total", "month", "customer"] as const;
 
 export const MANAGEMENT_METRICS = {
   project_registrations: { label: "تعداد پروژه‌های ثبت‌شده", basis: "تاریخ ثبت پروژه", groups: PROJECT_GROUPS, unit: "number" },
   project_wins: { label: "تعداد پروژه‌های برنده و نیمه‌برنده", basis: "تاریخ تأیید پروژه", groups: PROJECT_GROUPS, unit: "number" },
   project_losses: { label: "تعداد پروژه‌های باخته", basis: "تاریخ ثبت وضعیت باخته", groups: PROJECT_GROUPS, unit: "number" },
-  project_conversion: { label: "نرخ تبدیل پروژه", basis: "تاریخ ثبت پروژه، برنده و نیمه‌برنده تقسیم بر همهٔ پروژه‌های همان بازه", groups: PROJECT_GROUPS.slice(0, -1), unit: "percent" },
-  decided_win_rate: { label: "نرخ برد پروژه‌های تعیین‌تکلیف‌شده", basis: "تاریخ ثبت پروژه، برنده و نیمه‌برنده تقسیم بر مجموع برنده، نیمه‌برنده و باخته", groups: PROJECT_GROUPS.slice(0, -1), unit: "percent" },
+  project_conversion: { label: "نرخ تبدیل پروژه", basis: "تاریخ ثبت پروژه، برنده و نیمه‌برنده تقسیم بر همهٔ پروژه‌های همان بازه", groups: rateGroups, unit: "percent" },
+  decided_win_rate: { label: "نرخ برد پروژه‌های تعیین‌تکلیف‌شده", basis: "تاریخ ثبت پروژه، برنده و نیمه‌برنده تقسیم بر مجموع برنده، نیمه‌برنده و باخته", groups: rateGroups, unit: "percent" },
   quote_issues: { label: "تعداد پیش‌فاکتورهای مالی صادرشده", basis: "تاریخ صدور سند مالی، هر نسخه یک سند", groups: SALES_GROUPS, unit: "number" },
   quote_sends: { label: "تعداد پیش‌فاکتورهای مالی ارسال‌شده", basis: "تاریخ ثبت ارسال به مشتری، هر نسخه یک سند", groups: SALES_GROUPS, unit: "number" },
   sales_revenue: { label: "فروش قبل از ارزش افزوده", basis: "ردیف‌های برندهٔ اسناد مالی، تاریخ تأیید پروژه یا در نبود آن تاریخ صدور سند", groups: SALES_GROUPS, unit: "rial" },
@@ -24,17 +26,18 @@ export const MANAGEMENT_METRICS = {
 } as const;
 
 export type Metric = keyof typeof MANAGEMENT_METRICS;
-export type MetricGroup = (typeof PROJECT_GROUPS)[number];
 type Window = { from: string | null; to: string | null };
 export interface MetricRow {
   label: string;
   value: number | null;
   sample: number;
   gap?: string;
+  unclassified?: boolean;
 }
 type Measurement = { total: MetricRow; rows: MetricRow[] };
 export type MetricReport = Measurement & {
   metric: Metric; groupBy: MetricGroup; period: Window; customer?: string;
+  breakdowns?: { groupBy: MetricGroup; rows: MetricRow[] }[];
   comparison?: { period: Window; total: MetricRow; difference: number | null; relativePercent: number | null };
 };
 
@@ -82,10 +85,7 @@ async function readProjects(
   const win = metric === "project_wins";
   const status = loss ? "باخته" : win ? { in: ["برنده (موفق)", "نیمه برنده"] } : undefined;
   const dateColumn = loss ? "statusChangedAtJalali" : win ? "winningDate" : "creationDate";
-  const dimension = {
-    total: "status", status: "status", month: dateColumn, customer: "customerId",
-    owner: "ownerUserId", channel: "marketingChannel", campaign: "adCampaignId",
-  }[group] as Prisma.ProjectScalarFieldEnum;
+  const dimension = group === "month" ? dateColumn : reportDimension(group).projectField ?? "status";
   const where: Prisma.ProjectWhereInput = {
     ...projectVisibility(user), customerId, status,
     ...(period.from || period.to ? {
@@ -115,7 +115,9 @@ async function readProjects(
   const names = await lookupNames(group, groups, db);
   return {
     total: makeRow("کل", overall),
-    rows: group === "total" ? [] : [...groups].map(([key, row]) => makeRow(names.get(key) ?? (key || "ثبت‌نشده"), row)),
+    rows: group === "total" ? [] : [...groups].map(([key, row]) => ({
+      ...makeRow(names.get(key) ?? (key || "ثبت‌نشده"), row), unclassified: !key,
+    })),
   };
 }
 
@@ -225,13 +227,21 @@ export async function managementMetrics(
   const metric = args.metric as Metric;
   const group = (args.groupBy ?? "total") as MetricGroup;
   const allowedGroups: readonly string[] = MANAGEMENT_METRICS[metric].groups;
-  if (!allowedGroups.includes(group)) return { error: "این تفکیک برای شاخص انتخاب‌شده پشتیبانی نمی‌شود." };
+  const additional = args.additionalGroups === undefined ? [] : args.additionalGroups;
+  if (!Array.isArray(additional) || additional.length > 3) return { error: "حداکثر چهار تفکیک در یک گزارش قابل اجراست." };
+  const groups = [...new Set([group, ...additional])] as MetricGroup[];
+  const incompatible = groups.findIndex(group => !allowedGroups.includes(group));
+  if (incompatible >= 0) {
+    const label = typeof groups[incompatible] === "string" ? reportDimension(groups[incompatible])?.label : undefined;
+    return { error: label ? `تفکیک «${label}» برای شاخص «${MANAGEMENT_METRICS[metric].label}» پشتیبانی نمی‌شود.`
+      : "این تفکیک برای شاخص انتخاب‌شده پشتیبانی نمی‌شود." };
+  }
 
   const project = metric.startsWith("project_") || metric === "decided_win_rate";
   if (!hasPermission(user, project ? "projects" : "proformas")) {
     return { error: "حساب شما اجازهٔ خواندن منبع این گزارش را ندارد." };
   }
-  if ((group === "customer" && !hasPermission(user, "customers")) || (group === "campaign" && !hasPermission(user, "adEffectiveness"))) {
+  if ((groups.includes("customer") && !hasPermission(user, "customers")) || (groups.includes("campaign") && !hasPermission(user, "adEffectiveness"))) {
     return { error: "حساب شما اجازهٔ خواندن این تفکیک گزارش را ندارد." };
   }
   if ((metric === "gross_profit" || metric === "gross_margin") && !canSeeCosts(user)) {
@@ -243,7 +253,7 @@ export async function managementMetrics(
   if (!period || (wantsComparison && (!comparison?.from || !comparison.to || !period.from || !period.to))) {
     return { error: "بازه معتبر نیست. برای مقایسهٔ دو دوره، ابتدا و انتهای هر دو را مشخص کنید." };
   }
-  if (wantsComparison && group !== "total") return { error: "مقایسهٔ دوره‌ها فقط برای مقدار کل پشتیبانی می‌شود." };
+  if (wantsComparison && groups.some(group => group !== "total")) return { error: "مقایسهٔ دوره‌ها فقط برای مقدار کل پشتیبانی می‌شود." };
   const customerId = typeof args.customerId === "string" && args.customerId ? args.customerId : undefined;
   if (customerId && !hasPermission(user, "customers")) return { error: "دسترسی به اطلاعات مشتریان برای این حساب فعال نیست." };
   const measure = project ? readProjects : readQuotes;
@@ -252,12 +262,14 @@ export async function managementMetrics(
       where: { id: customerId }, select: { companyName: true, firstName: true, lastName: true },
     }) : null;
     if (customerId && !customer) return { error: "شناسهٔ مشتری در ERP پیدا نشد." };
-    const [current, previous] = await Promise.all([
+    const [current, previous, ...others] = await Promise.all([
       measure(metric, group, period, customerId, user, db),
       comparison ? measure(metric, group, comparison, customerId, user, db) : null,
+      ...groups.slice(1).map(group => measure(metric, group, period, customerId, user, db)),
     ]);
     const customerName = customer ? customer.companyName || [customer.firstName, customer.lastName].filter(Boolean).join(" ") : undefined;
     const report: MetricReport = { metric, groupBy: group, period, customer: customerName, ...current };
+    if (others.length) report.breakdowns = others.map((result, i) => ({ groupBy: groups[i + 1], rows: result.rows }));
     if (comparison && previous) {
       const prior = previous.total.value;
       const difference = !current.total.gap && !previous.total.gap && current.total.value !== null && prior !== null
@@ -272,5 +284,5 @@ export async function managementMetrics(
   };
   if (database) return read(database);
   const db = getDb();
-  return comparison ? db.$transaction(read, { isolationLevel: "Serializable", timeout: 15_000 }) : read(db);
+  return comparison || groups.length > 1 ? db.$transaction(read, { isolationLevel: "Serializable", timeout: 15_000 }) : read(db);
 }

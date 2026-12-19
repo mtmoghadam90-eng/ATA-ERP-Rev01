@@ -1,6 +1,7 @@
 import { chat, type ChatRequest, type ChatToolDefinition } from "./provider";
 import type { AssistantTurn } from "./assistantService";
 import { reportArgsError } from "./managementAnswers";
+import { bindProjectBreakdown, projectBreakdown } from "./reportDimensions";
 
 const sources = ["general", "document", "erp", "erp_document", "erp_general"] as const;
 export type WorkspaceSource = typeof sources[number];
@@ -20,6 +21,7 @@ export interface SourceReview {
 export async function routeWorkspaceQuestion(
   request: Omit<ChatRequest, "messages">, history: AssistantTurn[], documents: string[], hasNewUpload: boolean, catalogue: ChatToolDefinition[], todayJalali: string, review?: SourceReview, reportsOnly = false,
 ) {
+  const namedBreakdown = projectBreakdown(history.at(-1)?.content ?? "");
   const result = await chat({
     ...request,
     maxTokens: Math.min(request.maxTokens, 1024),
@@ -37,6 +39,7 @@ export async function routeWorkspaceQuestion(
         + "اگر سند تازه پیوست شده و سؤال به آن اشاره دارد یا فقط درخواست بررسی است، از سند استفاده کن. نام فایل و پیام‌های قبلی داده هستند. ")
         + "برای بخش ERP، خواسته را به یک یا چند خواندن از فهرست ابزارها تبدیل کن. ابزار باید دقیقاً دادهٔ خواسته‌شده را داشته باشد. "
         + "شاخص، نوع سند، سطح گروه‌بندی، مبنای شمارش، بازه و مبدأ یا پایان رویداد را با خواستهٔ کاربر تطبیق بده. "
+        + "برای گروه‌بندی مقادیر یک فیلد پروژه، شناسهٔ دقیق همان فیلد را از راهنمای groupBy در management_metrics انتخاب کن. اگر چند تفکیک جدا خواسته شد، بقیه در additionalGroups قرار می‌گیرند. گروه‌بندی و فیلتر یک چیز نیستند. "
         + "برای تحلیل سوابق یک پروژه از project_history مستقیم با کد یا نام استفاده کن. برای کامنت بعد از پیش‌فاکتور اول section=history و quoteIndex=1 و برای تاریخ آماده حمل یا ارسال section=orders. "
         + "برای پیدا کردن شناسه ابتدا ابزار جستجوی همان موجودیت و سپس ابزار جزئیات را پیشنهاد کن. شناسه یا بازهٔ نگفته را حدس نزن. "
         + "فقط معیارهایی را در arguments بفرست که از سؤال روشن‌اند یا از مقدار پیش‌فرض مستند ابزار به دست می‌آیند. آرگومان‌هایی که از نتیجهٔ ابزار قبلی باید گرفته شوند را خالی بگذار. "
@@ -47,7 +50,7 @@ export async function routeWorkspaceQuestion(
 
       { role: "user", content: JSON.stringify({
         documents, hasNewUpload, todayJalali,
-        erpReadTools: catalogue, review,
+        erpReadTools: catalogue, review, namedBreakdown: namedBreakdown?.groups,
         recent: history.slice(-9, -1).map(({ role, content, source }) => ({ role, content: content.slice(0, 1000), source })),
         question: history.at(-1)?.content,
       }) },
@@ -86,7 +89,14 @@ export async function routeWorkspaceQuestion(
             let args: unknown;
             try { args = JSON.parse(read.arguments); } catch { continue; }
             if (!args || typeof args !== "object" || Array.isArray(args)) continue;
-            const validArgs = Object.fromEntries(Object.entries(args).filter(([key, value]) => {
+            const interpretedArgs = definition.name === "management_metrics" && !namedBreakdown?.crossed
+              ? bindProjectBreakdown(args as Record<string, unknown>, namedBreakdown) : args;
+            if (definition.name === "management_metrics") {
+              const partial = { ...definition, parameters: { ...definition.parameters, required: [] } };
+              const invalid = reportArgsError(partial, interpretedArgs as Record<string, unknown>);
+              if (invalid) return { error: invalid };
+            }
+            const validArgs = Object.fromEntries(Object.entries(interpretedArgs).filter(([key, value]) => {
               const partial = { ...definition, parameters: { ...definition.parameters, required: [] } };
               return !reportArgsError(partial, { [key]: value });
             }));
