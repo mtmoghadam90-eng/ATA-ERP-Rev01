@@ -144,6 +144,9 @@ export const assistantApi = {
     api.get<{ conversation: ConversationSummary; turns: SavedAssistantTurn[]; documents?: ConversationDocument[] }>(`/api/assistant/conversations/${encodeURIComponent(id)}`),
   handoff: (id: string) => api.get<import("../utils/agentHandoff").ProjectHandoff>("/api/assistant/handoff/" + encodeURIComponent(id)),
   intakeHistory: (id: string) => api.get<import("../utils/projectIntake").IntakeHistory>("/api/assistant/project-intake/" + encodeURIComponent(id)),
+  registerIntakeCustomers: (choice: import("../utils/intakeCustomers").IntakeCustomerRegistration) =>
+    api.post<{ customer: import("./customers").CustomerDetail; relatedCustomer?: import("./customers").CustomerDetail | null }>(
+      "/api/assistant/project-intake/customers", choice),
   reviewProject: (question: string, recent: IntakeMessage[], previous: ProjectDraft | null, files: File[], documentId?: string, projectId?: string) => {
     const context = JSON.stringify({ question, recent: recent.slice(-6), previous, documentId, projectId });
     if (!files.length) return api.postQuietly<IntakeAnswer>("/api/assistant/project-intake", { context });

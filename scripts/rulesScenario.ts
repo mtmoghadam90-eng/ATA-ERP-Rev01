@@ -25087,7 +25087,7 @@ head("Customers: filtered by when and how they were put on the system");
     ce.createdRangeWhere("", "", jalaliToDate) === undefined && ce.createdRangeWhere("abc", "", jalaliToDate) === undefined);
   const svc = readFileSync("src/server/services/customerService.ts", "utf8");
   ok("the server stamps the source after the input, so nothing in a body can set it",
-    /\.\.\.\(data as Prisma\.CustomerUncheckedCreateInput\),[\s\S]{0,400}entrySource,\s*\},/.test(svc)
+    /\.\.\.\(input as Prisma\.CustomerUncheckedCreateInput\),[\s\S]{0,400}entrySource,\s*\};/.test(svc)
     && !/"entrySource"/.test(readFileSync("src/server/routes/customers.ts", "utf8")));
   ok("the Excel import stamps EXCEL and the website import WEBSITE",
     /createCustomer\([^)]*"EXCEL"\)/.test(readFileSync("src/server/services/customerImportService.ts", "utf8"))

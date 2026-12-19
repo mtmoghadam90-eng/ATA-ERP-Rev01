@@ -7,6 +7,9 @@ interface ReleaseNote {
 // Add new releases at the top with a higher ID, even for releases on the same day.
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { id: 34, date: '2026-12-19', changes: [
+    { title: 'ثبت مشتری از راهنمای بررسی درخواست', description: 'در فرم پروژه، «بازبینی و ثبت مشتری با ایجنت» را بزنید تا اطلاعات ناقص را ببینید، مشتری موجود را انتخاب کنید یا شرکت و شخص مرتبط را جداگانه با تأیید خودتان ثبت کنید.' },
+  ] },
   { id: 33, date: '2026-12-18', changes: [
     { title: 'فایل‌ها و پیام‌های قبلی در راهنمای پیش‌فاکتور', description: 'چند فایل را با هم انتخاب کنید. فایل‌ها پشت سر هم بارگذاری می‌شوند و اصل آن‌ها همراه گفتگو می‌ماند. برای سؤال بعدی کافی است به فایل یا پیام قبلی اشاره کنید. اندازهٔ هر فایل تا ۴۰ مگابایت است.' },
   ] },

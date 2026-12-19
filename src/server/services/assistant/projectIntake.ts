@@ -10,8 +10,13 @@ import { loadApiKey, loadAssistantConfig } from "./assistantService";
 import { prepareDocumentParts, type AssistantInputFile } from "./attachments";
 import { readAgentDocuments } from "./documentMemory";
 import { chat, type ChatToolDefinition } from "./provider";
+import { cleanIntakeCustomerFields, customerFieldsFor, intakeCustomerFields, isIntakeCustomerFieldRequired } from "../../../utils/intakeCustomers";
 
 const text = { type: "string" };
+const customerFields = (type: "حقوقی" | "حقیقی") => ({
+  type: "object", additionalProperties: false,
+  properties: Object.fromEntries(customerFieldsFor(type).map(key => [key, { ...text, description: intakeCustomerFields[key].label }])),
+});
 const draftTool: ChatToolDefinition = {
   name: "draft_project_request",
   description: "پاسخ به کارشناس و پیش‌نویس کامل و به‌روز درخواست مشتری برای بازبینی",
@@ -20,6 +25,11 @@ const draftTool: ChatToolDefinition = {
     required: ["reply", "name", "customerName", "customerInquiryNumber", "description", "items"],
     properties: {
       reply: text, name: text, customerName: text, customerInquiryNumber: text, description: text,
+      customerDetails: { type: "object", additionalProperties: false, properties: {
+        buyerType: { type: "string", enum: ["حقیقی", "حقوقی"] },
+        company: customerFields("حقوقی"), person: customerFields("حقیقی"),
+        related: { type: "boolean", description: "فقط وقتی سند یا کارشناس صریحاً شخص را به همین شرکت مرتبط کرده است" },
+      } },
       items: { type: "array", maxItems: 60, items: {
         type: "object", additionalProperties: false,
         required: ["category", "equipmentType", "size", "tagNumber", "quantity"],
@@ -63,6 +73,18 @@ export function parseProjectDraft(raw: string, categories: string[], equipment: 
         };
       }),
     };
+    const customer = data.customerDetails;
+    if (customer && typeof customer === "object" && !Array.isArray(customer)) {
+      const company = cleanIntakeCustomerFields("حقوقی", customer.company);
+      const person = cleanIntakeCustomerFields("حقیقی", customer.person);
+      const buyerType = customer.buyerType === "حقیقی" || customer.buyerType === "حقوقی" ? customer.buyerType : undefined;
+      draft.customerDetails = {
+        buyerType,
+        company: Object.keys(company).length ? company : undefined,
+        person: Object.keys(person).length ? person : undefined,
+        related: customer.related === true && Object.keys(company).length > 0 && Object.keys(person).length > 0,
+      };
+    }
     return { ok: true, reply, draft };
   } catch {
     return { ok: false, error: "پیش‌نویس مدل کامل یا معتبر نبود. درخواست را کوتاه‌تر کنید یا در چند بخش بفرستید." };
@@ -99,7 +121,8 @@ export async function reviewProjectRequest(user: AuthUser, context: unknown, fil
   if ("error" in documents) return { ok: false, error: documents.error };
   const { documentMemory } = documents;
   const { documentParts } = prepareDocumentParts(input, [], [...(project?.documents ?? []), ...documents.documents]);
-  const options = (await loadSettings())?.dropdownItems;
+  const settings = await loadSettings();
+  const options = settings?.dropdownItems;
   const categories = options?.categories ?? [];
   const equipment = options?.equipmentTypes ?? defaultEquipmentTypes;
   const response = await chat({
@@ -113,6 +136,14 @@ export async function reviewProjectRequest(user: AuthUser, context: unknown, fil
         "بر اساس previous و recent و سؤال آخر، پیش‌نویس کامل را به‌روز کن. اقلام پیشین را حفظ کن مگر اینکه کارشناس اصلاح یا حذف کند. ردیف‌ها را تکرار نکن.",
         "reply فارسی و کوتاه باشد. ابهام‌های مهم مثل مشتری، تعداد، واحد، مدل و مشخصات متناقض را بپرس. در صورت وجود فایل به صفحه یا سطر مربوط اشاره کن.",
         "name عنوان کوتاه پروژه، customerName نام خریدار، customerInquiryNumber شماره استعلام خود مشتری است. اطلاعات نامعلوم را خالی و تعداد نامعلوم را null بگذار. عدد نساز.",
+        "customerDetails را از درخواست و اصلاحات کارشناس پر کن. شرکت واقعی در company و فرد در person جدا باشد. شماره، ایمیل و آدرس شرکت را برای شخص کپی نکن و برعکس. اگر مشتری پروژه معلوم است buyerType را مشخص کن. related فقط با شاهد صریح روشن باشد. شماره و هویت و ارتباط را حدس نزن.",
+        "اگر اطلاعات لازم برای پیش‌نویس مشتری تکمیل نشده است، نام فیلدهای جاافتاده را برای هر نوع جداگانه بپرس. برای هر مشتری حداقل یکی از تلفن همراه، تلفن ثابت، ایمیل یا استان لازم است. ابزار هیچ مشتری ایجاد نمی‌کند و ثبت صرفاً با تأیید کارشناس در رابط انجام می‌شود.",
+        JSON.stringify({ requiredCustomerFields: (["حقوقی", "حقیقی"] as const).map(type => ({
+          type, fields: [
+            ...customerFieldsFor(type).filter(key => isIntakeCustomerFieldRequired(settings, key)).map(key => intakeCustomerFields[key].label),
+            ...(settings?.customFields ?? []).filter(field => field.module === "customers" && field.required).map(field => field.name),
+          ],
+        })) }),
         "برای مشخصات فنی هر مقدار را با عنوان سطر، واحد و سرستون همان جدول تطبیق بده. اگر چیدمان مبهم است، مشخصه را نامشخص بگذار و از کارشناس بپرس. اگر unreadableSections چیزی را مشخص کرده، دربارهٔ همان قسمت سؤال بپرس یا تصویر واضح بخواه.",
         "در هر ردیف specs مشخصات همان قلم با واحد (هر خط Label: Value با عنوان انگلیسی مثل Body material یا Connection)، issues فهرست ابهام‌ها و sources مرجع هر مقدار با field، نام فایل file و صفحه یا جدول location باشد. منبع نساز.",
         "description شرح منظم و کامل شامل هر قلم، مشخصات، برند، واحد، شرایط فرایندی، زمان تحویل و موارد باز است. تگ‌ها و واحدها را عیناً حفظ کن.",

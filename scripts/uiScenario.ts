@@ -46,6 +46,7 @@ import PurchaseOrderDocuments from "../src/components/PurchaseOrderDocuments";
 import type { PurchaseOrderDocument } from "../src/utils/purchaseOrderDocuments";
 import ProjectItemOptionSelect from "../src/components/ProjectItemOptionSelect";
 import ProjectIntake from "../src/components/ProjectIntake";
+import ProjectIntakeCustomers from "../src/components/ProjectIntakeCustomers";
 import ProductAdvisorModal from "../src/components/ProductAdvisorModal";
 import AssistantPanel from "../src/components/AssistantPanel";
 import NumberField from "../src/components/NumberField";
@@ -913,6 +914,44 @@ head("Project intake: review in the form, no automatic save");
       !('name' in (applied[0][0] as object)) && !applied[0][2] && (applied[0][1] as {quantity:number}[])[0].quantity === 3);
     ok('intake transfer carries files and history', applied[0]?.[4]?.[0]?.url === '/uploads/projects/test.txt' && (applied[0]?.[3] as {messages: unknown[]})?.messages.length === 2);
     ok('transferring a draft does not issue another request', posts.length === 2 && !button('انتقال به فرم پروژه'));
+  } finally { act(() => root.unmount()); host.remove(); g.fetch = realFetch; }
+}
+
+head("Project intake customers: missing fields, manual option and explicit approval");
+{
+  const realFetch = g.fetch;
+  const posts: Record<string, any>[] = [];
+  const saved: string[] = [];
+  let manual = 0;
+  g.fetch = async (url: string, init?: RequestInit) => {
+    if (url === "/api/assistant/project-intake/customers") {
+      posts.push(JSON.parse(String(init?.body)));
+      return { ok: true, status: 201, json: async () => ({ success: true, customer: { id: "company", companyName: "فولاد" },
+        relatedCustomer: { id: "person", companyName: "علی احمدی" } }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ success: true, rows: [] }) };
+  };
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const button = (name: string) => [...host.querySelectorAll("button")].find(b => b.textContent?.trim() === name)!;
+  try {
+    await act(async () => root.render(React.createElement(ProjectIntakeCustomers, {
+      draft: { buyerType: "حقوقی", related: true, company: { companyName: "فولاد", email: "sales@example.invalid" },
+        person: { firstName: "علی", mobile: "09121234567" } },
+      nameHint: "فولاد", settings: DEFAULT_SETTINGS, onManual: () => { manual++; },
+      onSaved: (buyer, related) => { saved.push(buyer.id, related?.id ?? ""); },
+    })));
+    await act(async () => button("ایجاد دستی در فرم پروژه").click());
+    ok("manual creation can be selected without an assistant write", manual === 1 && posts.length === 0);
+    await act(async () => button("بازبینی و ثبت مشتری با ایجنت").click());
+    const confirm = button("تأیید و ثبت ارتباط شرکت و شخص");
+    ok("the missing family name is shown and prevents approval", confirm.disabled && !!host.textContent?.includes("تکمیل‌نشده · نام خانوادگی"));
+    const lastName = [...host.querySelectorAll("label")].find(label => label.textContent?.startsWith("نام خانوادگی"))!.querySelector("input")!;
+    act(() => handlers(lastName).onChange?.({ target: { value: "احمدی" } }));
+    ok("review and field completion do not create either record", !confirm.disabled && posts.length === 0);
+    await act(async () => confirm.click());
+    ok("approval sends separate company and linked person and returns the buyer", posts.length === 1 && posts[0].confirmed === true &&
+      posts[0].buyer.fields.companyName === "فولاد" && posts[0].related.fields.lastName === "احمدی" && saved.join(",") === "company,person");
   } finally { act(() => root.unmount()); host.remove(); g.fetch = realFetch; }
 }
 

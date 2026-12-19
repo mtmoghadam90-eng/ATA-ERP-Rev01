@@ -74,6 +74,7 @@ import { useProjectList } from '../api/useProjectList';
 import { useUserDirectory } from '../api/useUserDirectory';
 import { useEntitySearch } from '../api/useEntitySearch';
 import type { CustomerRow } from '../api/customers';
+import type { IntakeCustomerType } from "../utils/intakeCustomers";
 import {
   ActivityAttachment, MAX_ACTIVITY_ATTACHMENTS, normalizeAttachments,
 } from '../utils/attachments';
@@ -407,6 +408,7 @@ export default function ProjectsView({
   };
   const [quickAddType, setQuickAddType] = useState<any>(null);
   const [quickAddCustomerTarget, setQuickAddCustomerTarget] = useState<any>(null);
+  const [intakeManualCustomerType, setIntakeManualCustomerType] = useState<IntakeCustomerType>();
   const [quickAddProductIndex, setQuickAddProductIndex] = useState<any>(null);
   const [selectedProjectForActivities, setSelectedProjectForActivities] = useState<any>(null);
 
@@ -4147,6 +4149,21 @@ export default function ProjectsView({
                     {close => <ProjectIntake key={editingProject?.id ?? "new"} projectId={editingProject?.id} history={intakeHistory}
                       current={{ name, description, customerInquiryNumber, customerId, itemCount: itemsNeeded.length }}
                       categories={itemCategories} equipment={equipmentTypes} onOptionAdded={includeItemOption}
+                      customerRegistration={settings && screenPermitted(currentUser, "customers") ? {
+                        settings,
+                        currentBuyer: customerId ? customerPicker.matches.find(customer => customer.id === customerId) ?? undefined : undefined,
+                        onSaved: (customer, related) => {
+                          customerPicker.include(customer);
+                          setCustomerId(current => current || customer.id);
+                          if (related?.customerType === "حقیقی") linkedContactsPicker.include(related);
+                        },
+                        onManual: (type) => {
+                          close();
+                          setIntakeManualCustomerType(type);
+                          setQuickAddCustomerTarget(customerId ? "intakeLinkedContact" : "customerId");
+                          setQuickAddType("customer");
+                        },
+                      } : undefined}
                       onApply={(values, items, customer, history, uploads) => {
                         setIntakeHistory(history);
                         setAttachments(old => [...old, ...uploads.filter(file => !old.some(existing => existing.url === file.url))]);
@@ -6789,6 +6806,7 @@ export default function ProjectsView({
           onClose={() => {
             setQuickAddType(null);
             setQuickAddCustomerTarget(null);
+            setIntakeManualCustomerType(undefined);
             setQuickAddProductIndex(null);
           }}
           type={quickAddType}
@@ -6800,8 +6818,8 @@ export default function ProjectsView({
           // The directory carries names and ids, which is all this modal's
           // picker renders — not the full account records.
           users={users as unknown as UserType[]}
-          initialCustType={(quickAddCustomerTarget === 'financialContact' || quickAddCustomerTarget === 'technicalContact') ? 'حقیقی' : undefined}
-          initialLinkedCustomerIds={((quickAddCustomerTarget === 'financialContact' || quickAddCustomerTarget === 'technicalContact') && customerId) ? [customerId] : undefined}
+          initialCustType={intakeManualCustomerType ?? ((quickAddCustomerTarget === 'financialContact' || quickAddCustomerTarget === 'technicalContact') ? 'حقیقی' : undefined)}
+          initialLinkedCustomerIds={((quickAddCustomerTarget === 'financialContact' || quickAddCustomerTarget === 'technicalContact' || quickAddCustomerTarget === "intakeLinkedContact") && customerId) ? [customerId] : undefined}
           onSuccess={(newEntity) => {
             if (newEntity && newEntity.id) {
               // The pickers were filled before this record existed, so pin it —
@@ -6836,7 +6854,7 @@ export default function ProjectsView({
                   setTechnicalContactId(newEntity.id);
                   setTechnicalContact(`${newEntity.firstName || ''} ${newEntity.lastName || ''}`.trim()
                     || newEntity.companyName || '');
-                } else {
+                } else if (quickAddCustomerTarget !== "intakeLinkedContact") {
                   setCustomerId(newEntity.id);
                 }
               } else if (quickAddType === 'product') {
@@ -6849,6 +6867,7 @@ export default function ProjectsView({
             }
             setQuickAddType(null);
             setQuickAddCustomerTarget(null);
+            setIntakeManualCustomerType(undefined);
             setQuickAddProductIndex(null);
           }}
         />
