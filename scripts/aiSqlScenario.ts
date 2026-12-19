@@ -83,6 +83,8 @@ function mockSource(input: string) {
 const intakeDraft = {
   reply: "تأیید کنید", name: "گیج", customerName: "فولاد", customerInquiryNumber: "R-2",
   description: "شرح", customerId: "untrusted",
+  customerDetails: { buyerType: "حقوقی", company: { companyName: "فولاد", existingId: "untrusted" },
+    person: { firstName: "علی", lastName: "احمدی", mobile: "09121234567" }, related: true },
   items: [{ category: "موقعیت", equipmentType: "گیج فشار", quantity: 2, size: "DN50", tagNumber: "PT-8", productId: "untrusted" }],
 };
 let lastResponsesBody: any;
@@ -365,6 +367,46 @@ try{
   failDraft = false;
   assert.equal(draftFailed.data.ok, false);
   assert.ok(draftFailed.data.documentMemory?.id, "the document can be reused even if downstream analysis failed");
+  assert.equal(review.data.draft.customerDetails.company.companyName, "فولاد");
+  assert.equal(review.data.draft.customerDetails.person.firstName, "علی");
+  assert.equal(await db.customer.count({ where: { companyName: "فولاد" } }), 0, "model output alone never creates a customer");
+  const registrationPath = "/project-intake/customers";
+  const registration = {
+    confirmed: true, buyerType: "حقوقی",
+    buyer: { fields: { companyName: "CI intake company", email: "ci-company@example.invalid" } },
+    related: { fields: { firstName: "CI intake", lastName: "Person", mobile: "09124567654" } },
+  };
+  assert.equal((await request(u.id, registrationPath, "POST", { ...registration, confirmed: false })).status, 400);
+  const missingContact = await request(u.id, registrationPath, "POST", {
+    ...registration, related: { fields: { firstName: "CI intake" } },
+  });
+  assert.equal(missingContact.status, 400);
+  assert.match(missingContact.data.error, /نام خانوادگی/);
+  assert.equal(await db.customer.count({ where: { companyName: "CI intake company" } }), 0);
+  const deniedCustomers = await db.user.create({ data: {
+    username: "ai-no-customers-" + randomUUID(), fullName: "CI fixture", passwordHash: hash,
+    permissions: JSON.stringify({ assistant: true, projects: true, customers: false }),
+  } });
+  assert.equal((await request(deniedCustomers.id, registrationPath, "POST", registration)).status, 403);
+  const registered = await request(u.id, registrationPath, "POST", registration);
+  assert.equal(registered.status, 201);
+  const companyId = registered.data.customer.id;
+  const personId = registered.data.relatedCustomer.id;
+  assert.equal(registered.data.customer.customerType, "حقوقی");
+  assert.equal(registered.data.relatedCustomer.customerType, "حقیقی");
+  assert.equal(await db.customerLink.count({ where: { OR: [{ fromId: companyId, toId: personId }, { fromId: personId, toId: companyId }] } }), 2);
+  assert.equal((await request(u.id, registrationPath, "POST", registration)).status, 409, "a retry cannot duplicate either customer");
+  const rollback = await request(u.id, registrationPath, "POST", {
+    ...registration, buyer: { fields: { companyName: "CI intake rollback", email: "rollback@example.invalid" } },
+  });
+  assert.equal(rollback.status, 409, "a duplicate contact blocks the paired registration");
+  assert.equal(await db.customer.count({ where: { companyName: "CI intake rollback" } }), 0, "the company was rolled back too");
+  const addContact = await request(u.id, registrationPath, "POST", {
+    ...registration, buyer: { existingId: companyId },
+    related: { fields: { firstName: "CI another", lastName: "Person", mobile: "09124564422" } },
+  });
+  assert.equal(addContact.status, 201, "an existing company can get a new contact");
+  assert.equal(await db.customerLink.count({ where: { fromId: companyId } }), 2, "adding a contact preserves earlier links");
   const writer = await db.user.create({data:{ username:"ai-writer-"+randomUUID(), fullName:"CI fixture",passwordHash:hash,
     permissions:JSON.stringify({assistant:true,assistantActions:true,projects:true,tasks:true}) }});
   const reportChat = (await request(writer.id,"/conversations","POST",{})).data.conversation.id;

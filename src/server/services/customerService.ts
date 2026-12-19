@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma, type Customer as DbCustomer } from "@prisma/client";
 import { getDb } from "../db";
 import { afterCommit } from "../afterCommit";
 import { calculatePotentialScore } from "../../utils/customerValue";
@@ -796,19 +796,7 @@ export async function createCustomer(
   const data: Record<string, unknown> = { ...input };
   const potential = await applyValueFields(data, input, null, user);
 
-  const customer = await db.customer.create({
-    data: {
-      ...(data as Prisma.CustomerUncheckedCreateInput),
-      status: input.status || "فعال",
-      mobileNormalized: normalizeMobile(input.mobile),
-      // Unassigned records default to their creator, so ownership rules have
-      // something to work with from the start.
-      ownerUserId: input.ownerUserId ?? user.id,
-      // After the spread, so nothing in the input can file a customer under
-      // another source.
-      entrySource,
-    },
-  });
+  const customer = await db.customer.create({ data: customerCreateData({ ...input, ...data }, user, entrySource) });
 
   // The first assessment is a change of view like any other, and belongs in the
   // log — otherwise the history starts only at the second opinion.
@@ -818,7 +806,24 @@ export async function createCustomer(
         null, customer as unknown as Record<string, unknown>, user));
   }
 
-  // Audit log
+  await publishCustomerCreated(customer, user, todayJalali);
+  return readDetail(customer.id);
+}
+
+export function customerCreateData(
+  input: CustomerInput, user: AuthUser, entrySource: CustomerEntrySource = "MANUAL",
+): Prisma.CustomerUncheckedCreateInput {
+  return {
+    ...(input as Prisma.CustomerUncheckedCreateInput),
+    status: input.status || "فعال",
+    mobileNormalized: normalizeMobile(input.mobile),
+    ownerUserId: input.ownerUserId ?? user.id,
+    entrySource,
+  };
+}
+
+/** The database transaction has already committed, including any links. */
+export async function publishCustomerCreated(customer: DbCustomer, user: AuthUser, todayJalali: string) {
   const label = customer.companyName || `${customer.firstName || ""} ${customer.lastName || ""}`.trim();
   await logAction(
     {
@@ -860,7 +865,6 @@ export async function createCustomer(
     user,
   );
 
-  return readDetail(customer.id);
 }
 
 export async function updateCustomer(id: string, input: Partial<CustomerInput>, user: AuthUser, todayJalali: string) {

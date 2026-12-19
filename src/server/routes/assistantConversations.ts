@@ -10,6 +10,10 @@ import { sendError } from "./types";
 import { readAssistantFiles } from "./assistantFiles";
 import { reviewProjectRequest } from "../services/assistant/projectIntake";
 import { assistantUnavailableReason } from "../../utils/assistant";
+import { registerIntakeCustomers } from "../services/assistant/intakeCustomerRegistration";
+import { visibilityClause as projectVisibility } from "../services/projectService";
+import { redactCustomerValue } from "../costs";
+import { getTodayShamsi } from "../../dateUtils";
 
 type Guard = (req: express.Request, res: express.Response) => Promise<AuthUser | null>;
 type SavedTurn = { role: "user" | "assistant"; content: string; failed?: boolean; reportId?: string; usage?: AssistantAnswer["usage"]; documentContext?: ReadableAttachment[]; general?: boolean; source?: WorkspaceSource };
@@ -110,6 +114,22 @@ export function registerConversationRoutes(app: express.Express, guard: Guard): 
       });
       res.json({ messages: row ? JSON.parse(row.messages) : [], revision: row?.revision ?? 0, success: true });
     } catch (err) { sendError(res, err, "GET project intake"); }
+  });
+  app.post("/api/assistant/project-intake/customers", async (req, res) => {
+    try {
+      const user = await owner(req, res);
+      if (!user) return;
+      const denied = checkKeyAccess(user, "erp_projects", "write") || checkKeyAccess(user, "erp_customers", "write");
+      if (denied) { res.status(403).json({ success: false, error: denied }); return; }
+      const projectId = req.body?.projectId;
+      if (projectId !== undefined && (typeof projectId !== "string" || !await getDb().project.findFirst({
+        where: { id: projectId, ...projectVisibility(user) }, select: { id: true },
+      }))) { missing(res); return; }
+      const result = await registerIntakeCustomers(req.body, user, getTodayShamsi());
+      if ("error" in result) { res.status(result.status).json({ success: false, error: result.error }); return; }
+      res.status(201).json({ success: true, customer: redactCustomerValue(result.customer, user),
+        relatedCustomer: redactCustomerValue(result.relatedCustomer, user) });
+    } catch (err) { sendError(res, err, "POST project intake customers"); }
   });
   // The route determines the capability. A submitted flag cannot enable actions
   // or document access in a report, or give an intake draft ERP tools.

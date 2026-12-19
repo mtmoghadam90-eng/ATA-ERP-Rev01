@@ -6,7 +6,7 @@ import { assistantApi } from '../api/assistant';
 import { ApiError } from '../api/client';
 import type { CustomerRow } from '../api/customers';
 import { useEntitySearch } from '../api/useEntitySearch';
-import type { Customer } from '../types';
+import type { Customer, ERPSettings } from '../types';
 import { buildCustomerOptions } from '../utils/customerLabel';
 import { assistantAttachmentProblem, MAX_ASSISTANT_ATTACHMENTS } from '../utils/assistantAttachments';
 import type { AssistantDocumentMemory } from '../utils/assistantDocumentMemory';
@@ -14,6 +14,8 @@ import AssistantMarkdown from './AssistantMarkdown';
 import ProjectItemOptionSelect from './ProjectItemOptionSelect';
 import type { ProjectItemOption } from '../utils/projectItemOptions';
 import type { IntakeMessage, ProjectDraft, RequestedEquipment } from '../utils/projectIntake';
+import type { IntakeCustomerType } from "../utils/intakeCustomers";
+import ProjectIntakeCustomers from "./ProjectIntakeCustomers";
 
 type Fields = Pick<ProjectDraft, 'name' | 'description' | 'customerInquiryNumber'>;
 interface Props {
@@ -21,6 +23,11 @@ interface Props {
   categories: string[];
   equipment: string[];
   onOptionAdded?: (kind: ProjectItemOption, value: string) => void;
+  customerRegistration?: {
+    settings: ERPSettings; currentBuyer?: CustomerRow;
+    onSaved: (buyer: CustomerRow, person?: CustomerRow) => void;
+    onManual: (type?: IntakeCustomerType) => void;
+  };
   projectId?: string;
   history?: IntakeHistory;
   onApply: (values: Partial<Fields>, items: RequestedEquipment[] | undefined, customer: CustomerRow | undefined, history: IntakeHistory, uploads: { name: string; size: number; url: string }[]) => void;
@@ -29,7 +36,7 @@ const labels = { name: 'عنوان پروژه', customerInquiryNumber: 'شمار
 const field = 'min-w-0 w-full rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs';
 const emptyPrompt = 'درخواست پیوست را برای ایجاد پروژه بررسی کن.';
 
-export default function ProjectIntake({ projectId, history, current, categories, equipment, onOptionAdded, onApply }: Props) {
+export default function ProjectIntake({ projectId, history, current, categories, equipment, onOptionAdded, customerRegistration, onApply }: Props) {
   const [messages, setMessages] = useState<IntakeMessage[]>(history?.messages ?? []);
   const [revision, setRevision] = useState(history?.revision ?? 0);
   const [loading, setLoading] = useState(!!projectId && !history);
@@ -203,6 +210,15 @@ export default function ProjectIntake({ projectId, history, current, categories,
               </select>
               {customers.error && <p className="text-amber-700">{customers.error}</p>}
             </>}
+            {customerRegistration && (!current.customerId || customerRegistration.currentBuyer) &&
+              <ProjectIntakeCustomers key={messages.length} draft={draft.customerDetails} nameHint={draft.customerName}
+                settings={customerRegistration.settings} projectId={projectId} buyer={buyer} lockedBuyer={customerRegistration.currentBuyer}
+                onSaved={(customer, person) => {
+                  setBuyer(customer);
+                  customers.include(customer);
+                  customerRegistration.onSaved(customer, person);
+                }}
+                onManual={customerRegistration.onManual}/>}
           </div>
           {draft.items.length > 0 && <div className="space-y-2">
             <b>اقلام درخواستی ({draft.items.length})</b>

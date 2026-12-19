@@ -1,4 +1,5 @@
 import type { AssistantDocumentState } from "./assistantDocumentMemory";
+import type { IntakeCustomerDraft } from "./intakeCustomers";
 
 export interface IntakeHistory { revision: number; messages: IntakeMessage[] }
 
@@ -17,6 +18,7 @@ export interface RequestedEquipment {
 export interface ProjectDraft {
   name: string;
   customerName: string;
+  customerDetails?: IntakeCustomerDraft;
   customerInquiryNumber: string;
   description: string;
   items: RequestedEquipment[];
