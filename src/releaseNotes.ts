@@ -7,6 +7,9 @@ interface ReleaseNote {
 // Add new releases at the top with a higher ID, even for releases on the same day.
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { id: 36, date: '2026-12-20', changes: [
+    { title: 'گزارش صنعت و مشخصات مشتریان درخواست‌دهنده', description: 'در دستیار بپرسید مشتریانی که درخواست ثبت کرده‌اند از چه صنایعی بوده‌اند. صنعت، استان، شهر و نوع مشتری از پروندهٔ مشتری خوانده می‌شوند و هر مشتری در گزارش درخواست‌دهندگان یک‌بار شمرده می‌شود.' },
+  ] },
   { id: 35, date: '2026-12-19', changes: [
     { title: 'تفکیک درست فیلدها در گزارش دستیار', description: 'دستیار گزارش را از فیلد نام‌برده‌شده در سؤال می‌خواند. روش ارتباط، کانال بازاریابی، مرحله، وضعیت و کارشناس فروش در گزارش‌ها جداگانه نمایش داده می‌شوند.' },
   ] },
