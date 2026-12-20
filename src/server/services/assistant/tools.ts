@@ -205,7 +205,7 @@ export const managementMetricsTool = {
     name: "management_metrics",
     description: "گزارش مدیریتی محاسبه‌شده در ERP. فیلتر و تفکیک کاربر را حفظ کن و شاخص‌ها را با هم عوض نکن. "
       + Object.entries(MANAGEMENT_METRICS).map(([key, def]) => `${key}: ${def.label} (${def.basis}). تفکیک: ${def.groups.join(", ")}`).join("؛ ")
-      + " معانی فیلدها در groupBy توضیح داده شده‌اند. ارتباط، جذب، مسئول، کارشناس فروش، مرحله و وضعیت شناسه‌های جدا دارند.",
+      + " معانی فیلدها در groupBy توضیح داده شده‌اند. برای مشتریانی که درخواست داده‌اند، requesting_customers مشتری‌ها را یک بار می‌شمارد. برای تعداد خود درخواست‌ها project_registrations را به کار ببر. صنعت، استان، شهر و نوع مشتری از پروندهٔ مشتری مرتبط خوانده می‌شوند.",
     parameters: object({
       metric: { type: "string", enum: Object.keys(MANAGEMENT_METRICS) },
       groupBy: { type: "string", enum: metricGroups, description: "تفکیک سازگار با شاخص. پیش‌فرض total. " + metricDimensionGuide },

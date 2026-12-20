@@ -6,13 +6,15 @@ import { ITEM_WON, isWonStatus, notTechnical } from "../../proformaStatus";
 import { SALE_SELECT, buildCostLookup, grossProfitOf, saleDateOf, saleRevenueRial, type SaleRow } from "../customerValueService";
 import { visibilityClause as projectVisibility } from "../projectService";
 import { visibilityClause as proformaVisibility } from "../proformaService";
-import { projectGroups, reportDimension, type MetricGroup } from "./reportDimensions";
+import { customerAttributeGroups, projectGroups, reportDimension, type MetricGroup } from "./reportDimensions";
 
 const PROJECT_GROUPS = projectGroups;
 const rateGroups = PROJECT_GROUPS.filter(group => group !== "status");
 const SALES_GROUPS = ["total", "month", "customer"] as const;
 
 export const MANAGEMENT_METRICS = {
+  requesting_customers: { label: "مشتریان دارای درخواست ثبت‌شده", basis: "تاریخ ثبت پروژه، هر مشتری دارای حداقل یک پروژه در بازه یک‌بار شمرده می‌شود",
+    groups: ["total", ...customerAttributeGroups], unit: "number" },
   project_registrations: { label: "تعداد پروژه‌های ثبت‌شده", basis: "تاریخ ثبت پروژه", groups: PROJECT_GROUPS, unit: "number" },
   project_wins: { label: "تعداد پروژه‌های برنده و نیمه‌برنده", basis: "تاریخ تأیید پروژه", groups: PROJECT_GROUPS, unit: "number" },
   project_losses: { label: "تعداد پروژه‌های باخته", basis: "تاریخ ثبت وضعیت باخته", groups: PROJECT_GROUPS, unit: "number" },
@@ -85,7 +87,8 @@ async function readProjects(
   const win = metric === "project_wins";
   const status = loss ? "باخته" : win ? { in: ["برنده (موفق)", "نیمه برنده"] } : undefined;
   const dateColumn = loss ? "statusChangedAtJalali" : win ? "winningDate" : "creationDate";
-  const dimension = group === "month" ? dateColumn : reportDimension(group).projectField ?? "status";
+  const customerField = reportDimension(group).customerField;
+  const dimension = customerField ? "customerId" : group === "month" ? dateColumn : reportDimension(group).projectField ?? "status";
   const where: Prisma.ProjectWhereInput = {
     ...projectVisibility(user), customerId, status,
     ...(period.from || period.to ? {
@@ -93,11 +96,23 @@ async function readProjects(
     } : {}),
   };
   const raw = await db.project.groupBy({ by: [...new Set([dimension, "status" as const])], where, _count: { _all: true } });
+  const customerValues = new Map<string, string>();
+  if (customerField) {
+    const ids = [...new Set(raw.map(row => row.customerId).filter((id): id is string => !!id))];
+    for (let offset = 0; offset < ids.length; offset += 500) {
+      const customers = await db.customer.findMany({
+        where: { id: { in: ids.slice(offset, offset + 500) } },
+        select: { id: true, industry: true, province: true, city: true, customerType: true },
+      });
+      for (const customer of customers) customerValues.set(customer.id, String(customer[customerField] ?? "").trim());
+    }
+  }
   const groups = new Map<string, { count: number; won: number; lost: number }>();
   const overall = { count: 0, won: 0, lost: 0 };
   for (const row of raw) {
     const date = row[dimension];
-    const key = (group === "month" ? (typeof date === "string" ? date.slice(0, 7) : monthOf(date as Date | null))
+    const key = (customerField ? customerValues.get(String(date ?? "")) :
+      group === "month" ? (typeof date === "string" ? date.slice(0, 7) : monthOf(date as Date | null))
       : String(date ?? "").trim()) || "";
     const bucket = groups.get(key) ?? { count: 0, won: 0, lost: 0 };
     for (const scope of [overall, bucket]) {
@@ -119,6 +134,30 @@ async function readProjects(
       ...makeRow(names.get(key) ?? (key || "ثبت‌نشده"), row), unclassified: !key,
     })),
   };
+}
+
+async function readRequestingCustomers(
+  _metric: Metric, group: MetricGroup, period: Window, customerId: string | undefined, user: AuthUser, db: Prisma.TransactionClient,
+): Promise<Measurement> {
+  const where: Prisma.CustomerWhereInput = { id: customerId, projects: { some: {
+    ...projectVisibility(user), ...(period.from || period.to ? { creationDate: dateRange(period) } : {}),
+  } } };
+  const field = reportDimension(group).customerField;
+  const measure = (label: string, count: number): MetricRow => ({ label, value: count, sample: count });
+  if (!field) return { total: measure("کل", await db.customer.count({ where })), rows: [] };
+  // Start from Customer and use an existence condition on Project. Multiple
+  // matching projects do not add more rows for the same customer.
+  const raw = await db.customer.groupBy({ by: [field], where, _count: { _all: true } });
+  const buckets = new Map<string, number>();
+  let total = 0;
+  for (const row of raw) {
+    const value = String(row[field] ?? "").trim();
+    buckets.set(value, (buckets.get(value) ?? 0) + row._count._all);
+    total += row._count._all;
+  }
+  return { total: measure("کل", total), rows: [...buckets].map(([value, count]) => ({
+    ...measure(value || "ثبت‌نشده", count), unclassified: !value,
+  })) };
 }
 
 async function lookupNames(group: MetricGroup, groups: ReadonlyMap<string, unknown>, db: Prisma.TransactionClient) {
@@ -237,11 +276,13 @@ export async function managementMetrics(
       : "این تفکیک برای شاخص انتخاب‌شده پشتیبانی نمی‌شود." };
   }
 
-  const project = metric.startsWith("project_") || metric === "decided_win_rate";
+  const distinctCustomers = metric === "requesting_customers";
+  const project = distinctCustomers || metric.startsWith("project_") || metric === "decided_win_rate";
   if (!hasPermission(user, project ? "projects" : "proformas")) {
     return { error: "حساب شما اجازهٔ خواندن منبع این گزارش را ندارد." };
   }
-  if ((groups.includes("customer") && !hasPermission(user, "customers")) || (groups.includes("campaign") && !hasPermission(user, "adEffectiveness"))) {
+  if (((distinctCustomers || groups.some(group => group === "customer" || !!reportDimension(group).customerField)) &&
+    !hasPermission(user, "customers")) || (groups.includes("campaign") && !hasPermission(user, "adEffectiveness"))) {
     return { error: "حساب شما اجازهٔ خواندن این تفکیک گزارش را ندارد." };
   }
   if ((metric === "gross_profit" || metric === "gross_margin") && !canSeeCosts(user)) {
@@ -256,7 +297,7 @@ export async function managementMetrics(
   if (wantsComparison && groups.some(group => group !== "total")) return { error: "مقایسهٔ دوره‌ها فقط برای مقدار کل پشتیبانی می‌شود." };
   const customerId = typeof args.customerId === "string" && args.customerId ? args.customerId : undefined;
   if (customerId && !hasPermission(user, "customers")) return { error: "دسترسی به اطلاعات مشتریان برای این حساب فعال نیست." };
-  const measure = project ? readProjects : readQuotes;
+  const measure = distinctCustomers ? readRequestingCustomers : project ? readProjects : readQuotes;
   const read = async (db: Prisma.TransactionClient): Promise<MetricReport | { error: string }> => {
     const customer = customerId ? await db.customer.findUnique({
       where: { id: customerId }, select: { companyName: true, firstName: true, lastName: true },

@@ -414,7 +414,7 @@ try{
   assert.equal(addContact.status, 201, "an existing company can get a new contact");
   assert.equal(await db.customerLink.count({ where: { fromId: companyId } }), 2, "adding a contact preserves earlier links");
   const writer = await db.user.create({data:{ username:"ai-writer-"+randomUUID(), fullName:"CI fixture",passwordHash:hash,
-    permissions:JSON.stringify({assistant:true,assistantActions:true,projects:true,tasks:true}) }});
+    permissions:JSON.stringify({assistant:true,assistantActions:true,projects:true,customers:true,tasks:true}) }});
   const reportChat = (await request(writer.id,"/conversations","POST",{})).data.conversation.id;
   const reportPath = `/conversations/${reportChat}/reports`;
   assert.equal((await request(u.id,reportPath,"POST",{question:"اطلاعات"})).status,404);
@@ -612,7 +612,10 @@ try{
   assert.match(twoReports.data.reports[0].measured, /از حمل تا ترخیص/);
   assert.match(twoReports.data.reply, /پروژه.*باخته/);
   assert.deepEqual(twoReports.data.steps.map(({tool}: {tool: string}) => tool), ["process_durations", "project_loss_reasons"]);
-  const testCustomer = await db.customer.create({ data: { companyName: "مشتری تست روابط", customerType: "حقوقی" } });
+  const testCustomer = await db.customer.create({
+    data: { companyName: "مشتری تست روابط", customerType: "حقوقی", industry: "فولاد آزمون", province: "استان آزمون" },
+  });
+  await db.customer.create({ data: { companyName: "مشتری بدون درخواست", customerType: "حقوقی", industry: "صنعت بدون درخواست" } });
   const testDate = new Date(Date.UTC(2026, 10, 23));
   const projectFixture = (code: string, ownerUserId: string) => db.project.create({
     data: { code, name: `پروژه ${code}`, ownerUserId, customerId: testCustomer.id, status: "جدید", creationDate: testDate },
@@ -632,6 +635,17 @@ try{
   assert.match(contactRanking.data.reply, /روش ارتباط اصلی/);
   assert.match(contactRanking.data.reply, /تلفن آزمون با ۲/);
   assert.doesNotMatch(contactRanking.data.reply, /وب‌سایت آزمون/);
+  const requesterIndustry = await request(writer.id, reportPath, "POST", { question: "مشتریانی که درخواست دادن از چه صنایعی بودن؟" });
+  assert.equal(calls, callsBeforeDirect, "a complete requester breakdown uses the registered relationship directly");
+  assert.equal(requesterIndustry.data.steps[0].ok, true);
+  assert.deepEqual(JSON.parse(requesterIndustry.data.steps[0].arguments), {
+    metric: "requesting_customers", groupBy: "customer_industry", additionalGroups: [],
+  });
+  assert.match(requesterIndustry.data.reply, /فولاد آزمون\s*\|\s*۱\s*\|\s*۱/);
+  assert.doesNotMatch(requesterIndustry.data.reply, /صنعت بدون درخواست/);
+  const requestsByProvince = await request(writer.id, reportPath, "POST", { question: "تعداد درخواست‌ها به تفکیک استان مشتری" });
+  assert.equal(requestsByProvince.data.steps[0].ok, true);
+  assert.match(requestsByProvince.data.reply, /استان آزمون\s*\|\s*۳\s*\|\s*۳/);
   const combinedRanking = await request(writer.id, reportPath, "POST", {
     question: "در آذر پروژه‌ها را به تفکیک روش ارتباط اصلی و کانال بازاریابی بده CI-report-dimension",
   });

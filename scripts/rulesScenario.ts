@@ -24453,6 +24453,19 @@ head("Assistant management reports: exact metrics, scope, comparison, and verifi
   ok("adjacent project fields are independently recognized and a status filter is not treated as a grouping",
     projectBreakdown("پروژه‌ها به تفکیک مرحله پروژه و وضعیت پروژه")?.groups.join() === "stage,status" &&
     projectBreakdown("پروژه‌های با وضعیت باخته به تفکیک کارشناس فروش")?.groups.join() === "sales_expert");
+  const industry = projectBreakdown("مشتریانی که درخواست دادن از چه صنایعی بودن؟");
+  const province = projectBreakdown("تعداد درخواست‌های ثبت‌شده به تفکیک استان مشتری");
+  ok("requester attributes resolve on the linked customer and keep the requested counting grain",
+    industry?.groups.join() === "customer_industry" && industry.metric === "requesting_customers" && industry.simpleCount &&
+    province?.groups.join() === "customer_province" && !province.metric && province.simpleCount);
+  ok("a time-bound requester question keeps its field and grain for the planner",
+    projectBreakdown("مشتریانی که در آذر درخواست داده‌اند از چه شهری بودند؟")?.groups.join() === "customer_city" &&
+    projectBreakdown("مشتریانی که در آذر درخواست داده‌اند از چه شهری بودند؟")?.metric === "requesting_customers" &&
+    !projectBreakdown("مشتریانی که در آذر درخواست داده‌اند از چه شهری بودند؟")?.simpleCount);
+  ok("customer breakdowns require permission for the associated customer records",
+    "error" in await managementMetrics({ metric: "requesting_customers" }, { ...user, permissions: { projects: true, customers: false } }, db) &&
+    "error" in await managementMetrics({ metric: "project_registrations", groupBy: "customer_industry" },
+      { ...user, permissions: { projects: true, customers: false } }, db) && queryArgs.length === queries);
   ok("per-customer ranking is recognized as a cross-tab and never replaced by global frequency",
     projectBreakdown("پرتکرارترین روش ارتباط هر مشتری")?.crossed &&
     !projectBreakdown("پرتکرارترین روش ارتباط هر مشتری")?.simpleCount);
