@@ -928,17 +928,16 @@ export async function updateCustomer(id: string, input: Partial<CustomerInput>, 
   return readDetail(customer.id);
 }
 
-/**
- * Replaces a customer's links.
- *
- * The UI treats a link as symmetric — linking a person to a company shows on
- * both — while the table stores a directed pair. The client used to keep the two
- * sides in step by rewriting every customer's `linkedCustomerIds` array on every
- * save, which is exactly the whole-collection write this migration removes.
- *
- * Here both directions are written together, inside one transaction, so the pair
- * can never be observed half-linked. Passing an empty list clears them.
- */
+/** Adds both directions without replacing either customer's other links. */
+export async function linkCustomerPair(tx: Prisma.TransactionClient, firstId: string, secondId: string): Promise<void> {
+  if (firstId === secondId) return;
+  for (const [fromId, toId] of [[firstId, secondId], [secondId, firstId]]) {
+    const pair = { fromId, toId };
+    await tx.customerLink.upsert({ where: { fromId_toId: pair }, create: pair, update: {} });
+  }
+}
+
+/** Replaces a customer's links in both directions. An empty list clears them. */
 export async function setCustomerLinks(
   id: string,
   linkedIds: string[],

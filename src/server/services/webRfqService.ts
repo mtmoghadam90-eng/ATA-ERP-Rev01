@@ -1,17 +1,20 @@
 import { randomUUID } from "crypto";
+import type { Customer, Prisma } from "@prisma/client";
 import { getDb } from "../db";
 import { AuthUser } from "../auth";
 import { getTodayShamsi } from "../../dateUtils";
 import { afterCommit } from "../afterCommit";
-import { CustomerInput, createCustomer, normalizeMobile } from "./customerService";
+import { customerCreateData, linkCustomerPair, normalizeMobile, publishCustomerCreated } from "./customerService";
 import { ProjectInput, createProject } from "./projectService";
 import { loadSettings } from "../settings";
 import { notifyUser } from "./notificationService";
 import { nextProjectCode } from "../documentNumberSpecs";
+import { companyNameKey } from "../../utils/customerImport";
+import { normalizePersianName } from "../../utils/customerLabel";
 import {
   BASELINE_PROBE_LIMIT, DEFAULT_WEB_RFQ_SOURCE, MAX_IMPORT_ATTEMPTS,
-  WEB_RFQ_SOURCES, WebRfq, WebRfqFeed, WebRfqSourceId,
-  customerFor, duplicateFeedRefusal, feedConfigRefusal, feedFailureMessage, feedRequestUrl, webRfqSourceSpec,
+  WEB_RFQ_SOURCES, WebRfq, WebRfqCustomer, WebRfqFeed, WebRfqSourceId,
+  customersFor, duplicateFeedRefusal, feedConfigRefusal, feedFailureMessage, feedRequestUrl, webRfqSourceSpec,
   inquiryKeyFor, isBeforeLine, isWebRfqSource, parseFeed, parseFeedRow,
   projectDescriptionFor, projectItemsFor, projectNameFor, syncWindow, webEntryIn, webRfqProjectNotice,
 } from "../../utils/webRfq";
@@ -21,9 +24,8 @@ import {
  *
  * Two plugins on the public site record a «استعلام قیمت» and email it — the
  * advisor's conversation and the technical form — and an email is a copy for a
- * person to read rather than a record anybody can quote from. This turns each
- * request into the two records somebody can work from: the customer, and a
- * project carrying the specification, so the enquiry arrives on a board.
+ * person to read rather than a record anybody can quote from. Each request
+ * becomes a project carrying the specifications and linked customer records.
  *
  * **It pulls and is never pushed to.** The site is public and this server is on
  * a private LAN which must not be exposed, so an inbound webhook is unavailable
@@ -304,42 +306,77 @@ async function importingUser(ownerUserId: string): Promise<AuthUser | null> {
   };
 }
 
-/**
- * The customer this request belongs to, found or created.
- *
- * Matched on the **normalised** mobile first and the email second, which is
- * the pair `customerDuplicates` already treats as identifying. Both comparisons
- * go through the same folds the customers screen uses, or a number typed on the
- * website with a `+98` and one typed here with a leading zero would be two
- * customers for one person.
- */
-async function findOrCreateCustomer(rfq: WebRfq, user: AuthUser): Promise<string> {
-  const db = getDb();
-
-  const mobile = normalizeMobile(rfq.mobile);
-  if (mobile) {
-    const hit = await db.customer.findFirst({
-      where: { mobileNormalized: mobile }, select: { id: true },
-    });
-    if (hit) return hit.id;
+async function findWebContact(tx: Prisma.TransactionClient, input: WebRfqCustomer, companyId?: string) {
+  const mobile = normalizeMobile(input.mobile);
+  const email = input.email?.trim().toLowerCase();
+  const name = normalizePersianName(input.companyName);
+  const companyLink = companyId ? { linksFrom: { some: { toId: companyId } } } : undefined;
+  const identifiers: Prisma.CustomerWhereInput[] = [
+    ...(mobile ? [{ mobileNormalized: mobile }] : []),
+    ...(email ? [{ email }] : []),
+    ...(companyLink ? [companyLink] : []),
+  ];
+  if (!identifiers.length) return;
+  const matches = (await tx.customer.findMany({ where: { customerType: input.customerType, OR: identifiers } }))
+    .filter(person => [person.companyName, `${person.firstName ?? ""} ${person.lastName ?? ""}`]
+      .some(candidate => normalizePersianName(candidate) === name));
+  // A shared mailbox can identify several people. Prefer the submitted mobile
+  // and the person's name, then their email or an existing company contact.
+  const sameMobile = mobile ? matches.filter(person => normalizeMobile(person.mobile) === mobile) : [];
+  const sameEmail = email ? matches.filter(person => person.email?.trim().toLowerCase() === email) : [];
+  const contactCandidates = sameMobile.length ? sameMobile : sameEmail.length ? sameEmail
+    : companyId ? matches.filter(person => !person.mobile && !person.email) : [];
+  if (contactCandidates.length > 1) throw new Error(`چند مخاطب با نام «${input.companyName}» یافت شد. ابتدا مخاطب تکراری را در پروندهٔ مشتری بررسی کنید.`);
+  const existing = contactCandidates[0];
+  if (!existing) return;
+  if (mobile && existing.mobile && normalizeMobile(existing.mobile) !== mobile) {
+    throw new Error(`شمارهٔ استعلام با موبایل ثبت‌شده برای «${input.companyName}» متفاوت است. شماره را در پروندهٔ مشتری بررسی کنید.`);
   }
+  return existing;
+}
 
-  const email = rfq.email.trim().toLowerCase();
-  if (email) {
-    const hit = await db.customer.findFirst({
-      where: { email: { equals: email } }, select: { id: true },
-    });
-    if (hit) return hit.id;
+async function saveWebCustomers(rfq: WebRfq, user: AuthUser, today: string) {
+  const { company, person } = customersFor(rfq);
+  const { customerId, contactId, created } = await getDb().$transaction(async tx => {
+    const created: Customer[] = [];
+    const create = async (input: WebRfqCustomer) => {
+      const record = await tx.customer.create({ data: customerCreateData(input, user, "WEBSITE") });
+      created.push(record);
+      return record.id;
+    };
+    let companyId: string | undefined;
+    if (company) {
+      const names = await tx.customer.findMany({ where: { customerType: company.customerType }, select: { id: true, companyName: true } });
+      const key = companyNameKey(company.companyName);
+      const matches = names.filter(record => companyNameKey(record.companyName) === key);
+      if (matches.length > 1) throw new Error(`چند شرکت با نام «${company.companyName}» یافت شد. ابتدا پروندهٔ تکراری را در فهرست مشتریان بررسی کنید.`);
+      companyId = matches[0]?.id ?? await create(company);
+    }
+    let contactId: string | undefined;
+    if (person) {
+      const existing = await findWebContact(tx, person, companyId);
+      contactId = existing?.id ?? await create(person);
+      if (existing) {
+        const data = {
+          ...(!existing.mobile && person.mobile ? { mobile: person.mobile, mobileNormalized: normalizeMobile(person.mobile) } : {}),
+          ...(!existing.email && person.email ? { email: person.email } : {}),
+        };
+        if (Object.keys(data).length) await tx.customer.update({ where: { id: existing.id }, data });
+      }
+    }
+    const customerId = companyId ?? contactId;
+    if (!customerId) throw new Error("نام فرد یا شرکت در استعلام مشخص نشده است.");
+    if (companyId && contactId) await linkCustomerPair(tx, companyId, contactId);
+    return { customerId, contactId, created };
+  }, { isolationLevel: "Serializable" });
+  for (const record of created) {
+    await afterCommit("web rfq customer created", () => publishCustomerCreated(record, user, today));
   }
-
-  const created = await createCustomer(
-    customerFor(rfq) as CustomerInput, user, getTodayShamsi(), "WEBSITE",
-  );
-  return created.id;
+  return { customerId, contactId };
 }
 
 /**
- * The two «this came from the website» values, in the company's own spelling.
+ * The website's channel and the default project lead quality, from settings.
  *
  * Both are `<select>`s over an editable list, so each is written **only** when
  * that list already carries an entry meaning the website — a `<select>` whose
@@ -351,22 +388,30 @@ async function findOrCreateCustomer(rfq: WebRfq, user: AuthUser): Promise<string
  * blank answer is now the rare case (a company that deliberately removed it)
  * rather than the ordinary one.
  */
-async function webChannelValues(): Promise<{
+async function webProjectValues(): Promise<{
   marketingChannel?: string;
   communicationMethod?: string;
+  leadQuality?: string;
 }> {
   const lists = (await loadSettings())?.dropdownItems;
   const marketingChannel = webEntryIn(lists?.marketingChannels);
   const communicationMethod = webEntryIn(lists?.communicationMethods);
+  // Follow the new-project form's configured order. Store only values the
+  // select can display verbatim and the project's column can hold.
+  const leadQuality = Array.isArray(lists?.leadQualities)
+    ? lists.leadQualities.find(value => typeof value === "string" && !!value && value === value.trim() && value.length <= 100)
+    : undefined;
   return {
     ...(marketingChannel ? { marketingChannel } : {}),
     ...(communicationMethod ? { communicationMethod } : {}),
+    ...(leadQuality ? { leadQuality } : {}),
   };
 }
 
 /** Turns one request into a customer and a project. Returns the project's code. */
 async function importOne(rfq: WebRfq, user: AuthUser): Promise<{ customerId: string; projectId: string; code: string }> {
-  const customerId = await findOrCreateCustomer(rfq, user);
+  const today = getTodayShamsi();
+  const { customerId, contactId } = await saveWebCustomers(rfq, user, today);
   /*
    * One «اقلام مورد نیاز» row per item, with its own quantity. The form plugin
    * takes up to fifty in one request, and folding them into a single line would
@@ -380,6 +425,7 @@ async function importOne(rfq: WebRfq, user: AuthUser): Promise<{ customerId: str
     code,
     name: projectNameFor(rfq),
     customerId,
+    ...(contactId ? { messagingContactId: contactId } : {}),
     description: projectDescriptionFor(rfq),
     customerInquiryNumber: inquiryKeyFor(rfq),
     /*
@@ -387,13 +433,13 @@ async function importOne(rfq: WebRfq, user: AuthUser): Promise<{ customerId: str
      * column **absent**: `scalarData` writes a key that is present-but-undefined
      * as null, which is the same value but claims the question was answered.
      */
-    ...(await webChannelValues()),
-    creationDate: getTodayShamsi(),
+    ...(await webProjectValues()),
+    creationDate: today,
     ownerUserId: user.id,
     salesExpert: user.fullName,
     items,
   };
-  const project = await createProject(input, user, getTodayShamsi());
+  const project = await createProject(input, user, today);
 
   /*
    * Told to the sales expert, who is the importing account.
