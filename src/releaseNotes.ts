@@ -7,6 +7,9 @@ interface ReleaseNote {
 // Add new releases at the top with a higher ID, even for releases on the same day.
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { id: 37, date: '2026-12-27', changes: [
+    { title: 'ثبت مخاطب پروژه از استعلام سایت', description: 'در پروژه‌های تازهٔ سایت، فرد حقیقی با شماره تماس و ایمیل خودش، به‌عنوان گیرندهٔ پیام و مخاطب مرتبط شرکت ثبت می‌شود. کیفیت لید از اولین گزینهٔ تنظیمات پروژه خوانده می‌شود.' },
+  ] },
   { id: 36, date: '2026-12-20', changes: [
     { title: 'گزارش صنعت و مشخصات مشتریان درخواست‌دهنده', description: 'در دستیار بپرسید مشتریانی که درخواست ثبت کرده‌اند از چه صنایعی بوده‌اند. صنعت، استان، شهر و نوع مشتری از پروندهٔ مشتری خوانده می‌شوند و هر مشتری در گزارش درخواست‌دهندگان یک‌بار شمرده می‌شود.' },
   ] },

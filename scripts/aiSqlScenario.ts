@@ -32,6 +32,7 @@ import { accessibleUpload } from "../src/server/services/uploadAccess";
 import { listProjectDocuments } from "../src/server/services/projectDocuments";
 import { createPurchaseOrder, getPurchaseOrder, updatePurchaseOrder } from "../src/server/services/purchaseOrderService";
 import { saveUploadInfo, UPLOADS_DIR } from "../src/server/uploadsDir";
+import { saveWebRfqConfig, syncWebRfqs } from "../src/server/services/webRfqService";
 
 if (process.env.AI_SQL_CI !== "1" || !/^sqlserver:\/\/127\.0\.0\.1:1433;database=ata_erp_ai_ci;/.test(process.env.DATABASE_URL ?? "")) {
   throw new Error("This test may only run on the isolated CI database.");
@@ -39,6 +40,16 @@ if (process.env.AI_SQL_CI !== "1" || !/^sqlserver:\/\/127\.0\.0\.1:1433;database
 const db = getDb();
 const model = express();
 model.use(express.json({limit:"4mb"}));
+const webInquiries = [
+  { id: 1, company: "پالایشگاه تست سایت", full_name: "زهرا احمدی", mobile: "+989126543210", email: "contact1@example.test", lead_quality: "کیفیت خارج از تنظیمات" },
+  { id: 2, company: "پالايشگاه تست سايت", full_name: "زهرا احمدی", mobile: "09126543210", email: "contact1@example.test" },
+  { id: 3, company: "پالایشگاه تست سایت", full_name: "علی حسینی", mobile: "09126543211", email: "contact2@example.test" },
+  { id: 4, company: "", full_name: "سارا رضایی", mobile: "09126543212", email: "contact3@example.test" },
+];
+model.get("/rfq-form", (req, res) => {
+  if (req.header("X-ATA-Token") !== "ci-rfq-token") return res.sendStatus(401);
+  res.json({ max_id: webInquiries.length, items: webInquiries.filter(inquiry => inquiry.id > Number(req.query.since_id)) });
+});
 let calls = 0;
 let modelStatus = 200;
 function mockSource(input: string) {
@@ -1143,6 +1154,55 @@ try{
   modelStatus = 503;
   assert.equal((await chat(req)).ok, false);
   assert.ok((await assistantUsageSummary(v.id)).day.reservedCostRial > 0, "an ambiguous provider failure retains the reservation");
+
+  const webSettings = JSON.parse(before.data);
+  await db.appSetting.update({ where: { id: "singleton" }, data: { data: JSON.stringify({
+    ...webSettings,
+    dropdownItems: { ...webSettings.dropdownItems, leadQualities: ["نیازمند بررسی فروش", "واجد شرایط"] },
+    workflows: [{ id: "ci-web-inquiry-created", name: "CI Web inquiry", active: true, triggerType: "project_created",
+      conditions: [], actions: [{ id: "ci-web-message", type: "send_message",
+        messageConfig: { channel: "SMS", bodyTemplate: "سلام {{contactName}}" } }] }],
+  }) } });
+  invalidateSettingsCache();
+  const existingContact = await db.customer.create({ data: {
+    customerType: "حقیقی", companyName: "زهرا احمدی", firstName: "زهرا", lastName: "احمدی", email: webInquiries[0].email,
+  } });
+  assert.equal(await saveWebRfqConfig("FORM", {
+    feedUrl: `http://127.0.0.1:${addr.port}/rfq-form`, token: "ci-rfq-token", active: true, ownerUserId: u.id, startAfterId: 0,
+  }), null);
+  assert.equal(await syncWebRfqs("FORM"), 4);
+  assert.equal(await syncWebRfqs("FORM"), 0, "re-polling the same form does not duplicate projects");
+  const projectsFromSite = await db.project.findMany({
+    where: { customerInquiryNumber: { startsWith: "WEB-FORM-" } }, orderBy: { customerInquiryNumber: "asc" },
+    include: { customer: true },
+  });
+  assert.equal(projectsFromSite.length, 4);
+  assert.ok(projectsFromSite.every(project => project.leadQuality === "نیازمند بررسی فروش"));
+  const [first, repeated, coworker, individual] = projectsFromSite;
+  assert.equal(first.customer.customerType, "حقوقی");
+  assert.equal(first.customer.mobile, null);
+  assert.equal(first.customer.email, null);
+  assert.equal(first.customer.entrySource, "WEBSITE");
+  assert.equal(first.customerId, repeated.customerId);
+  assert.equal(first.customerId, coworker.customerId);
+  assert.equal(first.messagingContactId, existingContact.id);
+  assert.equal(repeated.messagingContactId, existingContact.id);
+  assert.notEqual(coworker.messagingContactId, first.messagingContactId);
+  assert.equal(individual.customer.customerType, "حقیقی");
+  assert.equal(individual.customerId, individual.messagingContactId);
+  const reusedContact = await db.customer.findUniqueOrThrow({ where: { id: existingContact.id } });
+  assert.equal(reusedContact.mobile, webInquiries[0].mobile);
+  assert.equal(reusedContact.mobileNormalized, "9126543210");
+  const links = await db.customerLink.findMany({ where: { OR: [{ fromId: first.customerId }, { toId: first.customerId }] } });
+  assert.deepEqual(new Set(links.map(link => `${link.fromId}:${link.toId}`)), new Set([
+    `${first.customerId}:${first.messagingContactId}`, `${first.messagingContactId}:${first.customerId}`,
+    `${first.customerId}:${coworker.messagingContactId}`, `${coworker.messagingContactId}:${first.customerId}`,
+  ]));
+  const automaticMessage = await db.message.findFirstOrThrow({ where: { projectId: first.id, workflowRuleId: "ci-web-inquiry-created" } });
+  assert.equal(automaticMessage.recipient, webInquiries[0].mobile);
+  assert.equal(automaticMessage.recipientName, webInquiries[0].full_name);
+  assert.equal(automaticMessage.body, "سلام زهرا احمدی");
+  console.log("Website inquiry integration: customer links, contact details, configured lead quality and the queued automated message passed.");
   console.log("AI SQL integration: migrations, private histories, temporary attachments, permissions and spending controls passed.");
 }finally{
   await Promise.all(orderUploadFixturePaths.map(filename => unlink(filename).catch(() => undefined)));

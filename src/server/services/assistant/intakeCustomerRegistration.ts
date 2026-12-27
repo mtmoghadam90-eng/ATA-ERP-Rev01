@@ -9,7 +9,7 @@ import { getDb } from "../../db";
 import type { AuthUser } from "../../auth";
 import { afterCommit } from "../../afterCommit";
 import { accessibleUpload } from "../uploadAccess";
-import { customerCreateData, getCustomer, normalizeMobile, publishCustomerCreated, visibilityClause, type CustomerInput } from "../customerService";
+import { customerCreateData, getCustomer, linkCustomerPair, normalizeMobile, publishCustomerCreated, visibilityClause, type CustomerInput } from "../customerService";
 
 class RegistrationError extends Error {
   constructor(message: string, readonly status = 400) { super(message); }
@@ -95,14 +95,7 @@ export async function registerIntakeCustomers(raw: unknown, user: AuthUser, toda
     const { savedBuyer, savedRelated } = await getDb().$transaction(async tx => {
       const savedBuyer = await resolveChoice(tx, buyer, user);
       const savedRelated = related ? await resolveChoice(tx, related, user) : undefined;
-      if (savedRelated) {
-        const first = savedBuyer.record.id;
-        const second = savedRelated.record.id;
-        for (const [fromId, toId] of [[first, second], [second, first]]) {
-          const pair = { fromId, toId };
-          await tx.customerLink.upsert({ where: { fromId_toId: pair }, create: pair, update: {} });
-        }
-      }
+      if (savedRelated) await linkCustomerPair(tx, savedBuyer.record.id, savedRelated.record.id);
       return { savedBuyer, savedRelated };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     for (const saved of [savedBuyer, savedRelated]) {

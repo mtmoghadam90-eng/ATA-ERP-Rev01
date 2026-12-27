@@ -608,57 +608,30 @@ export interface WebRfqCustomer {
   companyName: string;
   firstName?: string;
   lastName?: string;
-  keyPerson?: string;
-  mobile: string;
-  email: string;
+  mobile?: string;
+  email?: string;
   city?: string;
   notes: string;
 }
 
-/**
- * The customer a request describes.
- *
- * **A company name is what decides the type**, and nothing else can: the site
- * asks for the company in its own box and leaves it blank for somebody buying
- * as themselves. Where there is one the record is «حقوقی» and the person who
- * wrote in becomes `keyPerson` — the alternative was to throw their name away,
- * which is the one detail needed to ring back. Where there is none it is
- * «حقیقی», and `companyName` is filled with the person's own name the way the
- * customers screen already does it, so every dropdown and every printed
- * document has something to show.
- *
- * The city is written where the form asked for one and is **spread**, because
- * `scalarData` writes a key that is present-but-undefined as null, which is the
- * same value while claiming the question was answered. The **province is left
- * alone**: there is no city-to-province table here, and a guessed province is
- * one `canonicalizeProvince` would happily store and nobody could tell from an
- * answer somebody gave.
- */
-export function customerFor(rfq: WebRfq): WebRfqCustomer {
+/** The company buys, and the person who submitted the request is the contact. */
+export function customersFor(rfq: WebRfq): { company?: WebRfqCustomer; person?: WebRfqCustomer } {
   const { firstName, lastName } = splitFullName(rfq.fullName);
-  const origin = `ثبت‌شده از استعلام سایت ${inquiryKeyFor(rfq)}`;
-  const city = rfq.city.trim();
-
-  if (rfq.company) {
-    return {
-      customerType: CUSTOMER_TYPE_COMPANY,
-      companyName: rfq.company,
-      keyPerson: rfq.fullName,
-      mobile: rfq.mobile,
-      email: rfq.email,
-      ...(city ? { city } : {}),
-      notes: origin,
-    };
-  }
+  const details = {
+    ...(rfq.city.trim() ? { city: rfq.city.trim() } : {}),
+    notes: `ثبت‌شده از استعلام سایت ${inquiryKeyFor(rfq)}`,
+  };
   return {
-    customerType: CUSTOMER_TYPE_INDIVIDUAL,
-    companyName: rfq.fullName,
-    firstName,
-    lastName,
-    mobile: rfq.mobile,
-    email: rfq.email,
-    ...(city ? { city } : {}),
-    notes: origin,
+    company: rfq.company ? { ...details, customerType: CUSTOMER_TYPE_COMPANY, companyName: rfq.company } : undefined,
+    person: firstName ? {
+      ...details,
+      customerType: CUSTOMER_TYPE_INDIVIDUAL,
+      companyName: rfq.fullName,
+      firstName: firstName.slice(0, 150),
+      lastName: lastName.slice(0, 150),
+      ...(rfq.mobile ? { mobile: rfq.mobile } : {}),
+      ...(rfq.email ? { email: rfq.email } : {}),
+    } : undefined,
   };
 }
 

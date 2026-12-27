@@ -73,7 +73,7 @@ import {
   WEB_RFQ_MARKETING_CHANNEL,
   WEB_RFQ_SOURCES,
   WebRfq,
-  customerFor,
+  customersFor,
   duplicateFeedRefusal,
   feedConfigRefusal,
   feedRequestUrl,
@@ -20806,13 +20806,16 @@ head("Web RFQ: the site's price requests, as customers and projects");
   eq("a plugin's own reference is the key where there is one",
     inquiryKeyFor({ ...rfq, source: "FORM", reference: "ATA-RFQ-20260921-K7QX2M" }),
     "ATA-RFQ-20260921-K7QX2M");
-  eq("a company makes the record «حقوقی»", customerFor(rfq).customerType, "حقوقی");
-  eq("...and the person who wrote in is kept as the key person",
-    customerFor(rfq).keyPerson, "سید محمد حسین رضایی");
+  const { company, person } = customersFor(rfq);
+  eq("a company is a separate «حقوقی» record", company?.customerType, "حقوقی");
+  eq("the person who wrote in is a «حقیقی» record", person?.customerType, "حقیقی");
+  ok("the contact's phone and email belong to the person", person?.mobile === rfq.mobile && person.email === rfq.email &&
+    company?.mobile === undefined && company?.email === undefined);
   eq("no company makes it «حقیقی»",
-    customerFor({ ...rfq, company: "" }).customerType, "حقیقی");
+    customersFor({ ...rfq, company: "" }).person?.customerType, "حقیقی");
   eq("...with the person's own name where a dropdown can find it",
-    customerFor({ ...rfq, company: "" }).companyName, "سید محمد حسین رضایی");
+    customersFor({ ...rfq, company: "" }).person?.companyName, "سید محمد حسین رضایی");
+  eq("a company-only request has no invented contact", customersFor({ ...rfq, fullName: "" }).person, undefined);
   /*
    * The site asks for one name box, so the split is a guess — made in the
    * direction that keeps every word: the last is the family name and the rest
@@ -20895,11 +20898,11 @@ head("Web RFQ: the site's price requests, as customers and projects");
    * answer somebody gave.
    */
   eq("the city the form asked for reaches the customer",
-    customerFor({ ...rfq, city: "اصفهان" }).city, "اصفهان");
+    customersFor({ ...rfq, city: "اصفهان" }).person?.city, "اصفهان");
   ok("...and a blank one leaves the key absent rather than null",
-    !("city" in customerFor(rfq)));
+    !("city" in customersFor(rfq).person!));
   ok("the province is never guessed from it",
-    !("province" in customerFor({ ...rfq, city: "اصفهان" })));
+    !("province" in customersFor({ ...rfq, city: "اصفهان" }).person!));
 
   /*
    * The line names the equipment and carries **no** productId: that column is
@@ -21045,7 +21048,7 @@ head("Web RFQ: the service and the site's endpoint");
     svc.includes("webEntryIn(lists?.marketingChannels)")
     && svc.includes("webEntryIn(lists?.communicationMethods)"));
   ok("...and are spread, so an unanswerable one stays absent rather than null",
-    svc.includes("...(await webChannelValues())")
+    svc.includes("...(await webProjectValues())")
     && /\.\.\.\(marketingChannel \? \{ marketingChannel \} : \{\}\)/.test(svc));
   ok("the numbering rule is not copied back into the service",
     svc.includes("nextProjectCode") && !svc.includes("projectFormat"));
@@ -25132,7 +25135,7 @@ head("Customers: filtered by when and how they were put on the system");
     && !/"entrySource"/.test(readFileSync("src/server/routes/customers.ts", "utf8")));
   ok("the Excel import stamps EXCEL and the website import WEBSITE",
     /createCustomer\([^)]*"EXCEL"\)/.test(readFileSync("src/server/services/customerImportService.ts", "utf8"))
-    && /getTodayShamsi\(\), "WEBSITE"/.test(readFileSync("src/server/services/webRfqService.ts", "utf8")));
+    && /customerCreateData\(input, user, "WEBSITE"\)/.test(readFileSync("src/server/services/webRfqService.ts", "utf8")));
   ok("the filters are query keys a saved segment can store, read into the where",
     /const ENTRY_QUERY_KEYS = \["createdFrom", "createdTo", "entrySource"\] as const;/.test(svc)
     && /\.\.\.ENTRY_QUERY_KEYS,/.test(svc) && /\.\.\.entryClause\(extra\.entry\),/.test(svc));
