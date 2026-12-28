@@ -39,6 +39,7 @@
 
 import { type Channel, looksLikeMobile } from "./messaging";
 import { FOLLOW_UP_KIND } from "./salesFollowUp";
+import { toAsciiDigits } from "../server/dates";
 
 /**
  * The events worth interrupting somebody's afternoon for.
@@ -199,6 +200,10 @@ export interface StaffNotifySettings {
 export const STAFF_CHANNELS = ["SMS", "WHATSAPP", "TELEGRAM"] as const;
 export type StaffChannel = (typeof STAFF_CHANNELS)[number];
 
+export function isStaffChannel(value: unknown): value is StaffChannel {
+  return typeof value === "string" && (STAFF_CHANNELS as readonly string[]).includes(value);
+}
+
 export const STAFF_CHANNEL_LABELS: Record<StaffChannel, string> = {
   SMS: "پیامک",
   WHATSAPP: "واتس‌اپ",
@@ -247,9 +252,7 @@ export function staffChannelChoice(
   settings: StaffNotifySettings | null | undefined,
 ): StaffChannel {
   const stored = settings?.channel;
-  return (STAFF_CHANNELS as readonly string[]).includes(String(stored ?? ""))
-    ? (stored as StaffChannel)
-    : "SMS";
+  return isStaffChannel(stored) ? stored : "SMS";
 }
 
 export function staffFallsBackToSms(
@@ -458,7 +461,7 @@ export function staffRecipientRefusal(
 
   const mobile = String(account.mobile ?? "").trim();
   if (!mobile) return "NO_MOBILE";
-  if (!looksLikeMobile(mobile)) return "BAD_MOBILE";
+  if (!looksLikeMobile(toAsciiDigits(mobile))) return "BAD_MOBILE";
 
   return null;
 }
@@ -480,7 +483,7 @@ export function staffNotifySkipReason(
  * is stored, so what somebody typed is still what the users screen shows them.
  */
 export function normalizeMobile(value: string | null | undefined): string | null {
-  const digits = String(value ?? "").replace(/[\s()-]/g, "");
+  const digits = toAsciiDigits(String(value ?? "")).replace(/[\s()-]/g, "");
   const match = /^(?:\+?98|0)?(9\d{9})$/.exec(digits);
   return match ? `0${match[1]}` : null;
 }

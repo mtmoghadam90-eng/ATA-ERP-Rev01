@@ -54,7 +54,11 @@ import { useEntitySearch } from '../api/useEntitySearch';
 import type { ProjectRow } from '../api/projects';
 import RatesView from './RatesView';
 import { decompressLZW } from '../utils/compress';
-import { SCHEDULE_SUBJECTS, describeSchedule, scheduleRepeats } from '../utils/workflowSchedule';
+import {
+  DEADLINE_DELIVERY_LABELS, SCHEDULE_SUBJECTS, deadlineDelivery, describeSchedule,
+  scheduleRepeats, supportsDeadlineMessenger, type DeadlineDelivery,
+} from '../utils/workflowSchedule';
+import { STAFF_CHANNELS, STAFF_CHANNEL_LABELS, isStaffChannel, staffChannelChoice } from '../utils/staffNotifications';
 import StuckThresholdsPanel from './StuckThresholdsPanel';
 import { escalationIsConfigured } from '../utils/workflowEscalation';
 import { cloneWorkflowRule } from '../utils/workflowRules';
@@ -851,17 +855,25 @@ export default function SettingsView({
       return;
     }
     
+    const ruleToSave = {
+      ...editingRule,
+      actions: editingRule.actions.map((action) => {
+        const config = action.notificationConfig;
+        if (!config?.delivery || supportsDeadlineMessenger(editingRule, config.recipient)) return action;
+        return { ...action, notificationConfig: { ...config, delivery: undefined, staffChannel: undefined } };
+      }),
+    };
     const rules = settings.workflows || [];
     let updatedRules: WorkflowRule[];
     
     if (editingRule.id.startsWith('new-')) {
       const newRule: WorkflowRule = {
-        ...editingRule,
+        ...ruleToSave,
         id: `wf-${Date.now()}`
       };
       updatedRules = [...rules, newRule];
     } else {
-      updatedRules = rules.map(r => r.id === editingRule.id ? editingRule : r);
+      updatedRules = rules.map(r => r.id === editingRule.id ? ruleToSave : r);
     }
     
     updateSettings({
@@ -4779,12 +4791,13 @@ export default function SettingsView({
                                   {(act.notificationConfig.recipient === 'RECORD_ASSIGNEE'
                                     || act.notificationConfig.recipient === 'RECORD_REQUESTER') && (
                                     <p className="text-[10px] text-slate-500 mt-1">
-                                      برای قانون‌هایی است که روی وظیفه یا ارجاع اجرا می‌شوند (مثلاً «سررسید وظیفه»). اگر رکورد کسی را نام نبرد، اعلان به مدیران سیستم می‌رود.
+                                      گیرنده از همین وظیفه یا ارجاع انتخاب می‌شود. اگر کاربری مشخص نباشد، اعلان داخل ERP به مدیران سیستم می‌رود.
                                     </p>
                                   )}
                                   {act.notificationConfig.recipient === 'USER' && (
                                     <select
                                       value={act.notificationConfig.userId ?? ''}
+                                      required={deadlineDelivery(editingRule, act.notificationConfig) !== 'ERP'}
                                       onChange={(e) => {
                                         const updatedActs = [...editingRule.actions];
                                         updatedActs[actIdx] = {
@@ -4803,6 +4816,56 @@ export default function SettingsView({
                                     </select>
                                   )}
                                 </div>
+
+                                {supportsDeadlineMessenger(editingRule, act.notificationConfig.recipient) && (
+                                  <>
+                                    <label className="block text-slate-600 text-[11px] font-bold">
+                                      روش دریافت یادآوری
+                                      <select
+                                        value={deadlineDelivery(editingRule, act.notificationConfig)}
+                                        onChange={(e) => {
+                                          const delivery = e.target.value as DeadlineDelivery;
+                                          const config = act.notificationConfig!;
+                                          const staffChannel = delivery === 'ERP' ? undefined
+                                            : config.staffChannel ?? staffChannelChoice(settings.messaging?.staffSms);
+                                          const actions = editingRule.actions.map((action, index) => index === actIdx
+                                            ? { ...action, notificationConfig: { ...config, delivery, staffChannel } }
+                                            : action);
+                                          setEditingRule({ ...editingRule, actions });
+                                        }}
+                                        className="mt-1 w-full border border-slate-200 rounded-lg p-2.5 bg-white"
+                                      >
+                                        {Object.entries(DEADLINE_DELIVERY_LABELS).map(([value, label]) => (
+                                          <option key={value} value={value}>{label}</option>
+                                        ))}
+                                      </select>
+                                    </label>
+                                    {deadlineDelivery(editingRule, act.notificationConfig) !== 'ERP' && (
+                                      <label className="block text-slate-600 text-[11px] font-bold">
+                                        کانال یادآوری
+                                        <select
+                                          value={act.notificationConfig.staffChannel}
+                                          onChange={(e) => {
+                                            const staffChannel = e.target.value;
+                                            if (!isStaffChannel(staffChannel)) return;
+                                            const actions = editingRule.actions.map((action, index) => index === actIdx
+                                              ? { ...action, notificationConfig: { ...act.notificationConfig!, staffChannel } }
+                                              : action);
+                                            setEditingRule({ ...editingRule, actions });
+                                          }}
+                                          className="mt-1 w-full border border-slate-200 rounded-lg p-2.5 bg-white"
+                                        >
+                                          {STAFF_CHANNELS.map((channel) => (
+                                            <option key={channel} value={channel}>{STAFF_CHANNEL_LABELS[channel]}</option>
+                                          ))}
+                                        </select>
+                                        <span className="mt-1 block font-normal text-slate-500">
+                                          عنوان و متن یادآوری به موبایل ثبت‌شدهٔ کاربر ارسال می‌شوند.
+                                        </span>
+                                      </label>
+                                    )}
+                                  </>
+                                )}
 
                                 <div>
                                   <label className="block text-slate-600 text-[11px] font-bold mb-1">
@@ -4997,6 +5060,9 @@ export default function SettingsView({
                                   */}
                                   {act.type === 'create_task'
                                     ? `ایجاد تسک «${act.taskConfig?.titleTemplate ?? ''}»`
+                                    : act.type === 'send_notification' && act.notificationConfig
+                                      && deadlineDelivery(rule, act.notificationConfig) !== 'ERP'
+                                    ? `${DEADLINE_DELIVERY_LABELS[deadlineDelivery(rule, act.notificationConfig)]} · ${STAFF_CHANNEL_LABELS[act.notificationConfig.staffChannel!]}`
                                     : actionLabel(act.type)}
                                 </span>
                               ))}

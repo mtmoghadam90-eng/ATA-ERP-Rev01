@@ -15646,7 +15646,7 @@ head("Staff SMS: only the work a person hands to another person");
    * People type all three of these and they are the same phone. Folded where
    * the message is **sent**, so the users screen still shows what was entered.
    */
-  for (const typed of ["09121234567", "9121234567", "+989121234567", "0912 123 4567", "0912-123-4567"]) {
+  for (const typed of ["09121234567", "9121234567", "+989121234567", "0912 123 4567", "0912-123-4567", "۰۹۱۲۱۲۳۴۵۶۷"]) {
     eq(`«${typed}» is one number`, normalizeMobile(typed), "09121234567");
   }
   eq("a landline is not a mobile", normalizeMobile("02188776655"), null);
@@ -15662,7 +15662,7 @@ head("Staff SMS: only the work a person hands to another person");
   const sender = readFileSync("src/server/services/staffNotifications.ts", "utf8");
   // The object handed to `renderTemplate`, and nothing else in the file — the
   // Prisma selects and the queue call are full of keys that are not variables.
-  const rendered = /renderTemplate\(staffTemplateFor\([\s\S]*?\n  \}\);/.exec(sender)?.[0] ?? "";
+  const rendered = /renderTemplate\(staffTemplateFor\([\s\S]*?\n\s+\}\),/.exec(sender)?.[0] ?? "";
   ok("the sender's variable block was found", rendered.length > 100, rendered.length);
   const supplied = new Set([...rendered.matchAll(/^\s+([a-zA-Z]+):/gm)].map((m) => m[1]));
   const offered = STAFF_VARIABLES.map((v) => v.key);
@@ -21263,10 +21263,10 @@ head("Workflow notices name the record, not only the rule");
    * written back at either is this fault returning.
    */
   const wf = readFileSync("src/server/services/workflowService.ts", "utf-8");
-  eq("both failed-message notices name the record",
-    (wf.match(/failedMessageTitle\(rule\.name, enrichedPayload\)/g) ?? []).length, 2);
+  eq("customer and staff failed-message notices name the record",
+    (wf.match(/failedMessageTitle\(rule\.name, enrichedPayload\)/g) ?? []).length, 3);
   eq("...and carry the reason through the same rule",
-    (wf.match(/failedMessageBody\([^)]*, enrichedPayload\)/g) ?? []).length, 2);
+    (wf.match(/failedMessageBody\([^)]*, enrichedPayload\)/g) ?? []).length, 3);
   ok("no bare rule name is written as a notice title again",
     !/`پیام خودکار ارسال نشد: \$\{rule\.name\}`/.test(wf));
 }
@@ -25459,6 +25459,15 @@ head("Deadline reminders are workflow rules, not code");
   ok("so is a referral's", ws.SCHEDULE_SUBJECTS.referral_due?.model === "projectReferral");
 
   eq("four default rules", sp.DUE_REMINDER_RULES.length, 4);
+  const reminder = sp.DUE_REMINDER_RULES[0];
+  const existingConfig = reminder.actions[0].notificationConfig!;
+  eq("the saved ERP reminder keeps its default delivery", ws.deadlineDelivery(reminder, existingConfig), "ERP");
+  eq("a valid staff channel can deliver the reminder on its own",
+    ws.deadlineDelivery(reminder, { ...existingConfig, delivery: "MESSENGER", staffChannel: "TELEGRAM" }), "MESSENGER");
+  eq("ERP and the messenger can both be selected",
+    ws.deadlineDelivery(reminder, { ...existingConfig, delivery: "BOTH", staffChannel: "WHATSAPP" }), "BOTH");
+  eq("a staff reminder does not target an administrator group",
+    ws.deadlineDelivery(reminder, { ...existingConfig, recipient: "SYSTEM_ADMINS", delivery: "BOTH", staffChannel: "SMS" }), "ERP");
   for (const rule of sp.DUE_REMINDER_RULES) {
     const subject = ws.SCHEDULE_SUBJECTS[rule.schedule!.subject];
     const fields = (wt.SCHEDULE_MODEL_FIELDS[subject.model] ?? []).map((f) => f.value);
