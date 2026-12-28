@@ -15646,7 +15646,7 @@ head("Staff SMS: only the work a person hands to another person");
    * People type all three of these and they are the same phone. Folded where
    * the message is **sent**, so the users screen still shows what was entered.
    */
-  for (const typed of ["09121234567", "9121234567", "+989121234567", "0912 123 4567", "0912-123-4567"]) {
+  for (const typed of ["09121234567", "9121234567", "+989121234567", "0912 123 4567", "0912-123-4567", "۰۹۱۲۱۲۳۴۵۶۷"]) {
     eq(`«${typed}» is one number`, normalizeMobile(typed), "09121234567");
   }
   eq("a landline is not a mobile", normalizeMobile("02188776655"), null);
