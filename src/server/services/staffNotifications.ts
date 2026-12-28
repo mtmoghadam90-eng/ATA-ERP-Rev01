@@ -3,11 +3,11 @@ import { loadSettings } from "../settings";
 import { renderTemplate } from "../../utils/messaging";
 import { staffAddresseeOf, staffPrefixFor } from "../../utils/honorific";
 import {
-  StaffChannel, StaffNotificationKind, StaffSkipReason, StaffNotifySettings,
+  StaffAddressee, StaffChannel, StaffNotificationKind, StaffSkipReason, StaffNotifySettings,
   normalizeMobile, planStaffChannel, staffChannelChoice, staffRecipientRefusal,
   staffNotifyRefusal, staffTemplateFor,
 } from "../../utils/staffNotifications";
-import { channelIsActive, queueMessage } from "./messaging/messageService";
+import { channelIsActive, queueMessage, type QueueMessageInput } from "./messaging/messageService";
 
 /**
  * Texting a colleague the work that has just been handed to them.
@@ -67,7 +67,6 @@ export interface StaffNotificationOutcome {
 export async function notifyStaff(
   input: StaffNotificationInput,
 ): Promise<StaffNotificationOutcome> {
-  const db = getDb();
   const settings = await loadSettings() as {
     messaging?: { staffSms?: StaffNotifySettings };
     companyInfo?: { name?: string };
@@ -92,8 +91,43 @@ export async function notifyStaff(
   );
   if (refusal) return { queued: false, skipped: refusal };
 
-  const assignee = await db.user.findUnique({
-    where: { id: String(input.assigneeUserId) },
+  return queueStaffMessage({
+    userId: input.assigneeUserId,
+    body: (assignee) => renderTemplate(staffTemplateFor(input.kind, staff), {
+      assigneeName: assignee.fullName ?? "",
+      assigneePrefix: staffPrefixFor(assignee.gender),
+      assigneeAddressee: staffAddresseeOf(assignee.gender, assignee.fullName),
+      actorName: input.actorName ?? "یک همکار",
+      title: input.title ?? "",
+      dueDate: input.dueDate ?? "—",
+      priority: input.priority ?? "",
+      projectCode: input.projectCode ?? "",
+      projectName: input.projectName ?? "",
+      companyName: settings?.companyInfo?.name ?? "",
+    }),
+    projectId: input.projectId ?? null,
+    entityType: input.entityType,
+    entityId: input.entityId,
+    createdByUserId: input.actorUserId ?? null,
+    createdByName: input.actorName ?? null,
+  }, staff);
+}
+
+type StaffQueueInput = Pick<QueueMessageInput,
+  "projectId" | "entityType" | "entityId" | "workflowRuleId" | "workflowRuleName" | "createdByUserId" | "createdByName"
+> & {
+  userId: string | null | undefined;
+  body: string | ((recipient: StaffAddressee) => string);
+};
+
+/** Queue a staff message using the active user's saved mobile and staff quiet hours. */
+export async function queueStaffMessage(
+  { userId, body, ...metadata }: StaffQueueInput,
+  settings?: StaffNotifySettings,
+): Promise<StaffNotificationOutcome> {
+  if (!userId) return { queued: false, skipped: "NO_RECIPIENT" };
+  const assignee = await getDb().user.findUnique({
+    where: { id: userId },
     /*
      * `gender` is here for the honorific and nowhere else. It is deliberately
      * out of `DIRECTORY_SELECT` — a colleague's gender is not something every
@@ -129,38 +163,12 @@ export async function notifyStaff(
    * happened to be switched on — silently, and in the direction that sends
    * nothing.
    */
-  const choice = staffChannelChoice(staff);
+  const choice = staffChannelChoice(settings);
   const plan = planStaffChannel(
-    staff,
+    settings,
     choice === "SMS" ? false : await channelIsActive(choice),
   );
   if (!plan.channel) return { queued: false, skipped: plan.skipped ?? "DISABLED" };
-
-  /*
-   * Presence, not truthiness — `renderTemplate` leaves a placeholder it has no
-   * key for exactly as written, so a typo in an edited template is obvious,
-   * while a key that is there and empty is substituted. Every variable the
-   * palette offers is supplied, empty or not, so a text can never reach a
-   * colleague with «{dueDate}» printed in it.
-   */
-  const body = renderTemplate(staffTemplateFor(input.kind, staff), {
-    assigneeName: assignee?.fullName ?? "",
-    /*
-     * The staff register, never the customer one: «آقای رضایی» and not «جناب
-     * آقای مهندس رضایی», which is what a proforma says and is absurd in a text
-     * about a task. An account whose gender nobody filled in resolves to the
-     * bare name, so the message reads exactly as it did before this existed.
-     */
-    assigneePrefix: staffPrefixFor(assignee?.gender),
-    assigneeAddressee: staffAddresseeOf(assignee?.gender, assignee?.fullName),
-    actorName: input.actorName ?? "یک همکار",
-    title: input.title ?? "",
-    dueDate: input.dueDate ?? "—",
-    priority: input.priority ?? "",
-    projectCode: input.projectCode ?? "",
-    projectName: input.projectName ?? "",
-    companyName: settings?.companyInfo?.name ?? "",
-  });
 
   /*
    * One address for both. `whatsappJid` folds «09121234567» exactly as the SMS
@@ -168,10 +176,11 @@ export async function notifyStaff(
    * there is no second address book and nothing per-channel to keep in step.
    */
   await queueMessage({
+    ...metadata,
     channel: plan.channel,
     recipient,
     recipientName: assignee?.fullName ?? null,
-    body,
+    body: typeof body === "string" ? body : body(assignee),
     /*
      * Exempt from the two company-wide holds — `isCustomerFacing` is the rule
      * and says why. A **quiet day** («جمعه و تعطیل رسمی نباید به مشتری پیام
@@ -185,11 +194,6 @@ export async function notifyStaff(
      * assigned at 03:00 waits until the window opens.
      */
     audience: "STAFF",
-    projectId: input.projectId ?? null,
-    entityType: input.entityType,
-    entityId: input.entityId,
-    createdByUserId: input.actorUserId ?? null,
-    createdByName: input.actorName ?? null,
   });
 
   return { queued: true, channel: plan.channel, fellBack: plan.fellBack };

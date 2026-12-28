@@ -1,6 +1,28 @@
 import { addDaysToShamsi, getShamsiDaysDifference, getTodayShamsi } from "../dateUtils";
 import { toPersianDigits } from "../numUtils";
 import { normalizeJalali } from "../server/dates";
+import { isStaffChannel } from "./staffNotifications";
+import type { WorkflowRule } from "../types";
+
+export const DEADLINE_DELIVERY_LABELS = {
+  ERP: "فقط اعلان داخل ERP",
+  MESSENGER: "فقط پیام‌رسان",
+  BOTH: "اعلان داخل ERP و پیام‌رسان",
+} as const;
+
+export type DeadlineDelivery = keyof typeof DEADLINE_DELIVERY_LABELS;
+type DeadlineNotification = NonNullable<WorkflowRule["actions"][number]["notificationConfig"]>;
+
+export function supportsDeadlineMessenger(rule: { triggerType: string; schedule?: WorkflowSchedule }, recipient: unknown): boolean {
+  return rule.triggerType === "time_elapsed" &&
+    (rule.schedule?.subject === "task_due" || rule.schedule?.subject === "referral_due") &&
+    (recipient === "RECORD_ASSIGNEE" || recipient === "RECORD_REQUESTER" || recipient === "USER");
+}
+
+export function deadlineDelivery(rule: Pick<WorkflowRule, "triggerType" | "schedule">, config: DeadlineNotification): DeadlineDelivery {
+  return supportsDeadlineMessenger(rule, config.recipient) && isStaffChannel(config.staffChannel) &&
+    (config.delivery === "BOTH" || config.delivery === "MESSENGER") ? config.delivery : "ERP";
+}
 
 /**
  * Time-based workflow triggers: "N days after X, do Y".

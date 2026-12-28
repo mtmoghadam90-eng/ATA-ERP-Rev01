@@ -11,6 +11,7 @@ import type { CustomerValueSettings } from './utils/customerValue';
 // Likewise the staff-notification channel: the settings document stores it, and
 // the rule that reads it is the one place its list may be written.
 import type { StaffChannel } from './utils/staffNotifications';
+import type { DeadlineDelivery } from './utils/workflowSchedule';
 import type { CustomerValueMetricsRow } from './api/customers';
 // Where a line's cost came from — the rules live with the arithmetic that reads
 // them, so a source cannot be spelled one way here and another there.
@@ -1733,6 +1734,9 @@ export interface WorkflowRule {
       recipient?: 'MODULE_RESPONSIBLE' | 'RECORD_ASSIGNEE' | 'RECORD_REQUESTER' | 'SYSTEM_ADMINS' | 'USER';
       /** The account, when `recipient` is `USER`. */
       userId?: string;
+      /** Optional delivery for a task or referral deadline notice. Absent uses the ERP inbox. */
+      delivery?: DeadlineDelivery;
+      staffChannel?: StaffChannel;
     };
     /**
      * Writes a message to the customer into the outbox.

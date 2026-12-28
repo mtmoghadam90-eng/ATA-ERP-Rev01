@@ -33,6 +33,9 @@ import { listProjectDocuments } from "../src/server/services/projectDocuments";
 import { createPurchaseOrder, getPurchaseOrder, updatePurchaseOrder } from "../src/server/services/purchaseOrderService";
 import { saveUploadInfo, UPLOADS_DIR } from "../src/server/uploadsDir";
 import { saveWebRfqConfig, syncWebRfqs } from "../src/server/services/webRfqService";
+import { runDueWorkflows } from "../src/server/services/workflowSweep";
+import { DUE_REMINDER_RULES } from "../src/utils/settingsPatches";
+import type { WorkflowRule } from "../src/types";
 
 if (process.env.AI_SQL_CI !== "1" || !/^sqlserver:\/\/127\.0\.0\.1:1433;database=ata_erp_ai_ci;/.test(process.env.DATABASE_URL ?? "")) {
   throw new Error("This test may only run on the isolated CI database.");
@@ -1203,6 +1206,67 @@ try{
   assert.equal(automaticMessage.recipientName, webInquiries[0].full_name);
   assert.equal(automaticMessage.body, "سلام زهرا احمدی");
   console.log("Website inquiry integration: customer links, contact details, configured lead quality and the queued automated message passed.");
+
+  const taskReminder = DUE_REMINDER_RULES[0];
+  const referralReminder = DUE_REMINDER_RULES[2];
+  const bothTaskTitle = "CI deadline with both deliveries";
+  const internalTaskTitle = "CI deadline with ERP delivery";
+  const configureTaskReminder = (name: string, delivery?: "BOTH"): WorkflowRule => ({
+    ...taskReminder, id: name, name, schedule: { ...taskReminder.schedule!, days: 2 },
+    conditions: [...taskReminder.conditions, { field: "title", operator: "equals", value: name }],
+    actions: [{
+      ...taskReminder.actions[0],
+      notificationConfig: { ...taskReminder.actions[0].notificationConfig!, ...(delivery && { delivery, staffChannel: "WHATSAPP" }) },
+    }],
+  });
+  const messengerOnly: WorkflowRule = {
+    ...referralReminder, id: "ci-referral-telegram", schedule: { ...referralReminder.schedule!, days: 2 },
+    actions: [{
+      ...referralReminder.actions[0],
+      notificationConfig: { ...referralReminder.actions[0].notificationConfig!, delivery: "MESSENGER", staffChannel: "TELEGRAM" },
+    }],
+  };
+  await db.appSetting.update({ where: { id: "singleton" }, data: { data: JSON.stringify({
+    ...webSettings, messaging: { staffSms: { enabled: false, channel: "SMS" } },
+    workflows: [configureTaskReminder(bothTaskTitle, "BOTH"), configureTaskReminder(internalTaskTitle), messengerOnly],
+  }) } });
+  invalidateSettingsCache();
+  for (const channel of ["WHATSAPP", "TELEGRAM"]) {
+    await db.messageProvider.upsert({ where: { channel }, create: { channel, active: true }, update: { active: true } });
+  }
+  await db.user.update({ where: { id: u.id }, data: { mobile: "۰۹۱۲۶۵۴۳۲۱۳" } });
+  await db.user.update({ where: { id: v.id }, data: { mobile: "+989126543214" } });
+  const deadline = "1405/10/15";
+  const taskData = { assignedToUserId: u.id, dueDateJalali: deadline, status: "برای انجام" };
+  const bothTask = await db.task.create({ data: { ...taskData, title: bothTaskTitle } });
+  await db.task.create({ data: { ...taskData, title: internalTaskTitle } });
+  const finishedTask = await db.task.create({ data: { ...taskData, title: bothTaskTitle, status: "انجام شده" } });
+  const activity = await db.projectActivity.create({ data: { groupId: group.id, text: "CI deadline referral" } });
+  const referral = await db.projectReferral.create({ data: {
+    activityId: activity.id, actionRequired: "تکمیل مدارک آزمون", assignedToUserId: v.id,
+    assignedByUserId: u.id, dueDateJalali: deadline,
+  } });
+  assert.equal(await runDueWorkflows("1405/10/12"), 0, "three days before the deadline is too early");
+  assert.equal(await runDueWorkflows("1405/10/13"), 3);
+  assert.equal(await runDueWorkflows("1405/10/13"), 0, "re-running the sweep does not repeat the reminders");
+  const reminderMessages = await db.message.findMany({ where: { workflowRuleId: { in: [bothTaskTitle, internalTaskTitle, messengerOnly.id] } } });
+  assert.equal(reminderMessages.length, 2);
+  const taskMessage = reminderMessages.find(message => message.entityId === bothTask.id);
+  assert.equal(taskMessage?.channel, "WHATSAPP");
+  assert.equal(taskMessage?.recipient, "09126543213");
+  assert.equal(taskMessage?.audience, "STAFF");
+  assert.match(taskMessage?.body ?? "", /1405\/10\/15/);
+  assert.ok(!reminderMessages.some(message => message.entityId === finishedTask.id));
+  const referralMessage = reminderMessages.find(message => message.entityId === referral.id);
+  assert.equal(referralMessage?.channel, "TELEGRAM");
+  assert.equal(referralMessage?.recipient, "09126543214");
+  assert.equal(referralMessage?.projectId, advisorProject.id);
+  assert.match(referralMessage?.body ?? "", /تکمیل مدارک آزمون/);
+  const reminderNotices = await db.moduleNotification.findMany({ where: { title: { startsWith: "سررسید وظیفه نزدیک است: CI deadline" } } });
+  assert.equal(reminderNotices.length, 2);
+  assert.ok(reminderNotices.every(notice => notice.userId === u.id));
+  assert.equal(await db.moduleNotification.count({ where: { userId: v.id, title: "مهلت ارجاع نزدیک است" } }), 0);
+  console.log("Workflow deadline integration: ERP, messenger-only and combined delivery passed.");
   console.log("AI SQL integration: migrations, private histories, temporary attachments, permissions and spending controls passed.");
 }finally{
   await Promise.all(orderUploadFixturePaths.map(filename => unlink(filename).catch(() => undefined)));

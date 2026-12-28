@@ -9,7 +9,8 @@ import {
   templateVariablesFor, triggerFields,
 } from "./workflowTriggers";
 import { ALL_CHANNELS, ALL_MESSAGE_VARIABLES, isChannel } from "./messaging";
-import { SCHEDULE_SUBJECTS } from "./workflowSchedule";
+import { SCHEDULE_SUBJECTS, supportsDeadlineMessenger } from "./workflowSchedule";
+import { STAFF_CHANNELS, isStaffChannel } from "./staffNotifications";
 import { conditionValueList } from "./workflowConditions";
 
 /**
@@ -172,6 +173,9 @@ export function workflowCatalogue(templates: readonly { id: string; name: string
     "      (نیامده = MODULE_RESPONSIBLE). RECORD_ASSIGNEE یعنی مسئول/ارجاع‌شوندهٔ همان وظیفه یا ارجاع،",
     "      RECORD_REQUESTER ایجادکننده/ارجاع‌دهنده — برای سررسید وظیفه (task_due) و مهلت ارجاع (referral_due).",
     "      «۱ روز قبل از سررسید به خودش خبر بده» = task_due + before + 1 + taskOpen = true + RECORD_ASSIGNEE.",
+    "      برای یادآوری سررسید به پرسنل، با RECORD_ASSIGNEE یا RECORD_REQUESTER از delivery استفاده کن.",
+    "      delivery: ERP (پیش‌فرض)، MESSENGER (فقط پیام‌رسان) یا BOTH (هر دو).",
+    `      برای MESSENGER یا BOTH، staffChannel یکی از ${STAFF_CHANNELS.join(" | ")} باشد.`,
     "",
     "## مقادیر مجاز notificationConfig.module (شناسه ماژول، نه نام فارسی)",
     modules,
@@ -767,12 +771,19 @@ export function sanitizeDraftedRule(raw: unknown, ctx: DraftContext): DraftResul
     // A specific account cannot be named by a model, so USER is not accepted.
     const recipient = isNotificationRecipient(config.recipient) && config.recipient !== "USER"
       ? config.recipient : undefined;
+    const delivery = config.delivery === "MESSENGER" || config.delivery === "BOTH" ? config.delivery : undefined;
+    const staffChannel = isStaffChannel(config.staffChannel) ? config.staffChannel : undefined;
+    const useMessenger = delivery && staffChannel && supportsDeadlineMessenger({ triggerType, schedule }, recipient);
+    if (delivery && !useMessenger) {
+      warnings.push("ارسال یادآوری از طریق پیام‌رسان به سررسید وظیفه یا ارجاع، گیرندهٔ مشخص و کانال معتبر نیاز دارد. روش دریافت یادآوری را در فرم بررسی کنید.");
+    }
     actions.push({
       id,
       type: "send_notification",
       notificationConfig: {
         titleTemplate, descTemplate, module: keptModule,
         ...(recipient ? { recipient } : {}),
+        ...(useMessenger ? { delivery, staffChannel } : {}),
       },
     });
   }

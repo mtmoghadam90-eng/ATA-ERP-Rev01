@@ -35,7 +35,10 @@ export type { WorkflowRule } from "../../types";
 import type { WorkflowRule } from "../../types";
 import { TASK_TODO } from "../../utils/workBoard";
 import { resolveAssignee as sharedResolveAssignee } from "./assigneeLookup";
-import { notifyStaff } from "./staffNotifications";
+import { notifyStaff, queueStaffMessage } from "./staffNotifications";
+import { STAFF_SKIP_LABELS } from "../../utils/staffNotifications";
+import { deadlineDelivery } from "../../utils/workflowSchedule";
+import { afterCommit } from "../afterCommit";
 
 
 /**
@@ -623,6 +626,31 @@ export async function executeRule(
             : recipient === "SYSTEM_ADMINS"
               ? null
               : recordRecipientId(recipient, enrichedPayload);
+          const delivery = deadlineDelivery(rule, config);
+          if (delivery !== "ERP") {
+            await afterCommit("workflow staff deadline reminder", async () => {
+              const outcome = await queueStaffMessage({
+                userId: named,
+                body: [title, description].filter(Boolean).join("\n"),
+                projectId: enrichedPayload.projectId || null,
+                entityType: enrichedPayload.entityType,
+                entityId: enrichedPayload.entityId,
+                workflowRuleId: rule.id,
+                workflowRuleName: rule.name,
+                createdByName: `اتوماسیون: ${rule.name}`,
+              }, { channel: config.staffChannel, fallbackToSms: false });
+              if (!outcome.queued && outcome.skipped) {
+                await notifyModuleResponsible(
+                  "messaging",
+                  failedMessageTitle(rule.name, enrichedPayload),
+                  failedMessageBody(STAFF_SKIP_LABELS[outcome.skipped], enrichedPayload),
+                  user,
+                  enrichedPayload.projectId || null,
+                );
+              }
+            });
+          }
+          if (delivery === "MESSENGER") continue;
           const target = named
             ? await db.user.findFirst({ where: { id: named, isActive: true }, select: { id: true } })
             : null;

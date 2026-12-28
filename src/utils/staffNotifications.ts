@@ -199,6 +199,10 @@ export interface StaffNotifySettings {
 export const STAFF_CHANNELS = ["SMS", "WHATSAPP", "TELEGRAM"] as const;
 export type StaffChannel = (typeof STAFF_CHANNELS)[number];
 
+export function isStaffChannel(value: unknown): value is StaffChannel {
+  return typeof value === "string" && (STAFF_CHANNELS as readonly string[]).includes(value);
+}
+
 export const STAFF_CHANNEL_LABELS: Record<StaffChannel, string> = {
   SMS: "پیامک",
   WHATSAPP: "واتس‌اپ",
@@ -247,9 +251,7 @@ export function staffChannelChoice(
   settings: StaffNotifySettings | null | undefined,
 ): StaffChannel {
   const stored = settings?.channel;
-  return (STAFF_CHANNELS as readonly string[]).includes(String(stored ?? ""))
-    ? (stored as StaffChannel)
-    : "SMS";
+  return isStaffChannel(stored) ? stored : "SMS";
 }
 
 export function staffFallsBackToSms(
