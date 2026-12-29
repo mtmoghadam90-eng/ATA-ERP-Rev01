@@ -20,6 +20,7 @@ import type { CostSource } from './utils/costOfGoods';
 export type { ProductDocument, ProductDocumentKind } from './utils/productDocuments';
 import type { ProductDocument } from './utils/productDocuments';
 import type { Channel } from './utils/messaging';
+import type { ProjectOutcomeNotes } from './utils/projectOutcomeNotes';
 import type { DeviationEntry } from './utils/deviations';
 
 export interface ModuleNote {
@@ -558,7 +559,7 @@ export interface PurchaseOrder {
   moduleNotes?: ModuleNote[];
 }
 
-export interface Project {
+export interface Project extends ProjectOutcomeNotes {
   id: string;
   code: string; // ATA-YYYY-SEQ
   name: string;

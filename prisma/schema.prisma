@@ -624,6 +624,8 @@ model Project {
   manualStage           String?   @db.NVarChar(60)
   manualStageLocked     Boolean   @default(false)
   lossReason            String?   @db.NVarChar(300)
+  lossNotes             String?   @db.NVarChar(2000)
+  cancellationNotes     String?   @db.NVarChar(2000)
 
   /// Derived from the deciding quotations in the same transaction as the status
   /// and the loss reason — never typed a second time on this form.

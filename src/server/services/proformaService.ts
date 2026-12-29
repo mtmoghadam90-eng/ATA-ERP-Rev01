@@ -36,6 +36,7 @@ import { COST_SOURCES, CostSource, LineCost, lineNeedsCost } from "../../utils/c
 import { preserveLineCosts } from "../costs";
 import { canSeeCosts } from "../auth";
 import { DEFAULT_ORIGIN_COUNTRY, normalizeOriginCountry } from "../../utils/originCountries";
+import { projectOutcomeNotesData, type ProjectOutcomeNotes } from "../../utils/projectOutcomeNotes";
 
 /**
  * Proforma data access.
@@ -306,6 +307,7 @@ export async function getProforma(id: string, user: AuthUser) {
       project: {
         select: {
           id: true, code: true, name: true, status: true, customerInquiryNumber: true,
+          lossNotes: hasPermission(user, "projects"), cancellationNotes: hasPermission(user, "projects"),
         },
       },
       creator: { select: { id: true, fullName: true, signatureImage: true } },
@@ -413,6 +415,7 @@ export async function assertVersionChain(
 }
 
 export interface ProformaInput {
+  projectOutcomeNotes?: ProjectOutcomeNotes & { projectId: string };
   proformaNumber?: string;
   proformaType?: string;
   showOriginFlags?: boolean;
@@ -1080,6 +1083,14 @@ export async function updateProforma(
     const beforeLabels = await readLabels(tx, before?.customerId, before?.projectId);
 
     const data: Record<string, unknown> = scalarData(input);
+    const outcomeNotes = input.projectOutcomeNotes;
+    if (outcomeNotes) {
+      if (!hasPermission(user, "projects")) return null;
+      if (!existing.projectId || outcomeNotes.projectId !== existing.projectId
+        || ("projectId" in data && data.projectId !== existing.projectId)) {
+        throw new Error("پروژهٔ مرتبط با پیش‌فاکتور تغییر کرده است. وضعیت ردیف‌ها را دوباره باز کنید.");
+      }
+    }
     const proformaType = String(data.proformaType ?? before?.proformaType ?? "FINANCIAL");
     const technical = proformaType === PROFORMA_TECHNICAL_TYPE;
 
@@ -1184,6 +1195,15 @@ export async function updateProforma(
     // Re-derive both projects when the proforma was moved between them, or the
     // old project keeps a status derived from a proforma it no longer has.
     await syncProjectStatus(tx, proforma.projectId, todayJalali, user);
+    if (outcomeNotes) {
+      if (proforma.projectId !== outcomeNotes.projectId) {
+        throw new Error("پروژهٔ مرتبط با پیش‌فاکتور تغییر کرده است. وضعیت ردیف‌ها را دوباره باز کنید.");
+      }
+      const notes = projectOutcomeNotesData(outcomeNotes);
+      if (Object.keys(notes).length > 0) {
+        await tx.project.update({ where: { id: proforma.projectId }, data: notes });
+      }
+    }
     if (existing.projectId && existing.projectId !== proforma.projectId) {
       await syncProjectStatus(tx, existing.projectId, todayJalali, user);
     }

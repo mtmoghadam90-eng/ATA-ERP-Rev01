@@ -65,7 +65,9 @@ import DeleteActivitiesOption from './DeleteActivitiesOption';
 import { productPickerLabel } from "../utils/productPickerLabel";
 import { SearchableSelect } from "./SearchableSelect";
 import { ApiError } from "../api/client";
-import { proformasApi, type ProformaDetail } from "../api/proformas";
+import { proformasApi, type ProformaDetail, type ProformaWriteInput } from "../api/proformas";
+import ProjectOutcomeNotesFields from "./ProjectOutcomeNotesFields";
+import type { ProjectOutcomeNotes } from "../utils/projectOutcomeNotes";
 import { customersApi, type CustomerRow } from "../api/customers";
 import { useEntitySearch } from "../api/useEntitySearch";
 import { productsApi, type ProductRow } from "../api/products";
@@ -400,12 +402,14 @@ export default function ProformasView({
     });
   };
 
-  const updateProforma = async (pf: Proforma) => {
+  const updateProforma = async (pf: Proforma, projectOutcomeNotes?: ProformaWriteInput["projectOutcomeNotes"]) => {
     try {
-      await proformasApi.update(pf.id, proformaToWriteInput(pf));
+      const saved = await proformasApi.update(pf.id, { ...proformaToWriteInput(pf), projectOutcomeNotes });
       list.refresh();
+      return saved;
     } catch (err) {
       reportError(err, 'ثبت تغییرات پیش‌فاکتور با خطا مواجه شد.');
+      return null;
     }
   };
 
@@ -738,6 +742,11 @@ export default function ProformasView({
   const [selectedProformaForItems, setSelectedProformaForItems] =
     useState<Proforma | null>(null);
   const [editingItemsList, setEditingItemsList] = useState<ProformaItem[]>([]);
+  const [outcomesProject, setOutcomesProject] = useState<ProformaDetail["project"]>(null);
+  const [projectOutcomeNotes, setProjectOutcomeNotes] = useState<ProjectOutcomeNotes>({});
+  const [savingItemOutcomes, setSavingItemOutcomes] = useState(false);
+  const showProjectLossNotes = outcomesProject?.status === "باخته" || editingItemsList.some(item => item.status === "بازنده");
+  const showProjectCancellationNotes = outcomesProject?.status === "لغو شده" || editingItemsList.some(item => item.status === "لغو شده");
   // Bulk project proformas status change state
   const [showBulkModal, setShowBulkModal] = useState(false);
   const [bulkProjectId, setBulkProjectId] = useState("");
@@ -883,15 +892,18 @@ export default function ProformasView({
    * status change would have rewritten every line at zero.
    */
   const handleOpenItemsModal = async (row: Proforma) => {
-    let pf: Proforma;
+    let detail: ProformaDetail;
     try {
-      pf = detailToProforma(await proformasApi.get(row.id));
+      detail = await proformasApi.get(row.id);
     } catch (err) {
       reportError(err, 'بارگذاری اطلاعات پیش‌فاکتور با خطا مواجه شد.');
       return;
     }
 
+    const pf = detailToProforma(detail);
     setSelectedProformaForItems(pf);
+    setOutcomesProject(detail.project);
+    setProjectOutcomeNotes({ lossNotes: detail.project?.lossNotes, cancellationNotes: detail.project?.cancellationNotes });
     setEditingItemsList(
       (pf.items || []).map((item) => ({
         ...item,
@@ -918,7 +930,7 @@ export default function ProformasView({
   const handleSaveItemsStatus = async (e: React.FormEvent) => {
     e.preventDefault();
     const target = selectedProformaForItems;
-    if (!target) return;
+    if (!target || savingItemOutcomes) return;
 
     /*
      * Refuse before the modal closes, not after.
@@ -941,9 +953,17 @@ export default function ProformasView({
     }
 
     const before = target.outcomeStatus;
-    setShowItemsModal(false);
-
-    await updateProforma({
+    const noteChanges: ProjectOutcomeNotes = {
+      ...(showProjectLossNotes && (projectOutcomeNotes.lossNotes ?? "") !== (outcomesProject?.lossNotes ?? "")
+        ? { lossNotes: projectOutcomeNotes.lossNotes } : {}),
+      ...(showProjectCancellationNotes && (projectOutcomeNotes.cancellationNotes ?? "") !== (outcomesProject?.cancellationNotes ?? "")
+        ? { cancellationNotes: projectOutcomeNotes.cancellationNotes } : {}),
+    };
+    const projectNotes = outcomesProject && Object.keys(noteChanges).length > 0
+      ? { projectId: outcomesProject.id, ...noteChanges }
+      : undefined;
+    setSavingItemOutcomes(true);
+    const saved = await updateProforma({
       ...target,
       items: editingItemsList,
       isCancelled: false,
@@ -953,11 +973,13 @@ export default function ProformasView({
       // them read as zero.
       competitorId: outcomeCompetitorId || undefined,
       competitorAmount: outcomeCompetitorAmount ?? undefined,
-    });
+    }, projectNotes).finally(() => setSavingItemOutcomes(false));
+    if (!saved) return;
+    setShowItemsModal(false);
 
     if (!categoryCompletion || !target.projectId) return;
     try {
-      const after = (await proformasApi.get(target.id)).outcomeStatus;
+      const after = saved.outcomeStatus;
       if (after === before) return;
       if (after !== "تأیید شده (برنده)" && after !== "نیمه برنده") return;
 
@@ -4390,6 +4412,16 @@ export default function ProformasView({
                   </div>
                 ))}
               </div>
+              {outcomesProject && hasModulePermission(currentUser, "projects") && (showProjectLossNotes || showProjectCancellationNotes) && (
+                <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <ProjectOutcomeNotesFields
+                    value={projectOutcomeNotes}
+                    showLoss={showProjectLossNotes}
+                    showCancellation={showProjectCancellationNotes}
+                    onChange={(field, text) => setProjectOutcomeNotes(previous => ({ ...previous, [field]: text }))}
+                  />
+                </div>
+              )}
               {/*
                 Who we were up against, asked on the screen that decides the
                 deal — the one moment somebody actually knows it. Optional, and
@@ -4421,7 +4453,8 @@ export default function ProformasView({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-sky-500 hover:bg-sky-600 text-white rounded-xl text-xs font-semibold transition shadow-lg shadow-sky-500/15"
+                  disabled={savingItemOutcomes}
+                  className="px-5 py-2 bg-sky-500 hover:bg-sky-600 text-white rounded-xl text-xs font-semibold transition shadow-lg shadow-sky-500/15 disabled:opacity-50"
                 >
                   بروزرسانی وضعیت اقلام پیش‌فاکتور
                 </button>

@@ -4,6 +4,8 @@ import ProjectItemOptionSelect from './ProjectItemOptionSelect';
 import type { ProjectItemOption } from '../utils/projectItemOptions';
 import { defaultEquipmentTypes } from '../utils/projectIntake';
 import CustomerEditButton from './CustomerEditButton';
+import ProjectOutcomeNotesFields from './ProjectOutcomeNotesFields';
+import type { ProjectOutcomeNotes } from '../utils/projectOutcomeNotes';
 
 import { adCampaignsApi, type AdCampaignOption } from '../api/adCampaigns';
 import { itemCategoryFromText, projectItemCategory } from '../utils/productCategories';
@@ -622,6 +624,7 @@ export default function ProjectsView({
   const [description, setDescription] = useState("");
   const [itemsNeeded, setItemsNeeded] = useState<any[]>([]);
   const [lossReason, setLossReason] = useState("");
+  const [outcomeNotes, setOutcomeNotes] = useState<ProjectOutcomeNotes>({});
   /*
    * Whether this project's loss reason is its own to type.
    *
@@ -1064,6 +1067,7 @@ export default function ProjectsView({
     setCustomValues({});
     setItemsNeeded([]);
     setLossReason("");
+    setOutcomeNotes({});
     // A project being created has no quotation, so its loss reason is its own.
     setPricedProformaCount(0);
     // Whoever is opening the form is nearly always the expert on the
@@ -1138,6 +1142,7 @@ export default function ProjectsView({
     setCustomValues(proj.customValues || {});
     setItemsNeeded(proj.itemsNeeded || []);
     setLossReason(proj.lossReason || "");
+    setOutcomeNotes({ lossNotes: proj.lossNotes, cancellationNotes: proj.cancellationNotes });
     setPricedProformaCount(proj.pricedProformaCount ?? proj.proformaCount ?? 0);
     setSalesExpert(proj.salesExpert || "");
     setMessagingContactId(proj.messagingContactId || "");
@@ -1230,6 +1235,10 @@ export default function ProjectsView({
       // With no quotation the box is the answer: the typed reason while the
       // project is lost, and cleared ("") once it is not.
       lossReason: pricedProformaCount > 0 ? void 0 : (status === "باخته" ? lossReason : ""),
+      ...(status === "باخته" && (outcomeNotes.lossNotes ?? '') !== (editingProject?.lossNotes ?? '')
+        ? { lossNotes: outcomeNotes.lossNotes } : {}),
+      ...(status === "لغو شده" && (outcomeNotes.cancellationNotes ?? '') !== (editingProject?.cancellationNotes ?? '')
+        ? { cancellationNotes: outcomeNotes.cancellationNotes } : {}),
       // New Fields
       salesExpert,
       messagingContactId: messagingContactId || undefined,
@@ -4836,6 +4845,17 @@ export default function ProjectsView({
                     </div>
                   )}
 
+                  {(status === 'باخته' || status === 'لغو شده') && (
+                    <div className="sm:col-span-2">
+                      <ProjectOutcomeNotesFields
+                        value={outcomeNotes}
+                        showLoss={status === 'باخته'}
+                        showCancellation={status === 'لغو شده'}
+                        onChange={(field, text) => setOutcomeNotes(previous => ({ ...previous, [field]: text }))}
+                      />
+                    </div>
+                  )}
+
                   {/* Win Date */}
                   {(status === 'برنده (موفق)' || status === 'نیمه برنده') && (
                     <div className="space-y-1.5">
@@ -5425,6 +5445,18 @@ export default function ProjectsView({
                                 <div>
                                   <span className="text-rose-400 font-semibold">دلیل باخت پروژه:</span>
                                   <strong className="text-rose-700 block mt-0.5">{selectedProjectForActivities.lossReason}</strong>
+                                </div>
+                              )}
+                              {selectedProjectForActivities.status === 'باخته' && selectedProjectForActivities.lossNotes && (
+                                <div>
+                                  <span className="text-slate-500 font-semibold">توضیحات علت باخت پروژه</span>
+                                  <p className="mt-1 whitespace-pre-wrap break-words text-slate-700">{selectedProjectForActivities.lossNotes}</p>
+                                </div>
+                              )}
+                              {selectedProjectForActivities.status === 'لغو شده' && selectedProjectForActivities.cancellationNotes && (
+                                <div>
+                                  <span className="text-slate-500 font-semibold">توضیحات علت لغو پروژه</span>
+                                  <p className="mt-1 whitespace-pre-wrap break-words text-slate-700">{selectedProjectForActivities.cancellationNotes}</p>
                                 </div>
                               )}
                               {(selectedProjectForActivities.status === 'برنده (موفق)' || selectedProjectForActivities.status === 'نیمه برنده') && (

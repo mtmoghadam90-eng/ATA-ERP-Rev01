@@ -87,6 +87,8 @@ export function detailToProject(detail: ProjectDetail): Project {
     adCampaignId: detail.adCampaignId ?? undefined,
     adCampaignLabel: detail.adCampaign ? `${detail.adCampaign.code} — ${detail.adCampaign.topic}` : undefined,
     lossReason: detail.lossReason ?? undefined,
+    lossNotes: detail.lossNotes,
+    cancellationNotes: detail.cancellationNotes,
     pricedProformaCount: detail.pricedProformaCount,
     closingDate: detail.closingDateJalali ?? undefined,
     communicationMethod: detail.communicationMethod ?? undefined,
@@ -182,6 +184,8 @@ export function projectToWriteInput(
      * could be saved at all, whatever field was being changed.
      */
     lossReason: project.lossReason === undefined ? undefined : project.lossReason,
+    lossNotes: project.lossNotes,
+    cancellationNotes: project.cancellationNotes,
     description: project.description ?? null,
     estimatedValueRial: project.estimatedValueRIYAL ?? null,
     probabilityPercent: project.probabilityPercent ?? null,

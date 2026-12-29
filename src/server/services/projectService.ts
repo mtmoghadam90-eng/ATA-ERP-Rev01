@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isAdvisorRowKey } from "../../utils/proformaAdvisorScope";
 import { lineEvidence } from "../../utils/agentHandoff";
 import { normalizeTagNumbers } from '../../utils/tagNumbers';
+import { projectOutcomeNotesData, type ProjectOutcomeNotes } from "../../utils/projectOutcomeNotes";
 import { Prisma } from "@prisma/client";
 import { getDb } from "../db";
 import { GROUP_CLOSED } from "../../utils/workBoard";
@@ -648,7 +649,7 @@ export interface ProjectScalarInput {
   customValues?: unknown;
 }
 
-export interface ProjectInput extends ProjectScalarInput {
+export interface ProjectInput extends ProjectScalarInput, ProjectOutcomeNotes {
   /** Shamsi strings; expanded into DATE + Jalali column pairs. */
   creationDate?: string | null;
   opportunityDate?: string | null;
@@ -672,7 +673,7 @@ export interface ProjectInput extends ProjectScalarInput {
 
 /** Maps the scalar half of an input to Prisma column values. */
 function scalarData(input: ProjectInput): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
+  const out: Record<string, unknown> = { ...projectOutcomeNotesData(input) };
   const set = (key: string, value: unknown) => {
     if (value !== undefined) out[key] = value;
   };
