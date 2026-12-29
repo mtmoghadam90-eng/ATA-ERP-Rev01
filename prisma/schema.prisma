@@ -1770,7 +1770,7 @@ model Task {
   relatedToId   String? @db.NVarChar(36)
   relatedToName String? @db.NVarChar(400)
 
-  /// What kind of work this task is: GENERAL | SALES_FOLLOW_UP.
+  /// GENERAL | SALES_FOLLOW_UP | FINANCIAL_FOLLOW_UP | NEXT_ACTION.
   ///
   /// The follow-up machinery — the queue, the duplicate check, the automatic
   /// closing when a quotation is won or lost — must act on sales follow-ups and
@@ -1778,6 +1778,9 @@ model Task {
   /// the title or from `relatedToType`, and either guess would sweep up the
   /// ordinary tasks somebody attached to the same proforma by hand.
   taskKind String @default("GENERAL") @db.NVarChar(30)
+
+  /// A filtered unique index in SQL Server gives each automated finance stage one task.
+  financeFollowUpKey String? @db.NVarChar(240)
 
   /// Filled in when a SALES_FOLLOW_UP task is completed through its own flow.
   /// `followUpResult` is what the customer said — a value from
@@ -1939,6 +1942,8 @@ model TaskWorkLog {
   authorUserId  String   @db.NVarChar(36)
   authorName    String   @db.NVarChar(200)
   createdAt     DateTime @default(now()) @db.DateTime2
+  nextActionText       String? @db.NVarChar(2000)
+  nextActionDateJalali String? @db.NVarChar(10)
 
   @@index([taskId, createdAt])
   @@map("task_work_logs")

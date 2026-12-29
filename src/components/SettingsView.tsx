@@ -78,7 +78,7 @@ import { projectGapCatalogue, projectGapFields } from '../utils/projectDataGaps'
 import CustomerValueSettingsPanel from './CustomerValueSettingsPanel';
 import HolidayCalendarTab from './HolidayCalendarTab';
 import CategoryMergePanel from './CategoryMergePanel';
-import { TASK_KINDS, TASK_KIND_LABELS } from '../utils/salesFollowUp';
+import { FINANCIAL_FOLLOW_UP_KIND, TASK_KINDS, TASK_KIND_LABELS, type TaskKind } from '../utils/salesFollowUp';
 import { TemplatePreview, TemplateVariablePalette } from './MessageTemplateHelp';
 import { hasModulePermission } from '../utils/permissions';
 
@@ -4293,7 +4293,15 @@ export default function SettingsView({
                                     value={act.taskConfig.taskKind || 'GENERAL'}
                                     onChange={(e) => {
                                       const updatedActs = [...editingRule.actions];
-                                      updatedActs[actIdx].taskConfig!.taskKind = e.target.value as 'GENERAL' | 'SALES_FOLLOW_UP';
+                                      const config = updatedActs[actIdx].taskConfig!;
+                                      config.taskKind = e.target.value as TaskKind;
+                                      if (config.taskKind === FINANCIAL_FOLLOW_UP_KIND) {
+                                        config.skipIfOpenSameKind = true;
+                                        config.closeWhenResolved = false;
+                                        if (!config.assignedTo || config.assignedTo === 'admin') {
+                                          config.assignedTo = 'MODULE_RESPONSIBLE_transactions';
+                                        }
+                                      }
                                       setEditingRule({ ...editingRule, actions: updatedActs });
                                     }}
                                     className="w-full border border-slate-200 rounded-lg p-2.5 bg-white"
@@ -4308,7 +4316,8 @@ export default function SettingsView({
                                   <label className="flex items-center gap-2 text-[11px] font-bold text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-2.5">
                                     <input
                                       type="checkbox"
-                                      checked={!!act.taskConfig.skipIfOpenSameKind}
+                                      checked={act.taskConfig.taskKind === FINANCIAL_FOLLOW_UP_KIND || !!act.taskConfig.skipIfOpenSameKind}
+                                      disabled={act.taskConfig.taskKind === FINANCIAL_FOLLOW_UP_KIND}
                                       onChange={(e) => {
                                         const updatedActs = [...editingRule.actions];
                                         updatedActs[actIdx].taskConfig!.skipIfOpenSameKind = e.target.checked;
@@ -4319,7 +4328,9 @@ export default function SettingsView({
                                     اگر وظیفه بازی از همین نوع روی همین رکورد وجود دارد، وظیفه جدید ساخته نشود
                                   </label>
                                   <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
-                                    برای پیگیری فروش توصیه می‌شود؛ در غیر این صورت هر بار ارسال مجدد یا ویرایش وضعیت، یک پیگیری تکراری می‌سازد.
+                                    {act.taskConfig.taskKind === FINANCIAL_FOLLOW_UP_KIND
+                                      ? 'برای هر مرحلهٔ مالی یک وظیفه ساخته می‌شود. سوابق اقدام‌های بعدی در همان وظیفه می‌ماند.'
+                                      : 'برای پیگیری فروش توصیه می‌شود؛ اجرای دوبارهٔ قانون ممکن است یک وظیفهٔ تکراری بسازد.'}
                                   </p>
                                 </div>
 
@@ -4333,7 +4344,8 @@ export default function SettingsView({
                                   <label className="flex items-center gap-2 text-[11px] font-bold text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-2.5">
                                     <input
                                       type="checkbox"
-                                      checked={!!act.taskConfig.closeWhenResolved}
+                                      checked={act.taskConfig.taskKind !== FINANCIAL_FOLLOW_UP_KIND && !!act.taskConfig.closeWhenResolved}
+                                      disabled={act.taskConfig.taskKind === FINANCIAL_FOLLOW_UP_KIND}
                                       onChange={(e) => {
                                         const updatedActs = [...editingRule.actions];
                                         updatedActs[actIdx].taskConfig!.closeWhenResolved = e.target.checked;
@@ -4345,7 +4357,9 @@ export default function SettingsView({
                                   </label>
                                   <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
                                     برای یادآوری‌ها توصیه می‌شود: وقتی تأمین‌کننده جواب داد یا سفارش از گمرک ترخیص شد، یادآوری روی تخته کار نمی‌ماند.
-                                    برای کاری که به‌هرحال باید انجام شود (مثل صدور فاکتور رسمی) خاموش بگذارید. وظایف «پیگیری فروش» هرگز خودکار بسته نمی‌شوند.
+                                    {act.taskConfig.taskKind === FINANCIAL_FOLLOW_UP_KIND
+                                      ? 'مسئول پیگیری مالی وظیفه را با «ثبت انجام کار» می‌بندد.'
+                                      : 'برای کاری مثل صدور فاکتور رسمی خاموش بگذارید. وظایف «پیگیری فروش» گردش اتمام خودشان را دارند.'}
                                   </p>
                                 </div>
 

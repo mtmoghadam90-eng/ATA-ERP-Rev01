@@ -64,12 +64,15 @@ export function normalizeFollowUpState(value: unknown): FollowUpState {
  */
 export const FOLLOW_UP_KIND = "SALES_FOLLOW_UP";
 
-export const TASK_KINDS = ["GENERAL", FOLLOW_UP_KIND] as const;
+export const FINANCIAL_FOLLOW_UP_KIND = "FINANCIAL_FOLLOW_UP";
+
+export const TASK_KINDS = ["GENERAL", FOLLOW_UP_KIND, FINANCIAL_FOLLOW_UP_KIND] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 
 export const TASK_KIND_LABELS: Record<TaskKind, string> = {
   GENERAL: "وظیفه عمومی",
   SALES_FOLLOW_UP: "پیگیری فروش",
+  FINANCIAL_FOLLOW_UP: "پیگیری مالی",
 };
 
 /**
@@ -81,7 +84,8 @@ export const TASK_KIND_LABELS: Record<TaskKind, string> = {
  */
 export function normalizeTaskKind(value: unknown): TaskKind {
   const text = String(value ?? "").trim().toUpperCase();
-  return text === "SALES_FOLLOW_UP" ? "SALES_FOLLOW_UP" : "GENERAL";
+  if (text === FOLLOW_UP_KIND || text === FINANCIAL_FOLLOW_UP_KIND) return text;
+  return "GENERAL";
 }
 
 /* ------------------------------ task lifecycle ----------------------------- */

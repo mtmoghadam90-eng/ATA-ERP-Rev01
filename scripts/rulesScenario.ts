@@ -6139,7 +6139,8 @@ head("Sales follow-up: chasing a quotation");
   eq("and an unknown one is too", normalizeTaskKind("SOMETHING"), "GENERAL");
   eq("only the follow-up kind is the follow-up kind",
     normalizeTaskKind("SALES_FOLLOW_UP"), "SALES_FOLLOW_UP");
-  ok("there are exactly two kinds", TASK_KINDS.length === 2, TASK_KINDS);
+  eq("the workflow offers general, sales and financial tasks",
+    TASK_KINDS.join(","), "GENERAL,SALES_FOLLOW_UP,FINANCIAL_FOLLOW_UP");
 
   /*
    * "Finished" is an exclusion, like the ledger's balance rule: a status nobody
@@ -9577,8 +9578,8 @@ head("Follow-up: a result that ends a sale, and the outcome it offers to write")
    * safe; on a nullable column SQL would evaluate it to unknown and drop
    * exactly the rows it is meant to keep.
    */
-  ok("...and it is ordinary work only",
-    laneClause("TODO").includes('"taskKind":{"notIn":["SALES_FOLLOW_UP","NEXT_ACTION"]}'),
+  ok("...and parked task types have their own date-aware clause",
+    laneClause("TODO").includes('"taskKind":{"notIn":["SALES_FOLLOW_UP","NEXT_ACTION","FINANCIAL_FOLLOW_UP"]}'),
     laneClause("TODO"));
   // A cancelled task is finished work and sits in the last column with the
   // done ones, so asking for that column finds both.
@@ -11936,7 +11937,7 @@ head("A document's notes: files, a Shamsi clock, and a delete that is offered ho
     /workflowEntityId: String\(enrichedPayload\.entityId\)/.test(wf)
     && /workflowRuleId: rule\.id \?\? null,/.test(wf));
   ok("...and is still skipped when there is nothing at all to compare",
-    /: null;\n\n        if \(config\.skipIfOpenSameKind && sameWork\)/.test(wf));
+    /: null;\n\n        if \(!financial && config\.skipIfOpenSameKind && sameWork\)/.test(wf));
 
   /* -- the values are the modules' own, not a second typing of them -- */
   eq("the purchase order offers its real statuses",
@@ -12211,8 +12212,8 @@ head("A document's notes: files, a Shamsi clock, and a delete that is offered ho
      * for the same reason. Ticking one here would leave a quotation marked as
      * actively followed up with nothing chasing it.
      */
-    ok("...and never a sales follow-up",
-      /taskKind: \{ not: "SALES_FOLLOW_UP" \}/.test(sweepSrc2));
+    ok("...and only people close sales and financial follow-ups",
+      /taskKind: \{ notIn: \["SALES_FOLLOW_UP", FINANCIAL_FOLLOW_UP_KIND\] \}/.test(sweepSrc2));
     // Conditional on it still being open, so two overlapping sweeps close once.
     ok("...conditionally, so two sweeps close it once",
       /task\.updateMany\(\{[\s\S]{0,200}status: \{ notIn/.test(sweepSrc2));
@@ -26177,6 +26178,68 @@ head("Campaign leads are the attributed projects, never an added manual count");
   eq("...and counts it for the new campaign", result[1].leads, 2);
   projects = projects.filter((p) => p.id !== "p2");
   eq("deleting a project removes its lead", (await read())[0].leads, 1);
+}
+
+
+head("Financial follow-up: a complete delivery and a reusable workflow draft");
+{
+  const { fullyDeliveredOn } = await import("../src/server/deliveryCompletion");
+  const { sanitizeDraftedRule, workflowCatalogue } = await import("../src/utils/workflowDraft");
+  const { financeFollowUpKey } = await import("../src/server/services/financeFollowUp");
+  const { taskBoardLane } = await import("../src/utils/workBoard");
+  const line = { name: "Flow meter", productId: "meter", variantId: "dn25", unit: "عدد", quantity: 3 };
+  const first = { ...line, quantity: 1, date: "1405/10/08" };
+  const second = { ...line, quantity: 2, date: "1405/10/09" };
+  eq("a draft packing list and a partial receipt cannot trigger settlement",
+    fullyDeliveredOn([line], [first, { ...second, date: null }]), null);
+  eq("another SKU or unit cannot cover the undelivered quantity",
+    fullyDeliveredOn([line], [first, { ...second, variantId: "dn50" }, { ...second, unit: "جعبه" }]), null);
+  eq("the last necessary receipt completes the project, even in a different packing list",
+    fullyDeliveredOn([line], [second, first, { ...second, date: "1405/10/10" }]), "1405/10/09");
+  eq("over-delivery against a named quotation cannot fulfil another quotation",
+    fullyDeliveredOn([{ ...line, proformaId: "a" }, { ...line, proformaId: "b" }],
+      [{ ...second, quantity: 6, proformaId: "a" }]), null);
+  eq("a packing list for the whole project can complete the rest",
+    fullyDeliveredOn([{ ...line, proformaId: "a" }, { ...line, proformaId: "b" }],
+      [{ ...first, quantity: 6, proformaId: "a" }, { ...second, quantity: 3 }]), "1405/10/09");
+  eq("a project with nothing awarded cannot be fully delivered", fullyDeliveredOn([], [first]), null);
+  eq("legacy free-text lines use their item name",
+    fullyDeliveredOn([{ ...line, productId: null }], [{ ...second, productId: null }, { ...first, productId: null }]),
+    "1405/10/09");
+
+  const context = { templateIds: [], fallbackName: "پیگیری مالی" };
+  for (const trigger of ["proforma_outcome_change", "project_delivery_completed"] as const) {
+    const isAward = trigger === "proforma_outcome_change";
+    const draft = sanitizeDraftedRule({
+      name: "پیگیری مالی", triggerType: trigger,
+      conditions: isAward ? [{ field: "newOutcome", operator: "equals", value: "تأیید شده (برنده)" }] : [],
+      actions: [{ type: "create_task", taskConfig: {
+        taskKind: "FINANCIAL_FOLLOW_UP",
+        titleTemplate: isAward ? "پیگیری پیش‌پرداخت {proformaNumber}" : "پیگیری تسویه {projectCode}",
+        dueDaysOffset: 2, skipIfOpenSameKind: false, closeWhenResolved: true,
+      } }],
+    }, context);
+    const config = draft.rule?.actions[0]?.taskConfig;
+    ok(`an assistant draft preserves ${trigger} and the financial action`,
+      draft.rule?.triggerType === trigger && config?.taskKind === "FINANCIAL_FOLLOW_UP");
+    ok(`financial defaults are applied to ${trigger}`,
+      config?.assignedTo === "MODULE_RESPONSIBLE_transactions" && config?.dueDaysOffset === 2
+      && config.skipIfOpenSameKind && !config.closeWhenResolved);
+    eq(`conditions and template variables are valid for ${trigger}`, draft.warnings.length, 0);
+  }
+  const catalogue = workflowCatalogue([]);
+  ok("the model sees both the complete delivery trigger and the financial task kind",
+    catalogue.includes("project_delivery_completed") && catalogue.includes("FINANCIAL_FOLLOW_UP"));
+  const db = { proforma: { findUnique: async ({ where }: { where: { id: string } }) =>
+    ({ previousVersionId: where.id === "v2" ? "v1" : null, projectId: "p1" }) } };
+  const award = (proformaId: string) => financeFollowUpKey(
+    "proforma_outcome_change", "r1", { projectId: "p1", proformaId }, db as never);
+  eq("quotation revisions share the award task", await award("v2"), await award("v1"));
+  ok("settlement has a separate identity in the same project",
+    await financeFollowUpKey("project_delivery_completed", "r2", { projectId: "p1" }, db as never) !== await award("v1"));
+  eq("the follow-up waits until its next action is due",
+    taskBoardLane({ taskKind: "FINANCIAL_FOLLOW_UP", status: "برای انجام", dueDate: "1405/10/09" }, "1405/10/08"),
+    "WAITING");
 }
 
 console.log(`\n${"─".repeat(56)}\n${pass} checks passed, ${fails.length} failed`);

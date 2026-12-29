@@ -1,3 +1,4 @@
+import { FINANCIAL_FOLLOW_UP_KIND } from "../../utils/salesFollowUp";
 import { Prisma } from "@prisma/client";
 import { getDb } from "../db";
 import { loadSettings } from "../settings";
@@ -690,8 +691,8 @@ export async function resolveFinishedTasks(
         workflowRuleId: rule.id,
         workflowEntityId: { not: null },
         status: { notIn: [...FINISHED_TASK_STATUSES] },
-        // Never a sales follow-up; see above.
-        taskKind: { not: "SALES_FOLLOW_UP" },
+        // Both follow-up types are completed by the assignee.
+        taskKind: { notIn: ["SALES_FOLLOW_UP", FINANCIAL_FOLLOW_UP_KIND] },
       },
       select: { id: true, workflowEntityType: true, workflowEntityId: true },
       take: RESOLVE_LIMIT,

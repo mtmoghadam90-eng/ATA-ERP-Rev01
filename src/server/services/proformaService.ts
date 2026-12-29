@@ -890,7 +890,7 @@ async function reconcileProformaStock(
 export async function createProforma(input: ProformaInput, user: AuthUser, todayJalali: string, advisorDraftId?: unknown) {
   const db = getDb();
 
-  const proforma = await db.$transaction(async (tx) => {
+  const { proforma, newOutcome } = await db.$transaction(async (tx) => {
     // A line may name a product or SKU that is no longer there — see
     // scrubProductRefs. The link goes, the document is still saved.
     // A user who cannot see costs sends none — their form has no cost field —
@@ -944,12 +944,29 @@ export async function createProforma(input: ProformaInput, user: AuthUser, today
       });
     }
     await syncProjectStatus(tx, proforma.projectId, todayJalali, user);
-    return proforma;
+    return { proforma, newOutcome: getProformaOutcome(fullProforma ?? proforma) };
   });
 
   // A sale changes what every customer's percentile is measured against, so the
   // whole ranking is refreshed — coalesced, and never in the way of the save.
   scheduleCustomerValueRecalculation();
+
+  if (newOutcome === "تأیید شده (برنده)" || newOutcome === "نیمه برنده") {
+    await afterCommit("proforma awarded on creation", () => processWorkflowRules(
+      "proforma_outcome_change",
+      {
+        proformaId: proforma.id,
+        proformaNumber: proforma.proformaNumber,
+        projectId: proforma.projectId,
+        customerId: proforma.customerId,
+        oldOutcome: null,
+        newOutcome,
+        outcome: newOutcome,
+        proformaAmount: proforma.finalAmount,
+      },
+      user,
+    ));
+  }
 
   // Audit log
   await afterCommit("proforma create", async () => {
@@ -1598,19 +1615,22 @@ export async function setItemOutcomes(
   const db = getDb();
   const visibility = visibilityClause(user);
 
-  const outcome = await db.$transaction(async (tx) => {
+  const result = await db.$transaction(async (tx) => {
     const existing = await tx.proforma.findFirst({
       where: visibility ? { AND: [{ id }, visibility] } : { id },
       select: {
-        id: true, projectId: true, customerId: true,
+        id: true, projectId: true, customerId: true, proformaNumber: true, finalAmount: true,
         // Both halves of the outcome rule, so "did the sale end just now" can
         // be answered on the way out.
-        status: true, isCancelled: true, items: { select: { status: true } },
+        status: true, isCancelled: true, items: { select: { id: true, status: true } },
         proformaType: true,
       },
     });
     if (!existing) return "forbidden";
-    const wasTerminal = isTerminalOutcome(getProformaOutcome(existing as never));
+    const knownItems = new Set(existing.items.map((item) => item.id));
+    if (outcomes.some((line) => !knownItems.has(line.itemId))) return "not-found";
+    const oldOutcome = getProformaOutcome(existing);
+    const wasTerminal = isTerminalOutcome(oldOutcome);
 
     for (const o of outcomes) {
       // Scoped to this proforma, so an id from another one cannot be touched.
@@ -1672,16 +1692,35 @@ export async function setItemOutcomes(
      */
     const after = await tx.proforma.findUnique({
       where: { id },
-      select: { status: true, isCancelled: true, items: { select: { status: true } } },
+      select: { status: true, isCancelled: true, proformaType: true, items: { select: { status: true } } },
     });
-    if (after && isTerminalOutcome(getProformaOutcome(after as never)) && !wasTerminal) {
+    const newOutcome = getProformaOutcome(after ?? existing);
+    if (isTerminalOutcome(newOutcome) && !wasTerminal) {
       await closeFollowUpTasks(tx, id, todayJalali);
     }
 
-    return "ok";
+    return { existing, oldOutcome, newOutcome };
   });
+  if (typeof result === "string") return result;
 
   // Marking lines won or lost is exactly what turns a quotation into a sale.
   scheduleCustomerValueRecalculation();
-  return outcome;
+  const { existing, oldOutcome, newOutcome } = result;
+  if (oldOutcome !== newOutcome) {
+    await afterCommit("proforma item outcome change", () => processWorkflowRules(
+      "proforma_outcome_change",
+      {
+        proformaId: existing.id,
+        proformaNumber: existing.proformaNumber,
+        projectId: existing.projectId,
+        customerId: existing.customerId,
+        oldOutcome,
+        newOutcome,
+        outcome: newOutcome,
+        proformaAmount: existing.finalAmount,
+      },
+      user,
+    ));
+  }
+  return "ok";
 }

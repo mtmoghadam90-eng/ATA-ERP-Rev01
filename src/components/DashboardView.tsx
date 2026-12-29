@@ -1,3 +1,4 @@
+import { FINANCIAL_FOLLOW_UP_KIND, TASK_KIND_LABELS } from "../utils/salesFollowUp";
 import React, { useState } from 'react';
 import { 
   FileText, 
@@ -610,7 +611,9 @@ export default function DashboardView({
                     <span className="text-[9px] font-bold px-1.5 py-0.5 rounded border bg-white border-slate-200 text-slate-600 inline-flex items-center gap-1">
                       {card.kind === 'referral' ? <><Inbox size={9} /> ارجاع</>
                         : card.taskKind === 'SALES_FOLLOW_UP' ? <><Phone size={9} /> پیگیری</>
-                          : <><ListTodo size={9} /> وظیفه</>}
+                          : card.taskKind === FINANCIAL_FOLLOW_UP_KIND
+                            ? <><ListTodo size={9} /> {TASK_KIND_LABELS[FINANCIAL_FOLLOW_UP_KIND]}</>
+                            : <><ListTodo size={9} /> وظیفه</>}
                     </span>
                     {card.kind === 'task' && (
                       <span className={`text-[9px] font-extrabold px-2 py-0.5 rounded-full border ${getPriorityBadgeClass(card.priority as Task['priority'])}`}>

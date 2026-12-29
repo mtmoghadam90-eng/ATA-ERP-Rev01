@@ -12,7 +12,7 @@ import TaskWorkHistory from "./TaskWorkHistory";
 import { tasksApi } from "../api/tasks";
 import { TASK_DONE, TASK_CANCELLED } from "../utils/workBoard";
 import TaskFileLinks from "./TaskFileLinks";
-import { FOLLOW_UP_KIND } from "../utils/salesFollowUp";
+import { FINANCIAL_FOLLOW_UP_KIND, FOLLOW_UP_KIND } from "../utils/salesFollowUp";
 import ContactResultEditor from './ContactResultEditor';
 
 /**
@@ -65,6 +65,7 @@ export interface TaskCompletionModalProps {
   contactResults?: readonly string[];
   onCancel: () => void;
   onCompletionNoteSaved?: () => void;
+  onProgressSaved?: () => void;
   /**
    * Ticks the task off.
    *
@@ -89,7 +90,7 @@ export default function TaskCompletionModal({
   task, contactResults, onCancel, onConfirm, saving,
   users, currentUserId, hasProject, categories, priorityOptions, kinds,
   workLogEnabled = false,
-  onUploadFile, onCompletionNoteSaved,
+  onUploadFile, onCompletionNoteSaved, onProgressSaved,
 }: TaskCompletionModalProps): React.ReactElement | null {
   const [note, setNote] = useState("");
   const [editedCompletionNote, setEditedCompletionNote] = useState<string | null>();
@@ -131,6 +132,7 @@ export default function TaskCompletionModal({
   if (!task) return null;
   const closed = workLogEnabled && (task.status === TASK_DONE || task.status === TASK_CANCELLED);
   const busy = !!saving || uploading || posting;
+  const financial = workLogEnabled && task.taskKind === FINANCIAL_FOLLOW_UP_KIND;
   const completionNote = editedCompletionNote === undefined ? task.completionNote ?? null : editedCompletionNote;
   const canCorrectNote = task.status === TASK_DONE && task.taskKind !== FOLLOW_UP_KIND;
 
@@ -153,11 +155,23 @@ export default function TaskCompletionModal({
 
   const saveProgress = async () => {
     if (busy || closed) return;
-    if (!note.trim() && files.length === 0) { setProblem("شرح کار یا فایل پیوست را وارد کنید."); return; }
+    const nextAction = financial && nextOn ? { text: nextText.trim(), date: dueDate } : undefined;
+    if (nextAction && (!nextAction.text || !nextAction.date)) {
+      setProblem("شرح و تاریخ اقدام بعدی را وارد کنید.");
+      return;
+    }
+    if (!note.trim() && files.length === 0 && !nextAction) {
+      setProblem(financial ? "نتیجهٔ پیگیری یا اقدام بعدی را وارد کنید." : "شرح کار یا فایل پیوست را وارد کنید.");
+      return;
+    }
     setPosting(true); setProblem(null);
     try {
-      await tasksApi.addWorkLog(task.id, note, files);
+      await tasksApi.addWorkLog(task.id, note, files, nextAction);
       setNote(""); setFiles([]); setHistoryVersion((n) => n + 1);
+      if (nextAction) {
+        setNextOn(false); setNextText(""); setDueDate("");
+        onProgressSaved?.();
+      }
     } catch (err) {
       setProblem(err instanceof Error ? err.message : "ثبت شرح کار ممکن نشد.");
     } finally { setPosting(false); }
@@ -182,7 +196,7 @@ export default function TaskCompletionModal({
   const chosenMode: HandoffMode = modes.includes(mode) ? mode : "SELF";
   const forSelf = chosenMode === "SELF";
 
-  const handoff: HandoffBody | null = nextOn ? {
+  const handoff: HandoffBody | null = nextOn && !financial ? {
     mode: chosenMode,
     recipientUserId: forSelf ? "" : recipient,
     // Yourself: the next step, in its own words. A colleague: «شرح اقدام» is the
@@ -197,6 +211,10 @@ export default function TaskCompletionModal({
 
   const send = () => {
     if (busy || closed) return;
+    if (financial && nextOn) {
+      setProblem("برای ادامهٔ پیگیری، نتیجه و اقدام بعدی را ثبت کنید. برای اتمام، گزینهٔ اقدام بعدی را بردارید.");
+      return;
+    }
     // Asked here as well as on the server, so nothing is ticked off before the
     // person learns that the second half could not be sent.
     if (handoff) {
@@ -241,7 +259,7 @@ export default function TaskCompletionModal({
     <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-xl border border-slate-200 max-h-[90vh] flex flex-col" role="dialog" aria-modal="true" aria-label={workLogEnabled ? "شرح کار و انجام وظیفه" : "ثبت انجام کار"} dir="rtl">
         <div className="flex items-center justify-between px-5 py-3 border-b border-hairline shrink-0">
-          <h3 className="font-bold text-sm text-slate-800">{workLogEnabled ? "شرح کار و انجام وظیفه" : "ثبت انجام کار"}</h3>
+          <h3 className="font-bold text-sm text-slate-800">{financial ? "پیگیری مالی" : workLogEnabled ? "شرح کار و انجام وظیفه" : "ثبت انجام کار"}</h3>
           <button
             type="button"
             onClick={onCancel}
@@ -306,7 +324,7 @@ export default function TaskCompletionModal({
           )}
           <div>
             <label htmlFor="task-completion-note" className="block text-xs font-medium text-slate-700 mb-1">
-              {DETAIL_LABELS.completionNote} <span className="text-faint">(اختیاری)</span>
+              {financial ? "نتیجهٔ پیگیری" : DETAIL_LABELS.completionNote} <span className="text-faint">(اختیاری)</span>
             </label>
             <textarea
               id="task-completion-note"
@@ -314,7 +332,7 @@ export default function TaskCompletionModal({
               value={note}
               onChange={(e) => setNote(e.target.value)}
               rows={4}
-              placeholder="چه کاری انجام شد؟"
+              placeholder={financial ? "نتیجهٔ تماس یا هماهنگی چه بود؟" : "چه کاری انجام شد؟"}
               className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm text-right resize-y focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 transition"
             />
             <div className="mt-1.5 space-y-1" data-completion-files>
@@ -342,7 +360,22 @@ export default function TaskCompletionModal({
             </div>
           </div>
 
-          <div className="border-t border-hairline pt-3 space-y-2" data-completion-handoff>
+          {financial ? (
+            <div className="border-t border-hairline pt-3 space-y-2">
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700">
+                <input type="checkbox" checked={nextOn} onChange={(e) => setNextOn(e.target.checked)} />
+                تعیین اقدام بعدی
+              </label>
+              {nextOn && (
+                <div className="space-y-2">
+                  <label htmlFor="finance-next-action" className="block text-xs text-slate-700">در پیگیری بعدی چه کاری انجام شود؟</label>
+                  <textarea id="finance-next-action" className={field} rows={2} maxLength={2000}
+                    value={nextText} onChange={(e) => setNextText(e.target.value)} />
+                  <ShamsiDatePicker label="تاریخ اقدام بعدی" required value={dueDate} onChange={setDueDate} compact />
+                </div>
+              )}
+            </div>
+          ) : <div className="border-t border-hairline pt-3 space-y-2" data-completion-handoff>
             <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
               <input
                 type="checkbox"
@@ -441,7 +474,7 @@ export default function TaskCompletionModal({
                 )}
               </div>
             )}
-          </div>
+          </div>}
 
           </fieldset>}
 
@@ -459,7 +492,7 @@ export default function TaskCompletionModal({
           >
             {closed ? "بستن" : "انصراف"}
           </button>
-          {workLogEnabled && !closed && <button type="button" id="task-progress-confirm" onClick={() => void saveProgress()} disabled={busy} className="px-3 py-1.5 rounded-lg text-xs bg-sky-600 text-white hover:bg-sky-700 disabled:opacity-60">{posting ? "در حال ثبت…" : "ثبت شرح کار (بدون اتمام)"}</button>}
+          {workLogEnabled && !closed && <button type="button" id="task-progress-confirm" onClick={() => void saveProgress()} disabled={busy} className="px-3 py-1.5 rounded-lg text-xs bg-sky-600 text-white hover:bg-sky-700 disabled:opacity-60">{posting ? "در حال ثبت…" : financial ? (nextOn ? "ثبت نتیجه و اقدام بعدی" : "ثبت نتیجهٔ پیگیری") : "ثبت شرح کار (بدون اتمام)"}</button>}
           {!closed && <>
           <button
             type="button"

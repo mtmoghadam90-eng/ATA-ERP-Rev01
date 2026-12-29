@@ -176,6 +176,8 @@ export interface TaskWorkLog {
   taskId: string;
   kind: string;
   text: string | null;
+  nextActionText?: string | null;
+  nextActionDateJalali?: string | null;
   attachments: ActivityAttachment[];
   authorUserId: string;
   authorName: string;
@@ -189,8 +191,8 @@ export const tasksApi = {
     api.put<{ contactResult: string | null }>(`/api/tasks/${id}/contact-result`, { contactResult, previousResult }),
   workLogs: (id: string, page = 1, signal?: AbortSignal) =>
     api.get<{ rows: TaskWorkLog[]; hasMore: boolean }>(`/api/tasks/${id}/work-logs`, { page }, signal),
-  addWorkLog: (id: string, text: string, attachments: ActivityAttachment[]) =>
-    api.post<{ row: TaskWorkLog }>(`/api/tasks/${id}/work-logs`, { text, attachments }).then((r) => r.row),
+  addWorkLog: (id: string, text: string, attachments: ActivityAttachment[], nextAction?: { text: string; date: string }) =>
+    api.post<{ row: TaskWorkLog }>(`/api/tasks/${id}/work-logs`, { text, attachments, nextAction }).then((r) => r.row),
   list: (query: Record<string, string | number | boolean | undefined>, signal?: AbortSignal) =>
     api.get<ListResponse<TaskRow>>("/api/tasks", query, signal),
 

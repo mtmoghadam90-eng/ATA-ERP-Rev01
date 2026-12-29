@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { getDb } from "../db";
 import { TRIGGER_ENTITY, WorkflowTriggerType } from "../../utils/workflowTriggers";
 import { AuthUser } from "../auth";
@@ -14,7 +15,7 @@ import {
 import { escalationFor } from "../../utils/workflowEscalation";
 import { isChannel, messageVariableRefusal, renderTemplate } from "../../utils/messaging";
 import { messageVariables, queueForCustomer } from "./messaging/messageService";
-import { FINISHED_TASK_STATUSES, normalizeTaskKind } from "../../utils/salesFollowUp";
+import { FINANCIAL_FOLLOW_UP_KIND, FINISHED_TASK_STATUSES, normalizeTaskKind } from "../../utils/salesFollowUp";
 
 /**
  * Workflow automation system.
@@ -34,11 +35,13 @@ import { FINISHED_TASK_STATUSES, normalizeTaskKind } from "../../utils/salesFoll
 export type { WorkflowRule } from "../../types";
 import type { WorkflowRule } from "../../types";
 import { TASK_TODO } from "../../utils/workBoard";
+import { PROFORMA_TECHNICAL_TYPE } from "../../utils/moduleStatuses";
 import { resolveAssignee as sharedResolveAssignee } from "./assigneeLookup";
 import { notifyStaff, queueStaffMessage } from "./staffNotifications";
 import { STAFF_SKIP_LABELS } from "../../utils/staffNotifications";
 import { deadlineDelivery } from "../../utils/workflowSchedule";
 import { afterCommit } from "../afterCommit";
+import { createFinanceFollowUp, financeFollowUpKey } from "./financeFollowUp";
 
 
 /**
@@ -146,6 +149,11 @@ export async function executeRule(
     for (const action of rule.actions) {
       if (action.type === "create_task" && action.taskConfig) {
         const config = action.taskConfig;
+        const taskKind = normalizeTaskKind(config.taskKind);
+        const financial = taskKind === FINANCIAL_FOLLOW_UP_KIND;
+        if (financial && rule.triggerType === "proforma_outcome_change"
+          && (enrichedPayload.proformaType === PROFORMA_TECHNICAL_TYPE
+            || !["تأیید شده (برنده)", "نیمه برنده"].includes(enrichedPayload.newOutcome))) continue;
 
         /*
          * What this firing becomes if it has been ignored long enough.
@@ -161,10 +169,11 @@ export async function executeRule(
         // Resolve assignee — the escalated one wins where there is one, and it
         // goes through exactly the same token resolution, so «مدیر خرید» can be
         // named as MODULE_RESPONSIBLE_purchaseOrders here as anywhere else.
-        let finalAssignedTo = escalation.assignedTo || config.assignedTo || "admin";
+        let finalAssignedTo = escalation.assignedTo || config.assignedTo
+          || (financial ? "MODULE_RESPONSIBLE_transactions" : "admin");
         if (finalAssignedTo.startsWith("MODULE_RESPONSIBLE_")) {
           const mod = finalAssignedTo.replace("MODULE_RESPONSIBLE_", "");
-          finalAssignedTo = settings?.moduleResponsibles?.[mod] || "admin";
+          finalAssignedTo = settings?.moduleResponsibles?.[mod] || (financial ? "" : "admin");
         } else if (finalAssignedTo === "SALES_EXPERT") {
           if (enrichedPayload.projectId) {
             // The project's sales expert — a name held in its own column. This
@@ -183,9 +192,19 @@ export async function executeRule(
         // Both date columns, through the one place that maps between the two
         // calendars. Only the Jalali half was written, so every automatic task
         // had a NULL `dueDate` and fell out of every due-date sort and filter.
-        const dueDate = addDaysToShamsi(getTodayShamsi(), config.dueDaysOffset || 0);
+        const today = getTodayShamsi();
+        const dueDate = addDaysToShamsi(today, config.dueDaysOffset || 0);
         const assignee = await resolveAssignee(finalAssignedTo);
-        const taskKind = normalizeTaskKind(config.taskKind);
+        if (financial && !assignee.assignedToUserId) {
+          await notifyModuleResponsible(
+            "transactions",
+            "مسئول پیگیری مالی تعیین نشده است",
+            `وظیفهٔ مالی قانون «${rule.name}» ایجاد نشد. یک کاربر فعال را به‌عنوان مسئول قانون تعیین کنید.`,
+            user,
+            enrichedPayload.projectId,
+          );
+          continue;
+        }
 
         /*
          * What the task is *about*, which is not always the project.
@@ -247,7 +266,7 @@ export async function executeRule(
               }
             : null;
 
-        if (config.skipIfOpenSameKind && sameWork) {
+        if (!financial && config.skipIfOpenSameKind && sameWork) {
           const open = await db.task.findFirst({
             where: {
               ...sameWork,
@@ -304,40 +323,44 @@ export async function executeRule(
         }
 
         // Create task
-        const created = await db.task.create({
-          data: {
-            title:
-              replaceTemplateVars(config.titleTemplate, enrichedPayload) ||
-              `وظیفه خودکار: ${rule.name}`,
-            description: replaceTemplateVars(config.descTemplate, enrichedPayload) || "",
-            ...expandDateFields({ dueDate }, ["dueDate"]),
-            priority: escalation.priority || config.priority || "متوسط",
-            status: TASK_TODO,
-            taskKind,
-            assignedToUserId: assignee.assignedToUserId,
-            assignedToName: assignee.assignedToName,
-            ...related,
-            /*
-             * Where this task came from, so the rule can close its own
-             * reminder when the record stops matching it.
-             *
-             * Stamped on every rule-raised task, not only where
-             * `closeWhenResolved` is on: the flag can be switched on next
-             * month, and a task raised before that would otherwise be one the
-             * resolver could never find. It is also simply the truth about the
-             * row, and «چه چیزی این وظیفه را ساخت» is worth answering.
-             *
-             * The entity is the record the rule **fired on**, which is not
-             * `relatedToType`/`relatedToId` above: those say what the task is
-             * about for the person reading it, and for a purchase-order rule
-             * that is usually the project.
-             */
-            workflowRuleId: rule.id ?? null,
-            workflowRuleName: rule.name ?? null,
-            workflowEntityType: enrichedPayload.entityType ?? related.relatedToType ?? null,
-            workflowEntityId: enrichedPayload.entityId ?? related.relatedToId ?? null,
-          },
-        });
+        const data: Prisma.TaskUncheckedCreateInput = {
+          title:
+            replaceTemplateVars(config.titleTemplate, enrichedPayload) ||
+            `وظیفه خودکار: ${rule.name}`,
+          description: replaceTemplateVars(config.descTemplate, enrichedPayload) || "",
+          ...expandDateFields({ dueDate }, ["dueDate"]),
+          priority: escalation.priority || config.priority || "متوسط",
+          status: TASK_TODO,
+          taskKind,
+          assignedToUserId: assignee.assignedToUserId,
+          assignedToName: assignee.assignedToName,
+          ...related,
+          /*
+           * Where this task came from, so the rule can close its own
+           * reminder when the record stops matching it.
+           *
+           * Stamped on every rule-raised task, not only where
+           * `closeWhenResolved` is on: the flag can be switched on next
+           * month, and a task raised before that would otherwise be one the
+           * resolver could never find. It is also simply the truth about the
+           * row, and «چه چیزی این وظیفه را ساخت» is worth answering.
+           *
+           * The entity is the record the rule **fired on**, which is not
+           * `relatedToType`/`relatedToId` above: those say what the task is
+           * about for the person reading it, and for a purchase-order rule
+           * that is usually the project.
+           */
+          workflowRuleId: rule.id ?? null,
+          workflowRuleName: rule.name ?? null,
+          workflowEntityType: enrichedPayload.entityType ?? related.relatedToType ?? null,
+          workflowEntityId: enrichedPayload.entityId ?? related.relatedToId ?? null,
+        };
+        const key = financial ? await financeFollowUpKey(rule.triggerType, rule.id, enrichedPayload, db) : null;
+        if (financial && (!key || !related.relatedToId)) continue;
+        const created = key
+          ? await createFinanceFollowUp({ ...data, financeFollowUpKey: key }, enrichedPayload.projectId ?? null, user, today, db)
+          : await db.task.create({ data });
+        if (!created) continue;
 
         /*
          * And the person it landed on, on their phone.
@@ -715,9 +738,10 @@ export async function enrichPayload(payload: any, triggerType: string, db: any =
       // still resolve SALES_EXPERT: the follow-up belongs to the document and
       // its owner belongs to the job, and a payload carrying only the first
       // leaves the assignee falling back to «admin».
-      select: { proformaNumber: true, projectId: true, customerId: true },
+      select: { proformaNumber: true, projectId: true, customerId: true, proformaType: true },
     });
     if (pf) {
+      enriched.proformaType = pf.proformaType;
       if (!enriched.proformaNumber) enriched.proformaNumber = pf.proformaNumber;
       if (!enriched.projectId && pf.projectId) enriched.projectId = pf.projectId;
       if (!enriched.customerId && pf.customerId) enriched.customerId = pf.customerId;

@@ -7,6 +7,9 @@ interface ReleaseNote {
 // Add new releases at the top with a higher ID, even for releases on the same day.
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { id: 41, date: '2026-12-29', changes: [
+    { title: 'پیگیری مالی در اتوماسیون و کارتابل', description: 'در اتوماسیون و ورک‌فلو، برای رویداد برنده‌شدن پیش‌فاکتور یا «تحویل کامل پروژه به مشتری»، اقدام «ایجاد وظیفه» از نوع «پیگیری مالی» تعریف کنید. نتیجه و تاریخ اقدام بعدی در کارتابل و در فعالیت‌های مالی پروژه ثبت می‌شود.' },
+  ] },
   { id: 40, date: '2026-12-29', changes: [
     { title: 'توضیحات باخت و لغو پروژه', description: 'توضیحات علت باخت و لغو را می‌توانید در فرم پروژه یا پنجرهٔ وضعیت ردیف‌های پیش‌فاکتور ثبت کنید. متن هر مورد در پروندهٔ همان پروژه ذخیره می‌شود و در هر دو فرم قابل ویرایش است.' },
   ] },
