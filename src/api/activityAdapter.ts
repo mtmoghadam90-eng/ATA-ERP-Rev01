@@ -69,7 +69,7 @@ function referralToView(ref: ActivityReferralRow): ProjectReferral {
   };
 }
 
-function activityToView(act: ActivityRow): ProjectActivity {
+function activityToView(act: ActivityRow, activitiesById: ReadonlyMap<string, ActivityRow>): ProjectActivity {
   /*
    * The JSON column when it has anything, the three original columns
    * otherwise — never both, since the first entry of the list *is* what those
@@ -78,6 +78,9 @@ function activityToView(act: ActivityRow): ProjectActivity {
   const attachments = parseAttachments(act.attachments, {
     name: act.attachmentName, size: act.attachmentSize, url: act.attachmentUrl,
   });
+  // Both entry points store the parent ID. If only that ID is returned, the
+  // message already loaded in this category can supply the existing quote.
+  const replyTo = act.replyTo ?? (act.replyToId ? activitiesById.get(act.replyToId) : undefined);
   return {
     id: act.id,
     text: act.text,
@@ -91,12 +94,12 @@ function activityToView(act: ActivityRow): ProjectActivity {
     // One message can name several colleagues, and each is its own request.
     referrals: (act.referrals ?? []).map(referralToView),
     replyToId: act.replyToId,
-    replyTo: act.replyTo
+    replyTo: replyTo
       ? {
-        id: act.replyTo.id,
-        text: act.replyTo.text,
-        authorName: act.replyTo.authorName,
-        createdAt: act.replyTo.createdAt,
+        id: replyTo.id,
+        text: replyTo.text,
+        authorName: replyTo.authorName,
+        createdAt: replyTo.createdAt,
       }
       : null,
     // The chips, and how many have seen it. Both default rather than being
@@ -111,6 +114,8 @@ function activityToView(act: ActivityRow): ProjectActivity {
 
 /** A category group with its feed, in the shape the modal's markup expects. */
 export function groupToView(row: CategoryGroupRow): ProjectCategoryGroup {
+  const activities = row.activities ?? [];
+  const activitiesById = new Map(activities.map(activity => [activity.id, activity]));
   return {
     id: row.id,
     projectId: row.projectId,
@@ -121,6 +126,6 @@ export function groupToView(row: CategoryGroupRow): ProjectCategoryGroup {
     endDate: row.endDateJalali ?? null,
     memberUserIds: parseMemberIds(row.memberUserIds),
     createdByUserId: row.createdByUserId ?? null,
-    activities: (row.activities ?? []).map(activityToView),
+    activities: activities.map(activity => activityToView(activity, activitiesById)),
   };
 }

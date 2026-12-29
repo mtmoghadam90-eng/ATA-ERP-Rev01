@@ -7,6 +7,9 @@ interface ReleaseNote {
 // Add new releases at the top with a higher ID, even for releases on the same day.
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { id: 39, date: '2026-12-29', changes: [
+    { title: 'نمایش پیام اصلی در پاسخ ارجاع', description: 'پاسخ ثبت‌شده در پنجرهٔ ارجاع، در فعالیت‌های پروژه به همان شکل پاسخ مستقیم و با نقل‌قول پیام اصلی نمایش داده می‌شود.' },
+  ] },
   { id: 38, date: '2026-12-28', changes: [
     { title: 'یادآوری سررسید وظیفه و ارجاع در پیام‌رسان', description: 'در اتوماسیون و ورک‌فلو، اقدام «ارسال اعلان» در قانون سررسید را باز کنید. در «روش دریافت یادآوری» می‌توانید اعلان داخل ERP، پیام‌رسان، یا هر دو را انتخاب کنید.' },
   ] },
