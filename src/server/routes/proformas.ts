@@ -166,7 +166,19 @@ export function registerProformaRoutes(app: express.Express, deps: RouteDeps): v
     const user = await deps.requireKeyAccess(req, res, KEY, "write");
     if (!user) return;
     try {
-      const proforma = await updateProforma(req.params.id, pickInput(req.body), user, getTodayShamsi());
+      const input = pickInput(req.body);
+      const notes = req.body?.projectOutcomeNotes;
+      if (notes !== undefined) {
+        const validNote = (value: unknown) => value === undefined || value === null || typeof value === "string";
+        if (!notes || typeof notes.projectId !== "string" || !validNote(notes.lossNotes) || !validNote(notes.cancellationNotes)) {
+          res.status(400).json({ success: false, error: "توضیحات نتیجهٔ پروژه معتبر نیست." });
+          return;
+        }
+        input.projectOutcomeNotes = {
+          projectId: notes.projectId, lossNotes: notes.lossNotes, cancellationNotes: notes.cancellationNotes,
+        };
+      }
+      const proforma = await updateProforma(req.params.id, input, user, getTodayShamsi());
       if (!proforma) {
         res.status(403).json({ success: false, error: "شما اجازه تغییر این پیش‌فاکتور را ندارید." });
         return;

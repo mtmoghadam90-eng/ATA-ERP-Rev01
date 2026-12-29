@@ -1,4 +1,5 @@
 import { ListResponse, api } from "./client";
+import type { ProjectOutcomeNotes } from "../utils/projectOutcomeNotes";
 
 /**
  * Proforma endpoints.
@@ -116,6 +117,7 @@ export interface ProformaRow {
 }
 
 export interface ProformaDetail extends Omit<ProformaRow, "items"> {
+  project: (NonNullable<ProformaRow["project"]> & ProjectOutcomeNotes) | null;
   showOriginFlags: boolean;
   contactCustomerId: string | null;
   contactPrefix: string | null;
@@ -142,6 +144,7 @@ export interface ProformaReferences {
 }
 
 export interface ProformaWriteInput {
+  projectOutcomeNotes?: ProjectOutcomeNotes & { projectId: string };
   advisorDraftId?: string;
   proformaNumber?: string;
   proformaType?: string;

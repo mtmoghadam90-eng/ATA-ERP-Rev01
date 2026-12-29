@@ -7,6 +7,9 @@ interface ReleaseNote {
 // Add new releases at the top with a higher ID, even for releases on the same day.
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { id: 40, date: '2026-12-29', changes: [
+    { title: 'توضیحات باخت و لغو پروژه', description: 'توضیحات علت باخت و لغو را می‌توانید در فرم پروژه یا پنجرهٔ وضعیت ردیف‌های پیش‌فاکتور ثبت کنید. متن هر مورد در پروندهٔ همان پروژه ذخیره می‌شود و در هر دو فرم قابل ویرایش است.' },
+  ] },
   { id: 39, date: '2026-12-29', changes: [
     { title: 'نمایش پیام اصلی در پاسخ ارجاع', description: 'پاسخ ثبت‌شده در پنجرهٔ ارجاع، در فعالیت‌های پروژه به همان شکل پاسخ مستقیم و با نقل‌قول پیام اصلی نمایش داده می‌شود.' },
   ] },

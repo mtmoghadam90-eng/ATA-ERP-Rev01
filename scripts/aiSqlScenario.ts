@@ -1312,6 +1312,57 @@ try{
   assert.deepEqual(withoutProjection.activities.find(row => row.text === fromReferral)?.replyTo, quote);
   assert.equal(withoutProjection.activities.find(row => row.id === independent.id)?.replyTo, null);
   console.log("Referral reply integration: both entry points display the original quote in chronological order.");
+
+  const outcomeProject = await projectFixture("CI-OUTCOME-NOTES", u.id);
+  const outcomeProforma = await db.proforma.create({
+    data: { proformaNumber: "CI-OUTCOME-NOTES-C1", customerId: testCustomer.id, projectId: outcomeProject.id, status: "پیش‌نویس" },
+  });
+  const dealPath = `/projects/${outcomeProject.id}`;
+  const offerPath = `/proformas/${outcomeProforma.id}`;
+  const records = async (path: string, userId: string, body?: object) => {
+    const response = await fetch(projectApi + path, {
+      method: body ? "PUT" : "GET",
+      headers: { "content-type": "application/json", "x-ci-user": userId },
+      ...(body && { body: JSON.stringify(body) }),
+    });
+    return { status: response.status, data: await response.json() };
+  };
+  const offerLine = { productName: "فلومتر آزمایشی", quantity: 1, unitPriceRial: 100, unitCost: 60 };
+  const lossNotes = "مشتری پیشنهاد رقیب را به‌دلیل قیمت پذیرفت.\nقیمت رقیب در تماس تلفنی تأیید شد.";
+  const lostSave = await records(offerPath, u.id, {
+    items: [{ ...offerLine, status: "بازنده", lossReason: "قیمت بالا" }],
+    projectOutcomeNotes: { projectId: outcomeProject.id, lossNotes },
+  });
+  assert.equal(lostSave.status, 200, JSON.stringify(lostSave.data));
+  const lostProject = (await records(dealPath, u.id)).data.project;
+  assert.equal(lostProject.status, "باخته");
+  assert.equal(lostProject.lossReason, "قیمت بالا");
+  assert.equal(lostProject.lossNotes, lossNotes);
+  const editedLoss = await records(dealPath, u.id, { lossNotes: "نتیجهٔ تماس دوم هم ثبت شد." });
+  assert.equal(editedLoss.status, 200);
+  assert.equal((await records(offerPath, u.id)).data.proforma.project.lossNotes, "نتیجهٔ تماس دوم هم ثبت شد.");
+  assert.equal((await records(offerPath, noProjects.id)).data.proforma.project.lossNotes, undefined);
+  const refusedNotes = await records(offerPath, noProjects.id, {
+    projectOutcomeNotes: { projectId: outcomeProject.id, lossNotes: "بدون مجوز پروژه" },
+  });
+  assert.equal(refusedNotes.status, 403);
+  const staleNotes = await records(offerPath, u.id, {
+    projectOutcomeNotes: { projectId: other.id, cancellationNotes: "به پروژهٔ اشتباه" },
+  });
+  assert.equal(staleNotes.status, 400);
+  const cancellationNotes = "خرید از برنامهٔ کارفرما خارج شد.";
+  const cancelledSave = await records(offerPath, u.id, {
+    items: [{ ...offerLine, status: "لغو شده" }],
+    projectOutcomeNotes: { projectId: outcomeProject.id, cancellationNotes },
+  });
+  assert.equal(cancelledSave.status, 200, JSON.stringify(cancelledSave.data));
+  const cancelledProject = (await records(dealPath, u.id)).data.project;
+  assert.equal(cancelledProject.status, "لغو شده");
+  assert.equal(cancelledProject.cancellationNotes, cancellationNotes);
+  assert.equal(cancelledProject.lossNotes, "نتیجهٔ تماس دوم هم ثبت شد.");
+  assert.equal((await records(dealPath, u.id, { cancellationNotes: "" })).status, 200);
+  assert.equal((await records(offerPath, u.id)).data.proforma.project.cancellationNotes, null);
+  console.log("Project outcome notes integration: independent loss and cancellation notes round-trip through both forms.");
   console.log("AI SQL integration: migrations, private histories, temporary attachments, permissions and spending controls passed.");
 }finally{
   await Promise.all(orderUploadFixturePaths.map(filename => unlink(filename).catch(() => undefined)));

@@ -2,6 +2,7 @@ import type { ProjectItemOption } from "../utils/projectItemOptions";
 import { ListResponse, api } from "./client";
 import type { calculateProjectFinance } from "../utils/finance";
 import type { ActivityAttachment } from "../utils/attachments";
+import type { ProjectOutcomeNotes } from "../utils/projectOutcomeNotes";
 
 /**
  * Project endpoints.
@@ -181,7 +182,7 @@ export interface LinkedCustomer {
   lastName?: string | null;
 }
 
-export interface ProjectDetail extends ProjectRow {
+export interface ProjectDetail extends ProjectRow, ProjectOutcomeNotes {
   description: string | null;
   /** Non-technical proformas — what decides who owns the loss reason. */
   pricedProformaCount?: number;
@@ -214,7 +215,7 @@ export interface ProjectReferences {
   total: number;
 }
 
-export interface ProjectWriteInput {
+export interface ProjectWriteInput extends ProjectOutcomeNotes {
   messagingContactId?: string | null;
   messagingChannel?: string | null;
   suppressAutoMessages?: boolean;

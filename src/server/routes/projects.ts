@@ -33,7 +33,7 @@ function safeEntryName(name: string): string {
  */
 
 const WRITABLE: (keyof ProjectInput)[] = [
-  "code", "name", "customerId", "status", "lossReason", "description",
+  "code", "name", "customerId", "status", "lossReason", "lossNotes", "cancellationNotes", "description",
   "estimatedValueRial", "probabilityPercent", "marketingChannel", "adCampaignId", "leadQuality",
   "referrerName", "referrerCustomerId", "commissionBasis", "commissionRate",
   "communicationMethod", "customerInquiryNumber",
