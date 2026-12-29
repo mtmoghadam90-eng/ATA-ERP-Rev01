@@ -18,6 +18,9 @@ import bcrypt from "bcryptjs";
 import { getDb, disconnectDb } from "../src/server/db";
 import { findAuthUser } from "../src/server/services/userService";
 import { registerProjectRoutes } from "../src/server/routes/projects";
+import { registerActivityRoutes } from "../src/server/routes/activities";
+import { groupToView } from "../src/api/activityAdapter";
+import type { CategoryGroupRow } from "../src/api/projects";
 import { registerAssistantRoutes } from "../src/server/routes/assistant";
 import { checkKeyAccess } from "../src/server/auth";
 import { invalidateSettingsCache } from "../src/server/settings";
@@ -300,6 +303,7 @@ const routeDeps: Parameters<typeof registerAssistantRoutes>[1] = {
 };
 registerAssistantRoutes(app, routeDeps);
 registerProjectRoutes(app, routeDeps);
+registerActivityRoutes(app, routeDeps);
 registerProformaRoutes(app, routeDeps);
 const server=app.listen(0,"127.0.0.1");await once(server,"listening");
 const a=server.address();if(!a||typeof a==="string")throw new Error("app address");
@@ -1267,6 +1271,47 @@ try{
   assert.ok(reminderNotices.every(notice => notice.userId === u.id));
   assert.equal(await db.moduleNotification.count({ where: { userId: v.id, title: "مهلت ارجاع نزدیک است" } }), 0);
   console.log("Workflow deadline integration: ERP, messenger-only and combined delivery passed.");
+
+  const replyGroup = await db.projectCategoryGroup.create({ data: {
+    projectId: advisorProject.id, categoryId: randomUUID(), categoryName: "آزمون پاسخ ارجاع",
+  } });
+  const original = await db.projectActivity.create({ data: {
+    groupId: replyGroup.id, authorUserId: u.id, authorName: "کارشناس پروژه",
+    text: "امکان ساخت این قطعه بررسی شود.", createdAt: new Date("2025-01-01T10:00:00Z"),
+  } });
+  const replyReferral = await db.projectReferral.create({ data: {
+    activityId: original.id, assignedByUserId: u.id, assignedToUserId: v.id, actionRequired: original.text,
+  } });
+  const independent = await db.projectActivity.create({ data: {
+    groupId: replyGroup.id, text: "فعالیت مستقل", createdAt: new Date("2025-01-01T11:00:00Z"),
+  } });
+  const projectApi = `http://127.0.0.1:${a.port}/api`;
+  const postReply = (path: string, userId: string, body: object) => fetch(projectApi + path, {
+    method: "POST", headers: { "content-type": "application/json", "x-ci-user": userId }, body: JSON.stringify(body),
+  });
+  const fromReferral = "پاسخ از پنجرهٔ ارجاع";
+  const fromActivity = "پاسخ از فعالیت‌های پروژه";
+  const sent = await postReply(`/referrals/${replyReferral.id}/messages`, v.id, { text: fromReferral });
+  assert.equal(sent.status, 201);
+  const directReply = await postReply("/activities", u.id, { groupId: replyGroup.id, replyToId: original.id, text: fromActivity });
+  assert.equal(directReply.status, 201);
+  const historyResponse = await fetch(`${projectApi}/projects/${advisorProject.id}/category-groups`, { headers: { "x-ci-user": u.id } });
+  assert.equal(historyResponse.status, 200);
+  const historyData: { groups: CategoryGroupRow[] } = await historyResponse.json();
+  const storedGroup = historyData.groups.find(row => row.id === replyGroup.id)!;
+  const viewedGroup = groupToView(storedGroup);
+  assert.deepEqual(viewedGroup.activities.slice(0, 2).map(row => row.id), [original.id, independent.id]);
+  assert.equal(viewedGroup.activities.length, 4, "each reply appears once in its chronological position");
+  const quote = { id: original.id, text: original.text, authorName: original.authorName, createdAt: original.createdAt.toISOString() };
+  for (const text of [fromReferral, fromActivity]) {
+    assert.deepEqual(viewedGroup.activities.find(row => row.text === text)?.replyTo, quote);
+  }
+  const withoutProjection = groupToView({
+    ...storedGroup, activities: storedGroup.activities.map(row => ({ ...row, replyTo: null })),
+  });
+  assert.deepEqual(withoutProjection.activities.find(row => row.text === fromReferral)?.replyTo, quote);
+  assert.equal(withoutProjection.activities.find(row => row.id === independent.id)?.replyTo, null);
+  console.log("Referral reply integration: both entry points display the original quote in chronological order.");
   console.log("AI SQL integration: migrations, private histories, temporary attachments, permissions and spending controls passed.");
 }finally{
   await Promise.all(orderUploadFixturePaths.map(filename => unlink(filename).catch(() => undefined)));
