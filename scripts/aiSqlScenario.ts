@@ -1315,7 +1315,10 @@ try{
 
   const outcomeProject = await projectFixture("CI-OUTCOME-NOTES", u.id);
   const outcomeProforma = await db.proforma.create({
-    data: { proformaNumber: "CI-OUTCOME-NOTES-C1", customerId: testCustomer.id, projectId: outcomeProject.id, status: "پیش‌نویس" },
+    data: {
+      proformaNumber: "CI-OUTCOME-NOTES-C1", customerId: testCustomer.id,
+      projectId: outcomeProject.id, status: "پیش‌نویس", issueDate: testDate,
+    },
   });
   const dealPath = `/projects/${outcomeProject.id}`;
   const offerPath = `/proformas/${outcomeProforma.id}`;
