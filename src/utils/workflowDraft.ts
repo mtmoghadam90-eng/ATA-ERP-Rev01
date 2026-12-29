@@ -1,5 +1,6 @@
 import type { WorkflowRule } from "../types";
 import { TASK_PRIORITIES } from "./moduleStatuses";
+import { FINANCIAL_FOLLOW_UP_KIND, TASK_KINDS, type TaskKind } from "./salesFollowUp";
 import {
   ENRICHED_PAYLOAD_VARIABLES, NOTIFICATION_RECIPIENTS, RESPONSIBLE_MODULES, SCHEDULE_MODEL_FIELDS,
   isNotificationRecipient,
@@ -182,7 +183,7 @@ export function workflowCatalogue(templates: readonly { id: string; name: string
     "",
     "## مقادیر مجاز taskConfig",
     `  priority: ${TASK_PRIORITIES.join(" | ")}`,
-    "  taskKind: GENERAL | SALES_FOLLOW_UP",
+    `  taskKind: ${TASK_KINDS.join(" | ")}`,
     "  dueDaysOffset: عدد صحیح نامنفی — چند روز بعد از اجرای قانون سررسید شود",
     "  skipIfOpenSameKind: true | false",
     // The reminder retires itself when the record stops matching. Worth the
@@ -253,6 +254,11 @@ export function buildWorkflowDraftPrompt(
     "   فقط وقتی refusal بده که حتی با این فیلدها هم نتوان خواسته را گفت.",
     // The sanitiser downgrades one raised elsewhere, but a rule the model never
     // writes is a warning the person never has to read.
+    "برای وظیفهٔ پیگیری پیش‌پرداخت، وصول مطالبات یا تسویه، action.type=create_task و taskKind=FINANCIAL_FOLLOW_UP است.",
+    "با «بعد از برنده‌شدن پیش‌فاکتور»، از proforma_outcome_change و شرط newOutcome equals تأیید شده (برنده) استفاده کن. نیمه برنده را فقط در صورت درخواست کاربر اضافه کن.",
+    "با «بعد از تحویل، تسویه را پیگیری کن» از project_delivery_completed استفاده کن. این رویداد رسیدن همهٔ اقلام برنده به مشتری است و شرط وضعیت محموله لازم ندارد.",
+    "در پیگیری مالی، اگر مسئول دیگری تعیین نشده assignedTo=MODULE_RESPONSIBLE_transactions است. skipIfOpenSameKind=true و closeWhenResolved=false.",
+    "ثبت نتیجه، اقدام بعدی و سابقهٔ مالی بخشی از همین نوع وظیفه است. برای آن اقدام جداگانه یا ثبت تراکنش نساز.",
     "۳-ب) taskKind برابر SALES_FOLLOW_UP فقط وقتی مجاز است که خودِ رویداد یا",
     "   subject زمان‌بندی، یک پیش‌فاکتور را نام ببرد (proforma_*). پیگیری فروشی",
     "   که به پیش‌فاکتور وصل نباشد، ساخته می‌شود و از هیچ صفحه‌ای بسته نمی‌شود.",
@@ -307,7 +313,6 @@ const OPERATORS = WORKFLOW_OPERATORS.map((o) => o.value) as readonly string[];
  * read on the card as a notification to a module owner.
  */
 const ACTION_TYPES = WORKFLOW_ACTION_TYPES.map((a) => a.value);
-const TASK_KINDS = ["GENERAL", "SALES_FOLLOW_UP"] as const;
 
 export interface DraftContext {
   /** Template ids that actually exist — a `send_message` needs one of them. */
@@ -586,7 +591,9 @@ export function sanitizeDraftedRule(raw: unknown, ctx: DraftContext): DraftResul
         ? (config.priority as "پایین" | "متوسط" | "بالا" | "فوری")
         : "متوسط";
 
-      const assignedTo = text(config.assignedTo, 120);
+      const requestedFinancial = config.taskKind === FINANCIAL_FOLLOW_UP_KIND;
+      const assignedTo = text(config.assignedTo, 120)
+        || (requestedFinancial ? "MODULE_RESPONSIBLE_transactions" : "");
       if (!assignedTo) {
         warnings.push("مسئول وظیفه تعیین نشد؛ پیش از ذخیره آن را انتخاب کنید.");
       } else if (!isAssigneeToken(assignedTo)) {
@@ -596,7 +603,7 @@ export function sanitizeDraftedRule(raw: unknown, ctx: DraftContext): DraftResul
       }
 
       let taskKind = (TASK_KINDS as readonly string[]).includes(String(config.taskKind))
-        ? (config.taskKind as "GENERAL" | "SALES_FOLLOW_UP")
+        ? (config.taskKind as TaskKind)
         : "GENERAL";
       /*
        * Downgraded rather than refused: the rest of the rule is usually right
@@ -629,8 +636,8 @@ export function sanitizeDraftedRule(raw: unknown, ctx: DraftContext): DraftResul
           priority,
           dueDaysOffset: wholeNumber(config.dueDaysOffset, 0),
           taskKind,
-          skipIfOpenSameKind: config.skipIfOpenSameKind === true,
-          closeWhenResolved: config.closeWhenResolved === true,
+          skipIfOpenSameKind: requestedFinancial || config.skipIfOpenSameKind === true,
+          closeWhenResolved: !requestedFinancial && config.closeWhenResolved === true,
           escalateAfterOccurrences: wholeNumber(config.escalateAfterOccurrences, 0),
           /*
            * The priority is checked against the list, exactly as the ordinary

@@ -2,6 +2,9 @@ import { normalizeTagNumbers } from '../../utils/tagNumbers';
 import { specsWithoutImages } from '../../utils/specImages';
 import { Prisma } from "@prisma/client";
 import { getDb } from "../db";
+import { afterCommit } from "../afterCommit";
+import { projectDeliveredOn } from "../deliveryCompletion";
+import { loadSettings } from "../settings";
 import { ListQuery, ListResult, buildResult, paginationArgs, searchClause } from "../listing";
 import { AuthUser, hasPermission } from "../auth";
 import { expandDateFields, jalaliRangeFilter } from "../dates";
@@ -334,11 +337,46 @@ async function reconcileDeliveryStock(
   }
 }
 
+async function hasProjectDeliveryRules() {
+  const settings = await loadSettings();
+  return !!settings?.workflows?.some((rule) => rule.active && rule.triggerType === "project_delivery_completed");
+}
+
+async function deliveryTransaction<T>(
+  trackCompletion: boolean,
+  write: (tx: Prisma.TransactionClient) => Promise<T>,
+): Promise<T> {
+  const db = getDb();
+  if (!trackCompletion) return db.$transaction(write);
+  // Two partial consignments saved together must see each other's committed
+  // quantities before deciding which one made delivery complete.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await db.$transaction(write, { isolationLevel: "Serializable" });
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2034" || attempt >= 2) throw error;
+    }
+  }
+}
+
+async function fireProjectDeliveryCompleted(
+  delivery: { id: string; projectId: string },
+  actualDeliveryDate: string | null,
+  user: AuthUser,
+) {
+  if (!actualDeliveryDate) return;
+  await afterCommit("project delivery completed", () => processWorkflowRules(
+    "project_delivery_completed",
+    { deliveryId: delivery.id, projectId: delivery.projectId, actualDeliveryDate: actualDeliveryDate },
+    user,
+  ));
+}
+
 export async function createDelivery(input: DeliveryInput, user: AuthUser, todayJalali: string) {
   if (!allowed(user)) return null;
-  const db = getDb();
-
-  const delivery = await db.$transaction(async (tx) => {
+  const trackCompletion = await hasProjectDeliveryRules();
+  const result = await deliveryTransaction(trackCompletion, async (tx) => {
+    const deliveredBefore = trackCompletion && await projectDeliveredOn(tx, input.projectId);
     const delivery = await tx.packagingDelivery.create({
       data: deliveryScalarData(input) as Prisma.PackagingDeliveryUncheckedCreateInput,
     });
@@ -355,13 +393,18 @@ export async function createDelivery(input: DeliveryInput, user: AuthUser, today
     // actual delivery date is what turns that into «تحویل شده» — so the stage is
     // derived after the line above may have stamped it.
     await syncProjectStage(tx, delivery.projectId, todayJalali, user);
-    return tx.packagingDelivery.findUnique({
+    const saved = await tx.packagingDelivery.findUniqueOrThrow({
       where: { id: delivery.id },
       include: { items: { orderBy: { lineNo: "asc" } } },
     });
+    const completedOn = trackCompletion && !deliveredBefore
+      ? await projectDeliveredOn(tx, saved.projectId) : null;
+    return { delivery: saved, completedOn };
   });
 
+  const { delivery, completedOn } = result;
   if (delivery) {
+    await fireProjectDeliveryCompleted(delivery, completedOn, user);
     // Notification
     await notifyModuleResponsible(
       "deliveries",
@@ -434,9 +477,12 @@ export async function updateDelivery(id: string, input: DeliveryInput, user: Aut
   const before = await db.packagingDelivery.findUnique({ where: { id } });
   if (!before) return null;
 
-  const delivery = await db.$transaction(async (tx) => {
-    const existing = await tx.packagingDelivery.findUnique({ where: { id }, select: { id: true } });
+  const trackCompletion = await hasProjectDeliveryRules();
+  const result = await deliveryTransaction(trackCompletion, async (tx) => {
+    const existing = await tx.packagingDelivery.findUnique({ where: { id }, select: { projectId: true } });
     if (!existing) return null;
+    const projectId = input.projectId ?? existing.projectId;
+    const deliveredBefore = trackCompletion && await projectDeliveredOn(tx, projectId);
 
     await tx.packagingDelivery.update({
       where: { id },
@@ -461,11 +507,18 @@ export async function updateDelivery(id: string, input: DeliveryInput, user: Aut
     });
     await syncProjectStage(tx, row?.projectId ?? null, todayJalali, user);
 
-    return tx.packagingDelivery.findUnique({
+    const saved = await tx.packagingDelivery.findUniqueOrThrow({
       where: { id },
       include: { items: { orderBy: { lineNo: "asc" } } },
     });
+    const completedOn = trackCompletion && !deliveredBefore
+      ? await projectDeliveredOn(tx, saved.projectId) : null;
+    return { delivery: saved, completedOn };
   });
+  if (!result) return null;
+
+  const { delivery, completedOn } = result;
+  await fireProjectDeliveryCompleted(delivery, completedOn, user);
 
   // Audit log
   if (delivery) {

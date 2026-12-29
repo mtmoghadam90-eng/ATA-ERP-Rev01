@@ -12,7 +12,7 @@ import {
   laneWhere, onPlateWhere, taskBoardLane, taskLane, taskStatusForLane,
   isParkedKind,
 } from "../../utils/workBoard";
-import { FOLLOW_UP_KIND, deferralAfterChaseMoved } from "../../utils/salesFollowUp";
+import { FINANCIAL_FOLLOW_UP_KIND, FOLLOW_UP_KIND, deferralAfterChaseMoved } from "../../utils/salesFollowUp";
 import { capacityRefusalMessage } from "../../utils/workLimits";
 import {
   ReminderFacts, dueReminderAt, normalizeRepeat,
@@ -26,6 +26,7 @@ import { processWorkflowRules } from "./workflowService";
 import { notifyStaff } from "./staffNotifications";
 import { afterCommit } from "../afterCommit";
 import { resyncApprovalAfterFollowUpRemoved } from "./followUpService";
+import { logFinanceFollowUp } from "./financeFollowUp";
 
 /**
  * Task data access.
@@ -876,6 +877,11 @@ export async function moveTasksToLane(
      * would leave the card exactly where it was — a press that appears to work
      * and does nothing. Refused and named, rather than silently ignored.
      */
+    if (row.taskKind === FINANCIAL_FOLLOW_UP_KIND && lane === "DONE") {
+      refused++;
+      reasons.add("برای بستن پیگیری مالی، «ثبت انجام کار» را در همان وظیفه بزنید.");
+      continue;
+    }
     if (row.taskKind === FOLLOW_UP_KIND && lane === "TODO") {
       refused++;
       reasons.add("ستون یک پیگیری از تاریخ اقدام بعدی آن می‌آید؛ برای موکول کردن،"
@@ -974,7 +980,9 @@ export function completionNoteRefusal(kind: unknown): string | null {
 }
 
 export function creatableKindRefusal(kind: unknown): string | null {
-  return String(kind ?? "").trim() === FOLLOW_UP_KIND
+  const clean = String(kind ?? "").trim();
+  if (clean === FINANCIAL_FOLLOW_UP_KIND) return "پیگیری مالی از موتور اتوماسیون و ورک‌فلو ساخته می‌شود.";
+  return clean === FOLLOW_UP_KIND
     ? "پیگیری فروش از این مسیر ساخته نمی‌شود؛ از «فعال‌سازی مجدد پیگیری» روی همان پیش‌فاکتور استفاده کنید."
     : null;
 }
@@ -1212,6 +1220,11 @@ export async function updateTask(id: string, input: TaskInput, user: AuthUser, t
   }
 
   const data = scalarData(input);
+  if (before.taskKind === FINANCIAL_FOLLOW_UP_KIND
+    && (("relatedToId" in data && data.relatedToId !== before.relatedToId)
+      || ("relatedToType" in data && data.relatedToType !== before.relatedToType))) {
+    throw new Error("پیگیری مالی به پرونده‌ای که قانون برای آن اجرا شده متصل است.");
+  }
   /*
    * The account behind the name, so an edit does not detach the task.
    *
@@ -1236,6 +1249,11 @@ export async function updateTask(id: string, input: TaskInput, user: AuthUser, t
         attachments: saved.completionAttachments,
         authorUserId: user.id, authorName: user.fullName || "کاربر", createdAt: new Date(),
       } });
+      if (saved.taskKind === FINANCIAL_FOLLOW_UP_KIND) {
+        await logFinanceFollowUp(tx, saved,
+          saved.completionNote ? `اتمام پیگیری: ${saved.completionNote}` : "اتمام پیگیری ثبت شد.",
+          user, todayJalali);
+      }
     }
     /*
       Moving a parked chase's date *is* moving the deferral. Inside the same
@@ -1244,7 +1262,7 @@ export async function updateTask(id: string, input: TaskInput, user: AuthUser, t
     */
     await syncDeferralToChase(tx, saved, saved.dueDateJalali, todayJalali);
     return saved;
-  });
+  }, before.taskKind === FINANCIAL_FOLLOW_UP_KIND ? { isolationLevel: "Serializable" } : undefined);
 
   // Audit log
   await logAction(

@@ -57,6 +57,7 @@ export interface ProjectFact {
    */
   sourceType?: string | null;
   sourceId?: string | null;
+  literalText?: boolean;
 }
 
 /**
@@ -68,15 +69,15 @@ export interface ProjectFact {
  */
 export async function logProjectFact(
   fact: ProjectFact,
-  user: AuthUser,
+  user: AuthUser | undefined,
   todayJalali: string,
+  db: Prisma.TransactionClient = getDb(),
 ): Promise<void> {
   if (!fact.projectId) return;
 
   const text = toNullableString(fact.text);
   if (!text) return;
 
-  const db = getDb();
   const categoryName = canonicalCategoryName(fact.categoryName);
 
   const groups = await db.projectCategoryGroup.findMany({
@@ -106,10 +107,10 @@ export async function logProjectFact(
     groupId = created.id;
   }
 
-  const author = await db.user.findUnique({
+  const author = user ? await db.user.findUnique({
     where: { id: user.id },
     select: { fullName: true },
-  });
+  }) : null;
   const authorName = author?.fullName ?? "سیستم";
 
   await db.projectActivity.create({
@@ -123,8 +124,8 @@ export async function logProjectFact(
       // Several of these sentences name whoever did the thing. `AuthUser`
       // carries only an id, so the placeholder is filled from the lookup the
       // entry needs anyway rather than every caller querying for a name.
-      text: text.replace(/\{actor\}/g, authorName),
-      authorUserId: user.id,
+      text: fact.literalText ? text : text.replace(/\{actor\}/g, () => authorName),
+      authorUserId: user?.id ?? null,
       // Kept beside the FK so the entry stays readable if the account goes.
       authorName: author?.fullName ?? null,
     } as Prisma.ProjectActivityUncheckedCreateInput,

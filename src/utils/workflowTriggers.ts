@@ -42,7 +42,7 @@ import {
   INQUIRY_WORKFLOW_STATUSES, PROFORMA_OUTCOMES, PROFORMA_STORED_STATUSES, PROJECT_STATUSES,
   PURCHASE_ORDER_STATUSES, TASK_PRIORITIES, TRANSACTION_TYPES,
 } from "./moduleStatuses";
-import { FOLLOW_UP_STATES } from "./salesFollowUp";
+import { FOLLOW_UP_STATES, TASK_KINDS } from "./salesFollowUp";
 import { REFERRAL_STATUSES, TASK_STATUSES } from "./workBoard";
 import { PROJECT_STAGES } from "./projectStage";
 import { conditionValueList } from "./workflowConditions";
@@ -302,6 +302,12 @@ export const WORKFLOW_TRIGGERS: Record<WorkflowTriggerType, TriggerSpec> = {
     ],
   },
 
+  project_delivery_completed: {
+    label: "تحویل کامل پروژه به مشتری",
+    group: G.STOCK,
+    fields: [{ value: "actualDeliveryDate", label: "تاریخ تحویل کامل" }],
+  },
+
   /* ------------------------------ service ------------------------------ */
   after_sales_service_created: {
     label: "ثبت درخواست خدمات پس از فروش جدید",
@@ -343,7 +349,7 @@ export const WORKFLOW_TRIGGERS: Record<WorkflowTriggerType, TriggerSpec> = {
     group: G.WORK,
     fields: [
       { value: "priority", label: "اولویت", options: TASK_PRIORITIES },
-      { value: "taskKind", label: "نوع وظیفه", options: ["GENERAL", "SALES_FOLLOW_UP"] },
+      { value: "taskKind", label: "نوع وظیفه", options: TASK_KINDS },
     ],
   },
   task_status_change: {
@@ -481,6 +487,7 @@ export const TRIGGER_ENTITY: Record<
   product_low_stock: { entityType: "product", idKey: "productId" },
   packaging_delivery_created: { entityType: "delivery", idKey: "deliveryId" },
   packaging_delivery_status_change: { entityType: "delivery", idKey: "deliveryId" },
+  project_delivery_completed: { entityType: "project", idKey: "projectId" },
   after_sales_service_created: { entityType: "afterSalesService", idKey: "serviceId" },
   after_sales_service_status_change: { entityType: "afterSalesService", idKey: "serviceId" },
   transaction_created: { entityType: "transaction", idKey: "transactionId" },
@@ -1181,6 +1188,7 @@ export const TRIGGER_PAYLOAD_KEYS: Record<
   product_low_stock: ["productId"],
   packaging_delivery_created: ["deliveryId", "proformaId", "projectId"],
   packaging_delivery_status_change: ["deliveryId", "proformaId", "projectId", "newStatus", "status"],
+  project_delivery_completed: ["deliveryId", "projectId", "actualDeliveryDate"],
   after_sales_service_created: ["serviceId", "projectId", "status"],
   after_sales_service_status_change: ["serviceId", "projectId", "newStatus", "status"],
   transaction_created: ["transactionId", "projectId", "customerId"],

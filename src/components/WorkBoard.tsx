@@ -1,3 +1,4 @@
+import { FINANCIAL_FOLLOW_UP_KIND, TASK_KIND_LABELS } from "../utils/salesFollowUp";
 import { useState } from 'react';
 import {
   CheckCircle2, ChevronDown, ChevronUp, CornerDownLeft, Inbox, ListTodo, MessageSquare, Pencil,
@@ -364,6 +365,8 @@ export default function WorkBoard({
                       <span className="text-[9px] font-bold px-1.5 py-0.5 rounded border bg-slate-50 border-slate-200 text-slate-600 inline-flex items-center gap-1">
                         {card.kind === 'referral' ? <><Inbox size={9} /> ارجاع</>
                           : card.taskKind === 'SALES_FOLLOW_UP' ? <><Phone size={9} /> پیگیری فروش</>
+                            : card.taskKind === FINANCIAL_FOLLOW_UP_KIND
+                            ? <><ListTodo size={9} /> {TASK_KIND_LABELS[FINANCIAL_FOLLOW_UP_KIND]}</>
                             : <><ListTodo size={9} /> وظیفه</>}
                       </span>
 

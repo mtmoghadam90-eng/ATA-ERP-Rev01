@@ -5,6 +5,7 @@ const WORK_LOG_LABELS: Record<string, string> = {
   COMPLETION: "اتمام کار",
   CONTACT_RESULT: "اصلاح نتیجه تماس",
   COMPLETION_NOTE: "ویرایش شرح کار نهایی",
+  FINANCE_PROGRESS: "پیگیری مالی",
 };
 
 export default function TaskWorkHistory({ taskId, version = 0 }: { taskId: string; version?: number }) {
@@ -53,6 +54,9 @@ export default function TaskWorkHistory({ taskId, version = 0 }: { taskId: strin
             <time dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString("fa-IR", { timeZone: "Asia/Tehran", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</time>
           </div>
           {row.text && <p className="text-xs whitespace-pre-wrap break-words text-slate-700">{row.text}</p>}
+          {row.nextActionText && <p className="text-xs whitespace-pre-wrap break-words text-slate-700">
+            <strong>اقدام بعدی <bdi>{row.nextActionDateJalali}</bdi></strong> · {row.nextActionText}
+          </p>}
           {row.kind === "COMPLETION_NOTE" && !row.text && <p className="text-xs text-slate-600">شرح کار نهایی پاک شد.</p>}
           {row.attachments.map((file) => (
             <a key={file.url} href={file.url} target="_blank" rel="noreferrer" className="block text-xs text-sky-700 hover:underline break-all">{file.name} {file.size && `(${file.size})`}</a>

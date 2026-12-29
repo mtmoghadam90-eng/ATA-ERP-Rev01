@@ -549,6 +549,7 @@ export default function ProjectFollowUpTab({
           task={ticking}
           workLogEnabled
           onCancel={() => setTicking(null)}
+          onProgressSaved={() => { void load(); }}
           users={users}
           currentUserId={currentUser?.id}
           // This tab is the project's own, so the work always belongs to a job.

@@ -1598,6 +1598,7 @@ export interface WorkflowRule {
     | 'purchase_order_status_change'
     | 'packaging_delivery_created'
     | 'packaging_delivery_status_change'
+    | 'project_delivery_completed'
     | 'after_sales_service_created'
     | 'after_sales_service_status_change'
     | 'transaction_created'
@@ -1683,7 +1684,7 @@ export interface WorkflowRule {
        * What kind of task this raises. Absent means GENERAL, which is what
        * every rule written before this existed keeps meaning.
        */
-      taskKind?: 'GENERAL' | 'SALES_FOLLOW_UP';
+      taskKind?: import("./utils/salesFollowUp").TaskKind;
       /**
        * Skip the creation when an unfinished task of the same kind is already
        * attached to the same record.

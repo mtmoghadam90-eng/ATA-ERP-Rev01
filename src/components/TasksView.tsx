@@ -1896,6 +1896,7 @@ export default function TasksView({
         contactResults={settings.dropdownItems?.contactResults}
         onCancel={() => setCompletingTask(null)}
         onCompletionNoteSaved={() => list.refresh()}
+        onProgressSaved={() => refreshBoard.current()}
         users={users}
         currentUserId={currentUser?.id}
         categories={settings.activityCategories}

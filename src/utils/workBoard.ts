@@ -15,7 +15,7 @@
  * a change of where things are shown, and that is all it is.
  */
 
-import { FOLLOW_UP_KIND } from "./salesFollowUp";
+import { FINANCIAL_FOLLOW_UP_KIND, FOLLOW_UP_KIND } from "./salesFollowUp";
 import { NEXT_ACTION_KIND } from "./nextAction";
 
 /**
@@ -102,7 +102,8 @@ export const TASK_STATUSES = [TASK_TODO, TASK_DOING, TASK_DONE, TASK_CANCELLED] 
  * `notIn` safe in `laneWhere`: on a nullable column SQL evaluates that to
  * unknown and would drop exactly the rows it is meant to keep.
  */
-export const PARKED_KINDS = [FOLLOW_UP_KIND, NEXT_ACTION_KIND] as const;
+const SCHEDULED_TASK_KINDS = [NEXT_ACTION_KIND, FINANCIAL_FOLLOW_UP_KIND] as const;
+export const PARKED_KINDS = [FOLLOW_UP_KIND, ...SCHEDULED_TASK_KINDS] as const;
 
 export function isParkedKind(kind: string | null | undefined): boolean {
   return (PARKED_KINDS as readonly string[]).includes(String(kind ?? "").trim());
@@ -220,7 +221,7 @@ export function laneWhere(lane: BoardLane, today: Date | null): Record<string, u
   if (lane === "DONE") return finished;
 
   const chase = { taskKind: FOLLOW_UP_KIND };
-  const nextAction = { taskKind: NEXT_ACTION_KIND };
+  const nextAction = { taskKind: { in: [...SCHEDULED_TASK_KINDS] } };
   // Safe as an exclusion because `taskKind` is NOT NULL with a default.
   const ordinary = { taskKind: { notIn: [...PARKED_KINDS] } };
   const parked = { taskKind: { in: [...PARKED_KINDS] } };
