@@ -673,7 +673,7 @@ export function MeetingFormModal({ meeting, currentUser, fixedProjectId, fixedPr
       items: t.items.map((i) => ({
         id: i.id ?? null, text: i.text, kind: i.kind,
         assignees: i.kind === 'ACTION' ? i.assignees : [],
-        dueDate: i.kind === 'ACTION' ? (i.dueDate ?? null) : null,
+        dueDate: i.kind === 'ACTION' ? (i.dueDate?.trim() || null) : null,
       })),
     })),
     finalize,
@@ -683,9 +683,7 @@ export function MeetingFormModal({ meeting, currentUser, fixedProjectId, fixedPr
     const input = toInput(finalize);
     const refusal = meetingRefusal({
       title: input.title, meetingDateJalali: input.meetingDate,
-      topics: input.topics.map((t) => ({
-        ...t, items: t.items.map((i) => ({ ...i, dueDateJalali: i.dueDate ?? null })),
-      })),
+      topics: input.topics,
     }, finalize || isFinal);
     if (refusal) { setError(refusal); return; }
     setBusy(true); setError(null);
@@ -693,7 +691,7 @@ export function MeetingFormModal({ meeting, currentUser, fixedProjectId, fixedPr
       const result = loaded
         ? await meetingsApi.update(loaded.id, input)
         : await meetingsApi.create(input);
-      if (result.createdTasks > 0 || result.cancelledTasks > 0) dataChanged('tasks');
+      if (result.meeting.status === 'FINAL') dataChanged('tasks');
       onSaved(result.meeting);
       setLoaded(result.meeting);
       setTopics(topicsFromRow(result.meeting));
@@ -1170,7 +1168,7 @@ function TopicCard({
                   onChange={(assignees) => updateItem(item.key, { assignees })}
                   userOptions={userOptions}
                 />
-                <ShamsiDatePicker label="مهلت انجام" value={item.dueDate ?? ''} onChange={(v) => updateItem(item.key, { dueDate: v })} compact />
+                <ShamsiDatePicker label="مهلت انجام (اختیاری)" value={item.dueDate ?? ''} onChange={(v) => updateItem(item.key, { dueDate: v })} compact />
               </div>
             )}
             {item.tasks && item.tasks.length > 0 && (

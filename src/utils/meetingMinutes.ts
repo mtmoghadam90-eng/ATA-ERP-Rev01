@@ -256,10 +256,9 @@ export function topicsForProject<T extends { projectId?: string | null }>(topics
  * Why these minutes cannot be saved, or null.
  *
  * A draft may be half-written — it is a draft — so only the title, the date,
- * a title on every topic and non-empty items are asked of it. Finalising asks
- * more: an action with nobody on it or no date is a promise made to nobody,
- * and raising a task for it would put a card on no board or an undated card at
- * the bottom of one, which is exactly the work that goes missing.
+ * a title on every topic and non-empty items are asked of it. Finalising also
+ * requires an assignee for each action so its task reaches the right board.
+ * An action can be assigned before a deadline has been agreed.
  *
  * Items are named by their topic and their place in it («موضوع ۲، بند ۱»),
  * because that is how the form numbers them.
@@ -280,7 +279,6 @@ export function meetingRefusal(
       if (!String(item.text ?? "").trim()) return `متن ${row} خالی است.`;
       if (!finalizing || item.kind !== "ACTION") continue;
       if (item.assignees.length === 0) return `برای اقدام ${row} مسئولی انتخاب نشده است.`;
-      if (!String(item.dueDateJalali ?? "").trim()) return `برای اقدام ${row} مهلت انجام تعیین نشده است.`;
     }
   }
   return null;

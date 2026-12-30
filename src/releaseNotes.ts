@@ -7,6 +7,9 @@ interface ReleaseNote {
 // Add new releases at the top with a higher ID, even for releases on the same day.
 // Keep published IDs stable because the header remembers the latest one each user saw.
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  { id: 42, date: '2026-12-30', changes: [
+    { title: 'مهلت اختیاری برای اقدام‌های صورتجلسه', description: 'برای ثبت نهایی صورتجلسه می‌توانید مهلت اقدام را خالی بگذارید. وظیفه با همان مسئول و بدون سررسید در کارتابل ثبت می‌شود و می‌توانید بعداً مهلت را در صورتجلسه تعیین کنید.' },
+  ] },
   { id: 41, date: '2026-12-29', changes: [
     { title: 'پیگیری مالی در اتوماسیون و کارتابل', description: 'در اتوماسیون و ورک‌فلو، برای رویداد برنده‌شدن پیش‌فاکتور یا «تحویل کامل پروژه به مشتری»، اقدام «ایجاد وظیفه» از نوع «پیگیری مالی» تعریف کنید. نتیجه و تاریخ اقدام بعدی در کارتابل و در فعالیت‌های مالی پروژه ثبت می‌شود.' },
   ] },

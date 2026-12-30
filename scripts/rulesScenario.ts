@@ -23659,9 +23659,11 @@ head("Meeting minutes");
     mm.meetingRefusal({ title: "t", meetingDateJalali: "1405/07/09", topics: topicOf([action]) }, false), null);
   ok("meetings: finalising refuses an action with nobody on it",
     /مسئول/.test(mm.meetingRefusal({ title: "t", meetingDateJalali: "1405/07/09", topics: topicOf([action]) }, true) ?? ""));
-  ok("meetings: ...and one with no deadline",
-    /مهلت/.test(mm.meetingRefusal({ title: "t", meetingDateJalali: "1405/07/09",
-      topics: topicOf([{ ...action, assignees: [{ userId: "u1", name: "a" }] }]) }, true) ?? ""));
+  eq("meetings: an assigned action can be finalised without a deadline",
+    mm.meetingRefusal({ title: "t", meetingDateJalali: "1405/07/09",
+      topics: topicOf([{ ...action, assignees: [{ userId: "u1", name: "a" }] }]) }, true), null);
+  eq("meetings: an assigned task without a deadline stays open",
+    mm.meetingItemState("ACTION", [wb.TASK_TODO], null, "1405/07/09"), "OPEN");
   ok("meetings: a title and a date are always required",
     !!mm.meetingRefusal({ title: "", meetingDateJalali: "1405/07/09", topics: [] }, false)
     && !!mm.meetingRefusal({ title: "t", meetingDateJalali: "", topics: [] }, false));

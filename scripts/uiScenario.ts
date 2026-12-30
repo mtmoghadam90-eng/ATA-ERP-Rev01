@@ -5161,7 +5161,7 @@ head("Ad effectiveness: the reports are derived from the rows, weighted");
   gA.fetch = realFetchA;
 }
 
-head("Meeting minutes: an action carries its assignee, and finalising asks for a deadline");
+head("Meeting minutes: an assigned action can be finalised without a deadline");
 {
   const gM = globalThis as unknown as Record<string, unknown>;
   const realFetchM = gM.fetch;
@@ -5218,7 +5218,7 @@ head("Meeting minutes: an action carries its assignee, and finalising asks for a
     } else if (u.startsWith("/api/users")) {
       body = { success: true, rows: [{ id: "u1", fullName: "علی" }, { id: "u2", fullName: "رضا" }], total: 2, page: 1, pageSize: 200, totalPages: 1 };
     } else if (init?.method === "POST") {
-      body = { success: true, meeting: saved, createdTasks: 0, cancelledTasks: 0 };
+      body = { success: true, meeting: { ...saved, status: "FINAL" }, createdTasks: 1, cancelledTasks: 0 };
     }
     return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };
   }) as never;
@@ -5259,6 +5259,9 @@ head("Meeting minutes: an action carries its assignee, and finalising asks for a
   await click(hostM.querySelector('[data-meeting-item="1"] [data-item-kind="ACTION"]'));
   const pick = hostM.querySelector<HTMLSelectElement>('[data-meeting-item="1"] [data-add-assignee]');
   ok("meetings screen: an action offers its assignee picker", !!pick);
+  await click(hostM.querySelector("#meeting-finalize"));
+  ok("meetings screen: finalising still requires an assignee",
+    posted.length === 0 && /مسئول/.test(hostM.querySelector("[data-meeting-error]")?.textContent ?? ""));
   await act(async () => {
     handlers(pick!).onChange?.({ target: { value: "u2" }, currentTarget: { value: "u2" } });
   });
@@ -5267,20 +5270,17 @@ head("Meeting minutes: an action carries its assignee, and finalising asks for a
     !!hostM.querySelector('[data-meeting-item="1"] [data-assignee="u2"]'));
 
   await click(hostM.querySelector("#meeting-finalize"));
-  ok("meetings screen: finalising an action with no deadline is refused before any request",
-    posted.length === 0 && /مهلت/.test(hostM.querySelector("[data-meeting-error]")?.textContent ?? ""),
-    posted);
-
-  await click(hostM.querySelector("#meeting-save-draft"));
-  const draft = posted[0] ? JSON.parse(posted[0].body) : null;
-  ok("meetings screen: a draft is posted to the module's own endpoint", posted[0]?.url === "/api/meetings", posted);
-  ok("meetings screen: ...not finalised", draft?.finalize === false);
-  ok("meetings screen: ...with the topic, and the action and its assignee under it",
-    draft?.topics?.[0]?.title === "ارسال مدارک" && draft.topics[0].projectId === null
-    && draft.topics[0].items?.[0]?.kind === "ACTION" && draft.topics[0].items[0].assignees?.[0]?.userId === "u2", draft?.topics);
-  ok("meetings screen: ...and no meeting-level project any more", draft && !("projectId" in draft) && !("items" in draft));
+  const finalised = posted[0] ? JSON.parse(posted[0].body) : null;
+  ok("meetings screen: finalising without a deadline posts to the meetings endpoint",
+    posted[0]?.url === "/api/meetings" && finalised?.finalize === true, posted);
+  ok("meetings screen: the action still carries its assignee and has an empty due date",
+    finalised?.topics?.[0]?.title === "ارسال مدارک" && finalised.topics[0].projectId === null
+    && finalised.topics[0].items?.[0]?.kind === "ACTION" && finalised.topics[0].items[0].assignees?.[0]?.userId === "u2"
+    && finalised.topics[0].items[0].dueDate === null, finalised?.topics);
+  ok("meetings screen: the project is set per topic",
+    finalised && !("projectId" in finalised) && !("items" in finalised));
   ok("meetings screen: the person writing it is an attendee by default",
-    draft?.attendees?.some((a: { userId?: string }) => a.userId === "u1"), draft?.attendees);
+    finalised?.attendees?.some((a: { userId?: string }) => a.userId === "u1"), finalised?.attendees);
 
   /* -- the saved minutes print from the form -- */
   // jsdom has no layout, so no ResizeObserver; the preview only uses it to scale.
